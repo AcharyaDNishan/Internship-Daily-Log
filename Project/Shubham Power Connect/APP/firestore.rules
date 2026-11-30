@@ -22,6 +22,47 @@ service cloud.firestore {
          getUserData().role == 'SUPERADMIN');
     }
 
+    // First-run bootstrap: allow the app to create the starter documents only in a
+    // single batched write that also creates the _meta/bootstrap marker. Once that
+    // marker exists, isBootstrapping() is false and normal admin rules apply.
+    function isBootstrapping() {
+      return !exists(/databases/$(database)/documents/_meta/bootstrap) &&
+             getAfter(/databases/$(database)/documents/_meta/bootstrap).data.initialized == true;
+    }
+
+    // Only the exact starter documents are accepted during bootstrap, so an
+    // unauthenticated client cannot poison the defaults before first launch.
+    function isSeedBrand() {
+      return request.resource.data.brandId == 'brand_1' &&
+             request.resource.data.brandName == 'Shubham Power' &&
+             request.resource.data.countryOfOrigin == 'Nepal' &&
+             request.resource.data.isActive == true &&
+             request.resource.data.createdAt is int;
+    }
+
+    function isSeedCategory() {
+      return request.resource.data.categoryId == 'cat_1' &&
+             request.resource.data.categoryName == 'Lubricants & Engine Oil' &&
+             request.resource.data.isBrandExclusive == false &&
+             request.resource.data.isActive == true;
+    }
+
+    function isSeedGrade() {
+      return request.resource.data.gradeId == 'grade_1' &&
+             request.resource.data.gradeName == 'Grade A1' &&
+             request.resource.data.isBrandExclusive == false &&
+             request.resource.data.isActive == true;
+    }
+
+    function isSeedDeliverySettings() {
+      return request.resource.data.settingId == 'default' &&
+             request.resource.data.deliveryRatePerKm == 50.0 &&
+             request.resource.data.businessLatitude == 27.7172 &&
+             request.resource.data.businessLongitude == 85.3240 &&
+             request.resource.data.updatedBy == 'system' &&
+             request.resource.data.updatedAt is int;
+    }
+
     // 1. Users collection
     match /users/{userId} {
       allow read: if isAuthenticated();
@@ -33,19 +74,25 @@ service cloud.firestore {
     // 2. Brands collection
     match /brands/{brandId} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow create, update: if isAdmin() ||
+        (isBootstrapping() && brandId == 'brand_1' && isSeedBrand());
+      allow delete: if isAdmin();
     }
 
     // 3. Categories collection
     match /categories/{categoryId} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow create, update: if isAdmin() ||
+        (isBootstrapping() && categoryId == 'cat_1' && isSeedCategory());
+      allow delete: if isAdmin();
     }
 
     // 4. Grades collection
     match /grades/{gradeId} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow create, update: if isAdmin() ||
+        (isBootstrapping() && gradeId == 'grade_1' && isSeedGrade());
+      allow delete: if isAdmin();
     }
 
     // 5. Products collection
@@ -98,7 +145,18 @@ service cloud.firestore {
     // 12. Delivery Settings collection
     match /delivery_settings/{settingId} {
       allow read: if isAuthenticated();
-      allow write: if isAdmin();
+      allow create, update: if isAdmin() ||
+        (isBootstrapping() && settingId == 'default' && isSeedDeliverySettings());
+      allow delete: if isAdmin();
+    }
+
+    // 15. Internal metadata (first-run bootstrap marker)
+    match /_meta/{docId} {
+      allow read: if true;
+      allow create, update: if docId == 'bootstrap' &&
+        !exists(/databases/$(database)/documents/_meta/bootstrap) &&
+        request.resource.data.initialized == true;
+      allow delete: if false;
     }
 
     // 13. Inventory collection

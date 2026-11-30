@@ -15,4 +15,5 @@ object FirestoreCollections {
     const val DELIVERY_SETTINGS = "delivery_settings"
     const val INVENTORY = "inventory"
     const val NOTIFICATIONS = "notifications"
+    const val META = "_meta"
 }
