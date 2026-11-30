@@ -96,998 +96,341 @@ Customers must be able to add products to their shopping cart. The cart must sup
     8. Displaying delivery charges.
     9. Displaying the final payable amount.
     10. Checkout Requirements
-During checkout:
+During checkout, The system must display the customer's registered delivery location. The customer must be able to review the delivery location. Product prices must be displayed as VAT-inclusive.  Delivery charges must be calculated separately. The final amount must include the product total and delivery charges. The order must be submitted for administrator verification.
+Important: The customer does not need to enter the delivery rate or price per kilometer. This value will be configured and maintained by the administrator. The customer should see the calculated delivery charge before confirming the order. This is for In Kathmandu Valley Customer. For Out of Valley, it ill be through respective Transport.
 
-The system must display the customer's registered delivery location.
+5> Order Management and Delivery Tracking:
+The system must maintain an order record for every successful checkout. Each order must have a unique order ID and must be associated with a customer account.
+    1. Order Statuses:
+    The administrator must be able to update an order through the following statuses:
+        Order Received - The system has received the customer's order
+        Item Not in Stock - One or more ordered products are unavailable
+        Packing - The order is being prepared
+        On Delivery Route - The order has been dispatched for delivery
+        Delivered - The customer has received the order
+        Cancelled - The order has been cancelled
+    The administrator must be able to update the order status when necessary.
 
-The customer must be able to review the delivery location.
+    2.Customer Responsibilities:
+        Customers must be able to view the current order status.
+        Customers must receive notifications whenever important order updates occur.
+        Customers must have a button labelled Confirm Delivery.
+        The customer can confirm delivery only after the order has been marked as dispatched or delivered by the administrator, according to the implemented delivery workflow.
+        The order must be marked as Completed after customer confirmation.
+        Order Completion - An order is considered completed only after the customer confirms successful delivery.
+        Until completion:The customer and administrator must be able to communicate through an order-specific conversation. The administrator must be able to update delivery progress. The customer must be able to view order-related notifications. The conversation should become read-only or archived after order completion, subject to the system's support and dispute-handling policy.
 
-Product prices must be displayed as VAT-inclusive.
-
-Delivery charges must be calculated separately.
-
-The final amount must include the product total and delivery charges.
-
-The order must be submitted for administrator verification.
-
-Important: The customer does not need to enter the delivery rate or price per kilometer. This value will be configured and maintained by the administrator.
-
-The customer should see the calculated delivery charge before confirming the order.
-
-2.5 Order Management and Delivery Tracking
-
-The system must maintain an order record for every successful checkout.
-
-Each order must have a unique order ID and must be associated with a customer account.
-
-Order Statuses
-
-The administrator must be able to update an order through the following statuses:
-
-Status
-
-Description
-
-Order Received
-
-The system has received the customer's order
-
-Item Not in Stock
-
-One or more ordered products are unavailable
-
-Packing
-
-The order is being prepared
-
-On Delivery Route
-
-The order has been dispatched for delivery
-
-Delivered
-
-The customer has received the order
-
-Cancelled
-
-The order has been cancelled
-
-The administrator must be able to update the order status when necessary.
-
-Customer Responsibilities
-
-Customers must be able to view the current order status.
-
-Customers must receive notifications whenever important order updates occur.
-
-Customers must have a button labelled Confirm Delivery.
-
-The customer can confirm delivery only after the order has been marked as dispatched or delivered by the administrator, according to the implemented delivery workflow.
-
-The order must be marked as Completed after customer confirmation.
-
-Order Completion
-
-An order is considered completed only after the customer confirms successful delivery.
-
-Until completion:
-
-The customer and administrator must be able to communicate through an order-specific conversation.
-
-The administrator must be able to update delivery progress.
-
-The customer must be able to view order-related notifications.
-
-The conversation should become read-only or archived after order completion, subject to the system's support and dispute-handling policy.
-
-2.6 Customer and Administrator Communication
-
+6> Customer and Administrator Communication:
 The system must provide a communication facility between the customer and administrator.
-
 Requirements:
-
-Each conversation must be associated with a specific order.
-
-Both parties must be able to send and receive messages.
-
-Messages must be stored in Firebase.
-
-New messages should be delivered in real time.
-
-Notifications must be generated when a new message arrives.
-
-Conversations must remain available until the associated order is completed.
-
-2.7 Administrator Dashboard
-
-Administrators must have access to all customer-facing features in addition to administrative functionality.
-
-The administrator dashboard must provide the following management sections.
-
-2.7.1 Brand Management
-
-Administrators must be able to create and manage brands.
-
-Required fields:
-
-Brand Name
-
-Country of Origin
-
-Available operations:
-
-Create Brand
-
-View Brands
-
-Edit Brand
-
-Deactivate Brand
-
-2.7.2 Category Management
-
-Administrators must be able to create and manage product categories.
-
-Required fields:
-
-Category Name
-
-Exclusive Brand Association (Yes/No)
-
-If the category is exclusive to a particular brand, the administrator must select the associated brand.
-
-Otherwise, the category will be available for use across different brands.
-
-2.7.3 Grade Management
-
-Administrators must be able to create and manage product grades.
-
-Required fields:
-
-Grade Name
-
-Exclusive Brand Association (Yes/No)
-
-If a grade is exclusive to a particular brand, the administrator must select the associated brand.
-
-2.7.4 Product Management
-
-Administrators must be able to create and manage products.
-
-Required fields:
-
-Field
-
-Input Type
-
-Brand Name
-
-Dropdown
-
-Product Name
-
-Text
-
-Category
-
-Dropdown
-
-Liter Variants
-
-Multiple selectable entries
-
-Price per Liter
-
-Numeric
-
-Grade
-
-Dropdown
-
-Description
-
-Long Text
-
-Product Images
-
-Image Upload
-
-Stock Quantity
-
-Numeric
-
-The system must support multiple liter variants for a single product, each with its own corresponding price.
-
-For example:
-
-1 Liter — Rs. 500
-
-5 Liters — Rs. 2,400
-
-10 Liters — Rs. 4,600
-
-The administrator must be able to edit, deactivate, and update existing products.
-
-2.7.5 Inventory and Availability Management
-
-Administrators must be able to:
-
-View available stock.
-
-Update stock quantities.
-
-Mark products as unavailable.
-
-Identify products that are out of stock.
-
-Update product availability.
-
-If an ordered product is unavailable, the administrator must be able to update the order status to Item Not in Stock.
-
-The customer must receive a notification about the availability issue.
-
-2.7.6 Customer Management
-
-Administrators must have access to a customer management page.
-
-The page must display:
-
-Representative Name
-
-Company Name
-
-VAT Number
-
-Registered Phone Number
-
-Registered Location
-
-Order History
-
-Account Status
-
-Only authorized administrators may access customer information.
-
-2.7.7 Delivery Rate Management
-
-Administrators must have access to a dedicated page for managing delivery charges.
-
-The page must allow administrators to:
-
-Increase the delivery rate per kilometer.
-
-Decrease the delivery rate per kilometer.
-
-View the currently configured delivery rate.
-
-Save and update the rate.
-
-The delivery fee must be calculated using the configured rate and the distance between the business location and the customer's delivery location.
-
-Calculation:
-
-Delivery Fee = Distance in Kilometers × Delivery Rate per Kilometer
-
-The administrator must be able to change the rate without requiring an application update.
-
-The delivery rate used for an order should be saved with the order so that future rate changes do not modify previously placed orders.
-
-3. Non-Functional Requirements
-
-Non-functional requirements define the quality, performance, security, and operational standards that the system must maintain.
-
-3.1 Security
-
-All authenticated operations must require valid authentication.
-
-Passwords must never be stored as plain text.
-
-Phone number verification must be performed through Firebase Authentication.
-
-Administrator privileges must be protected using server-controlled roles.
-
-Customers must not be able to access administrator-only functions.
-
-Firebase Security Rules must restrict unauthorized database access.
-
-Product images and other uploaded files must have appropriate access restrictions.
-
-Sensitive operations must be validated on the backend.
-
-Firebase App Check should be implemented to reduce unauthorized access.
-
-3.2 Performance
-
-The home page should load efficiently.
-
-Product images should be optimized and loaded when needed.
-
-Product lists should support pagination.
-
-Firestore queries should use appropriate indexes.
-
-Frequently accessed data should be cached where appropriate.
-
-Real-time updates should be limited to the data required by the current screen.
-
-3.3 Reliability
-
-Order information must be stored reliably.
-
-Stock updates and order creation must avoid inconsistent data.
-
-Failed network requests should provide understandable error messages.
-
-Important operations must support retry mechanisms where appropriate.
-
-Order status changes must be recorded with timestamps.
-
-3.4 Scalability
-
-The architecture must support increasing numbers of customers and products.
-
-Database collections must be structured to support efficient queries.
-
-The system should allow additional administrator roles and permissions in the future.
-
-New features should be implementable without significantly changing the existing architecture.
-
-3.5 Usability
-
-The user interface must be simple and understandable.
-
-Forms must clearly indicate required fields.
-
-Validation errors must be displayed near the relevant fields.
-
-Buttons and navigation elements must have clear labels.
-
-The application must provide feedback for loading, success, and failure states.
-
-3.6 Maintainability
-
-The application must follow the MVVM architectural pattern.
-
-UI, business logic, and data access must remain separated.
-
-Firebase operations must be handled through dedicated repositories and data sources.
-
-Reusable components should be created wherever possible.
-
-The codebase must follow consistent naming conventions and package structures.
-
-4. System Restrictions and Business Rules
-
+    1. Each conversation must be associated with a specific order.
+    2. Both parties must be able to send and receive messages.
+    3. Messages must be stored in Firebase.
+    4. New messages should be delivered in real time.
+    5. Notifications must be generated when a new message arrives.
+    6. Conversations must remain available until the associated order is completed.
+
+7> Administrator Dashboard:
+Administrators must have access to all customer-facing features in addition to administrative functionality. The administrator dashboard must provide the following management sections.
+    1. Brand Management
+    Administrators must be able to create and manage brands. Required fields:
+        Brand Name
+        Country of Origin
+        Available operations:
+        Create Brand
+        View Brands
+        Edit Brand
+        Deactivate Brand
+
+    2. Category Management
+    Administrators must be able to create and manage product categories. Required fields:
+        Category Name
+        Exclusive Brand Association (Yes/No). If the category is exclusive to a particular brand, the administrator must select the associated brand. Otherwise, the category will be available for use across different brands.
+
+    3. Grade Management
+    Administrators must be able to create and manage product grades. Required fields:
+        Grade Name
+        Exclusive Brand Association (Yes/No). If a grade is exclusive to a particular brand, the administrator must select the associated brand.
+
+    4. Product Management
+    Administrators must be able to create and manage products. Required fields: 
+        Brand Name : Dropdown with Search
+        Product Name : String
+        Category:Dropdown with Search
+        Ltr + Price (can make multiple at one place): Int
+        Grade:  drpdown with search
+        Desc : String
+        Image: Image
+    The system must support multiple liter variants for a single product, each with its own corresponding price. The administrator must be able to edit, deactivate, and update existing products.
+
+    5. Inventory and Availability Management    
+    Administrators must be able to:
+        View available stock.
+        Update stock quantities.
+        Mark products as unavailable.
+        Identify products that are out of stock.
+        Update product availability.
+        If an ordered product is unavailable, the administrator must be able to update the order status to Item Not in Stock.
+        The customer must receive a notification about the availability issue.
+        Be able to import and export Product, Category, Grade and Brand using Excel
+
+    6. Customer Management
+    Administrators must have access to a customer management page. The page must display:
+        Representative Name
+        Company Name
+        VAT Number
+        Registered Phone Number
+        Registered Location
+        Order History
+        Account Status
+    Only authorized administrators may access customer information.
+
+    7. Delivery Rate Management
+    Administrators must have access to a dedicated page for managing delivery charges. The page must allow administrators to:
+        Increase the delivery rate per kilometer.
+        Decrease the delivery rate per kilometer.
+        View the currently configured delivery rate.
+        Save and update the rate.
+    The delivery fee must be calculated using the configured rate and the distance between the business location and the customer's delivery location.The administrator must be able to change the rate without requiring an application update. The delivery rate used for an order should be saved with the order so that future rate changes do not modify previously placed orders.
+
+4. Non-Functional Requirements:
+1>Security
+All authenticated operations must require valid authentication. Passwords must never be stored as plain text. Phone number verification must be performed through Firebase Authentication. Administrator privileges must be protected using server-controlled roles. Customers must not be able to access administrator-only functions. Firebase Security Rules must restrict unauthorized database access. Product images and other uploaded files must have appropriate access restrictions. Sensitive operations must be validated on the backend. Firebase App Check should be implemented to reduce unauthorized access.
+
+2>Performance
+The home page should load efficiently. Product images should be optimized and loaded when needed. Product lists should support pagination. Firestore queries should use appropriate indexes. Frequently accessed data should be cached where appropriate. Real-time updates should be limited to the data required by the current screen.
+
+3>Reliability
+Order information must be stored reliably.Stock updates and order creation must avoid inconsistent data. Failed network requests should provide understandable error messages. Important operations must support retry mechanisms where appropriate. Order status changes must be recorded with timestamps.
+
+4>Scalability
+The architecture must support increasing numbers of customers and products.Database collections must be structured to support efficient queries. The system should allow additional administrator roles and permissions in the future. New features should be implementable without significantly changing the existing architecture.
+
+5>Usability
+The user interface must be simple and understandable. Forms must clearly indicate required fields. Validation errors must be displayed near the relevant fields.Buttons and navigation elements must have clear labels. The application must provide feedback for loading, success, and failure states.
+
+6>Maintainability
+The application must follow the MVVM architectural pattern. UI, business logic, and data access must remain separated. Firebase operations must be handled through dedicated repositories and data sources. Reusable components should be created wherever possible.The codebase must follow consistent naming conventions and package structures.
+
+5. System Restrictions and Business Rules:
 The following restrictions must be enforced throughout the system.
+BR-01-Only verified phone numbers can be used for customer registration.
+BR-02-VAT numbers must contain exactly 9 digits.
+BR-03-VAT numbers must be unique across registered customers.
+BR-04-Customers cannot edit their verified phone number.
+BR-05-Customers cannot create administrator accounts.
+BR-06-Only authorized administrators can create other administrators.
+BR-07-Customers cannot modify product information or prices.
+BR-08-Customers cannot modify delivery rates.
+BR-09-Delivery charges must be calculated using the currently configured delivery rate when an order is placed.
+BR-10-Product prices must be displayed as VAT-inclusive.
+BR-11-Customers cannot confirm delivery before the order reaches an appropriate delivery stage.
+BR-12-order must not be considered completed until customer confirmation.
+BR-13-An order-specific conversation must remain available until the order is completed.
+BR-14-Product variants must have valid prices and quantities.
+BR-15-Only authorized administrators can modify inventory and order progress.
+BR-16-Previously placed orders must retain their original price and delivery-rate information.
 
-ID
-
-Restriction / Business Rule
-
-BR-01
-
-Only verified phone numbers can be used for customer registration.
-
-BR-02
-
-VAT numbers must contain exactly 9 digits.
-
-BR-03
-
-VAT numbers must be unique across registered customers.
-
-BR-04
-
-Customers cannot edit their verified phone number.
-
-BR-05
-
-Customers cannot create administrator accounts.
-
-BR-06
-
-Only authorized administrators can create other administrators.
-
-BR-07
-
-Customers cannot modify product information or prices.
-
-BR-08
-
-Customers cannot modify delivery rates.
-
-BR-09
-
-Delivery charges must be calculated using the currently configured delivery rate when an order is placed.
-
-BR-10
-
-Product prices must be displayed as VAT-inclusive.
-
-BR-11
-
-Customers cannot confirm delivery before the order reaches an appropriate delivery stage.
-
-BR-12
-
-An order must not be considered completed until customer confirmation.
-
-BR-13
-
-An order-specific conversation must remain available until the order is completed.
-
-BR-14
-
-Product variants must have valid prices and quantities.
-
-BR-15
-
-Only authorized administrators can modify inventory and order progress.
-
-BR-16
-
-Previously placed orders must retain their original price and delivery-rate information.
-
-5. Feature Priority
-
+6. Feature Priority
 The following priority system will be used to organize development.
+P0> Critical: Must be implemented for the system to function.
+P1> High: Important features required for the initial usable release.
+P2> Medium: Features that improve usability and administration.
+P3> Low: Optional improvements that can be implemented later.
 
-P0 — Critical: Must be implemented for the system to function.
+Phone Number Authentication-P0
+Customer Registration and Validation-P0
+Role-Based Access Control-P0
+Firebase and MVVM Architecture-P0
+Brand Management-P0
+Category Management-P0
+Grade Management-P0
+Product Creation and Management-P0
+Product Listing and Details-P0
+Shopping Cart-P0
+Checkout and Order Creation-P0
+Order Management-P0
+Inventory Management-P0
+Delivery Rate Management-P1
+Delivery Tracking-P1
+Customer Delivery Confirmation-P1
+Customer-Administrator Chat-P1
+Push Notifications-P1
+Product Search-P1
+Promotional Banners-P2
+Featured Products-P2
+Deals and Offers-P2
+Recently Added Products-P2
+Product Recommendations-P2
+Advanced Product Filtering-P2
+Sales Reports and Analytics-P3
 
-P1 — High: Important features required for the initial usable release.
-
-P2 — Medium: Features that improve usability and administration.
-
-P3 — Low: Optional improvements that can be implemented later.
-
-Feature
-
-Priority
-
-Phone Number Authentication
-
-P0
-
-Customer Registration and Validation
-
-P0
-
-Role-Based Access Control
-
-P0
-
-Firebase and MVVM Architecture
-
-P0
-
-Brand Management
-
-P0
-
-Category Management
-
-P0
-
-Grade Management
-
-P0
-
-Product Creation and Management
-
-P0
-
-Product Listing and Details
-
-P0
-
-Shopping Cart
-
-P0
-
-Checkout and Order Creation
-
-P0
-
-Order Management
-
-P0
-
-Inventory Management
-
-P0
-
-Delivery Rate Management
-
-P1
-
-Delivery Tracking
-
-P1
-
-Customer Delivery Confirmation
-
-P1
-
-Customer-Administrator Chat
-
-P1
-
-Push Notifications
-
-P1
-
-Product Search
-
-P1
-
-Promotional Banners
-
-P2
-
-Featured Products
-
-P2
-
-Deals and Offers
-
-P2
-
-Recently Added Products
-
-P2
-
-Product Recommendations
-
-P2
-
-Advanced Product Filtering
-
-P2
-
-Sales Reports and Analytics
-
-P3
-
-6. Proposed Software Architecture
+7. Proposed Software Architecture
 
 6.1 Architectural Pattern: MVVM
-
-The application will follow the Model-View-ViewModel architecture.
-
-The architecture will separate the application into three main layers.
+The application will follow the Model-View-ViewModel architecture. The architecture will separate the application into three main layers.
 
 A. View Layer
-
 The View layer is responsible for displaying the user interface.
-
 Responsibilities:
-
 Display screens and components.
-
 Collect user input.
-
 Display product information.
-
 Display loading indicators and error messages.
-
 Observe UI state provided by ViewModels.
-
-Examples:
-
-Login Screen
-
-Registration Screen
-
-Home Screen
-
-Product Details Screen
-
-Shopping Cart Screen
-
-Checkout Screen
-
-Admin Dashboard
-
-Order Tracking Screen
-
 The View layer must not directly communicate with Firebase.
 
 B. ViewModel Layer
-
 The ViewModel layer manages the UI-related business logic.
-
 Responsibilities:
-
 Receive user actions from the View.
-
 Validate input.
-
 Request data from repositories.
-
 Manage loading, success, and error states.
-
 Provide observable UI state to the View.
-
 Coordinate operations between different repositories.
-
-Examples:
-
-LoginViewModel
-
-RegistrationViewModel
-
-HomeViewModel
-
-ProductViewModel
-
-CartViewModel
-
-CheckoutViewModel
-
-OrderViewModel
-
-AdminViewModel
-
-DeliveryViewModel
-
 The ViewModel must not contain direct Firebase database implementation.
 
 C. Model / Data Layer
-
 The Model or Data layer handles application data and communication with external services.
-
 Responsibilities:
-
 Retrieve data from Firebase.
-
 Store and update records.
-
 Handle authentication.
-
 Upload and retrieve images.
-
 Perform database operations.
-
 Provide data to ViewModels through repositories.
-
 This layer will contain:
-
 Data Models
-
 Repository Interfaces
-
 Repository Implementations
-
 Firebase Data Sources
-
 Data Mappers
-
 Validation and business-rule helpers
 
-7. Rough System Architecture Diagram
+The Flowchart of the MVVM is in PDF.
 
-The following diagram illustrates how the main components communicate.
-
-flowchart TB
-    U["Users"]
-    U --> C["Customer Interface"]
-    U --> A["Administrator Interface"]
-
-    C --> V["View Layer"]
-    A --> V
-
-    V --> VM["ViewModels"]
-    VM --> R["Repository Layer"]
-    R --> DS["Firebase Data Sources"]
-
-    DS --> AUTH["Firebase Authentication"]
-    DS --> DB["Cloud Firestore"]
-    DS --> STORAGE["Firebase Storage"]
-    DS --> FCM["Firebase Cloud Messaging"]
-
-    DB --> CF["Cloud Functions"]
-    CF --> DB
-    CF --> FCM
-    CF --> EXT["External Services"]
-
-    EXT --> MAP["Maps / Distance Service"]
-
-Architecture Flow
-
-The user interacts with the application interface.
-
-The View sends the action to the appropriate ViewModel.
-
-The ViewModel processes the request.
-
-The ViewModel communicates with the repository.
-
-The repository accesses Firebase through the appropriate data source.
-
-Firebase processes the request and returns the result.
-
-The ViewModel updates its UI state.
-
-The View automatically displays the updated information.
-
+8. Rough System Architecture Diagram
+1>The user interacts with the application interface.
+2>The View sends the action to the appropriate ViewModel.
+3>The ViewModel processes the request.
+4>The ViewModel communicates with the repository.
+5>The repository accesses Firebase through the appropriate data source.
+6>Firebase processes the request and returns the result.
+7>The ViewModel updates its UI state.
+8>The View automatically displays the updated information.
 Important: Firebase operations that require trusted validation, such as creating administrator accounts, checking VAT uniqueness, calculating authoritative delivery charges, and safely updating inventory, should be performed through trusted backend operations such as Cloud Functions.
 
-8. Firebase Architecture
-
-Firebase will serve as the primary backend infrastructure.
-
-The following Firebase services are proposed.
-
-Firebase Service
-
-Purpose
-
-Firebase Authentication
-
-Phone number verification and user authentication
-
-Cloud Firestore
-
-Store users, products, brands, categories, orders, messages, and other application data
-
-Firebase Storage
-
-Store product images and promotional banners
-
-Firebase Cloud Messaging
-
-Send push notifications
-
-Cloud Functions
-
-Execute trusted backend operations and business logic
-
-Firebase App Check
-
-Help protect backend resources from unauthorized clients
-
-Firebase Security Rules
-
-Control access to database and storage resources
-
-8.1 Authentication
-
-Firebase Authentication will manage customer and administrator authentication.
-
-Recommended approach:
-
-Phone number OTP verification for customers.
-
-Administrator accounts created through an authorized backend process.
-
-User roles stored and verified securely.
-
-Administrator access protected by server-controlled custom claims or equivalent trusted role management.
-
-Password implementation consideration:
-
-Firebase Phone Authentication already uses OTP as the authentication mechanism. A separate password requirement is therefore not automatically supported by phone authentication.
-
-For the initial version, the recommended approach is to use phone OTP authentication without a separate password.
-
-If phone number and password login is mandatory, a separate, properly secured authentication design must be selected before implementation. Passwords should never be manually stored in Firestore.
-
-8.2 Cloud Firestore
-
-Cloud Firestore will store the application's structured data.
-
-Proposed collections:
-
-Collection
-
-Purpose
-
-users
-
-Customer and administrator profiles
-
-brands
-
-Brand information
-
-categories
-
-Product categories
-
-grades
-
-Product grades
-
-products
-
-Product information and variants
-
-banners
-
-Promotional banners
-
-deals
-
-Offers and discounts
-
-carts
-
-Customer shopping carts
-
-orders
-
-Customer orders
-
-conversations
-
-Order-related conversations
-
-messages
-
-Individual chat messages
-
-delivery_settings
-
-Delivery rate configuration
-
-inventory
-
-Stock information, if maintained separately
-
-notifications
-
-Notification records
-
-8.3 Firebase Storage
-
+9. Firebase Architecture
+Firebase will serve as the primary backend infrastructure. The following Firebase services are proposed.
+Firebase Authentication-Phone number verification and user authentication
+Cloud Firestore-Store users, products, brands, categories, orders, messages, and other application data
+Firebase Storage-Store product images and promotional banners
+Firebase Cloud Messaging-Send push notifications
+Cloud Functions-Execute trusted backend operations and business logic
+Firebase App Check-Help protect backend resources from unauthorized clients
+Firebase Security Rules-Control access to database and storage resources
+
+1>Authentication
+Firebase Authentication will manage customer and administrator authentication. Recommended approach: Phone number OTP verification for customers. Administrator accounts created through an authorized backend process. User roles stored and verified securely. Administrator access protected by server-controlled custom claims or equivalent trusted role management. Password implementation consideration: Firebase Phone Authentication already uses OTP as the authentication mechanism. A separate password requirement is therefore not automatically supported by phone authentication. For the initial version, the recommended approach is to use phone OTP authentication without a separate password. If phone number and password login is mandatory, a separate, properly secured authentication design must be selected before implementation. Passwords should never be manually stored in Firestore.
+
+2>Cloud Firestore
+Cloud Firestore will store the application's structured data. Proposed collections:
+users-Customer and administrator profiles
+brands-Brand information
+categories-Product categories
+grades-Product grades
+products-Product information and variants
+banners-Promotional banners
+deals-Offers and discounts
+carts-Customer shopping carts
+orders-Customer orders
+conversations-Order-related conversations
+messages-Individual chat messages
+delivery_settings-Delivery rate configuration
+inventory-Stock information, if maintained separately
+notifications-Notification records
+
+3> Firebase Storage
 Firebase Storage will store:
-
 Product images.
-
 Brand images, if required.
-
 Promotional banners.
-
 Other application-related media.
-
 Image metadata and storage references will be stored in Firestore.
 
-8.4 Cloud Functions
-
-Cloud Functions will handle operations that should not be trusted to the client application.
-
-Examples:
-
+4> Cloud Functions
+Cloud Functions will handle operations that should not be trusted to the client application.Examples:
 Creating administrator accounts.
-
 Enforcing unique VAT numbers.
-
 Validating order creation.
-
 Calculating and saving delivery charges.
-
 Updating inventory safely.
-
 Sending notifications.
-
 Managing order status transitions.
-
 Applying server-controlled permissions.
 
-9. Proposed Database Structure
-
+10. Proposed Database Structure
 The following is the initial logical database design. It can be refined during implementation.
-
-9.1 Users
-
+1> Users
 Collection: users
-
 Document ID: Firebase Authentication UID.
-
 Fields:
-
 uid
-
 representativeName
-
 companyName
-
 vatNumber
-
 phoneNumber
-
 locationLatitude
-
 locationLongitude
-
 locationAddress
-
 role (CUSTOMER / ADMIN / SUPERADMIN)
-
 accountStatus
-
 createdAt
 
-9.2 Brands
-
+2> Brands
 Collection: brands
-
 Fields:
-
 brandId
-
 brandName
-
 countryOfOrigin
-
 isActive
-
 createdAt
 
-9.3 Categories
-
+3> Categories
 Collection: categories
-
 Fields:
-
 categoryId
-
 categoryName
-
 isBrandExclusive
-
 associatedBrandId
-
 isActive
 
-9.4 Grades
-
+4> Grades
 Collection: grades
-
 Fields:
-
 gradeId
-
 gradeName
-
 isBrandExclusive
-
 associatedBrandId
-
 isActive
 
-9.5 Products
-
+5> Products
 Collection: products
-
 Fields:
-
 productId
-
 brandId
-
 productName
-
 categoryId
-
 gradeId
-
 description
-
 imageUrls
-
 variants
-
 stockQuantity or variant-specific stock
-
 isAvailable
-
 createdAt
-
 updatedAt
-
 The variants field will contain multiple liter options, each with its own price and stock information.
-
 Example:
 
 {
@@ -1105,253 +448,95 @@ Example:
   ]
 }
 
-9.6 Orders
-
+6> Orders
 Collection: orders
-
 Fields:
-
 orderId
-
 customerId
-
 items
-
 deliveryLocation
-
 deliveryDistanceKm
-
 deliveryRatePerKm
-
 deliveryFee
-
 subtotal
-
 vatIncluded
-
 totalAmount
-
 orderStatus
-
 createdAt
-
 updatedAt
-
 deliveredAt
-
 customerConfirmedAt
-
 The order must preserve the product name, selected variant, quantity, and unit price at the time of purchase. This prevents later product-price changes from modifying historical orders.
 
-9.7 Conversations and Messages
-
+7> Conversations and Messages
 Collections: conversations and messages
-
 Conversation fields:
-
 conversationId
-
 orderId
-
 customerId
-
 adminId
-
 status
-
 createdAt
-
 Message fields:
-
 messageId
-
 conversationId
-
 senderId
-
 messageText
-
 timestamp
-
 isRead
 
-9.8 Delivery Settings
-
+8> Delivery Settings
 Collection: delivery_settings
-
 Fields:
-
 settingId
-
 deliveryRatePerKm
-
 businessLatitude
-
 businessLongitude
-
 updatedBy
-
 updatedAt
-
 The business location must be configured by the administrator or system owner.
 
-10. System Behaviour and Important Workflows
-
-10.1 Customer Registration Workflow
-
-flowchart TD
-    A["Enter Phone Number"] --> B["Send OTP"]
-    B --> C["Verify OTP"]
-    C --> D{"Verification Successful?"}
-    D -->|No| B
-    D -->|Yes| E["Registration Form"]
-    E --> F["Validate Customer Details"]
-    F --> G{"VAT Unique and Valid?"}
-    G -->|No| E
-    G -->|Yes| H["Save Customer Profile"]
-    H --> I["Open Home Page"]
+11. System Behaviour and Important Workflows
+1> Customer Registration Workflow
+A PDF has been created showing the Workflow.
 
 10.2 Order Placement Workflow
-
-flowchart TD
-    A["Browse Products"] --> B["Add to Cart"]
-    B --> C["Review Cart"]
-    C --> D["Checkout"]
-    D --> E["Calculate Delivery Fee"]
-    E --> F["Display Final Amount"]
-    F --> G["Submit Order"]
-    G --> H["Administrator Receives Order"]
-    H --> I["Verify Stock"]
-    I --> J{"Items Available?"}
-    J -->|No| K["Update: Item Not in Stock"]
-    J -->|Yes| L["Update: Packing"]
-    L --> M["Update: On Delivery Route"]
-    M --> N["Customer Receives Delivery"]
-    N --> O["Customer Confirms Delivery"]
-    O --> P["Order Completed"]
+A PDf has been created showing the Workflow.
 
 10.3 Administrator Product Creation Workflow
-
 Administrator opens Product Management.
-
 Administrator selects an existing brand.
-
 Administrator enters the product name.
-
 Administrator selects a category.
-
 Administrator selects a grade.
-
 Administrator adds one or more liter variants.
-
 Administrator enters the corresponding prices and stock quantities.
-
 Administrator enters the product description.
-
 Administrator uploads product images.
-
 System validates the information.
-
 Product information is saved in Firestore.
-
 The product becomes available to customers if it is active and in stock.
 
-11. Important Technical Decisions
-
+12. Important Technical Decisions
 The following decisions should be finalized before implementation.
-
-1. VAT Number Storage
-
+1> VAT Number Storage
 VAT numbers should be stored as Strings rather than Integers. This ensures that leading zeros are preserved and exactly nine digits can be validated.
-
-2. Password Authentication
-
+2> Password Authentication
 Phone OTP and password authentication are different authentication approaches. The initial implementation should use Firebase Phone Authentication unless a separate password-based login mechanism is explicitly required.
-
-3. Administrator Security
-
+3> Administrator Security
 Administrator creation and role assignment must be performed through trusted backend operations. Hiding the administrator registration button is not sufficient security.
-
-4. Delivery Distance
-
+4> Delivery Distance
 Delivery distance should be calculated using an appropriate routing or distance service rather than relying only on straight-line GPS distance.
-
-5. Delivery Fee
-
+5> Delivery Fee
 The delivery rate must be saved with each order to preserve the original charge.
-
-6. Inventory
-
+6> Inventory
 Stock validation and stock deduction must be performed safely on the backend to prevent multiple customers from purchasing unavailable quantities.
-
-7. Product Variants
-
+7.> Product Variants
 Each liter variant should be treated as an individually selectable item with its own price and stock quantity.
-
-8. Order History
-
+8> Order History
 Completed and cancelled orders must remain stored for historical records and customer reference.
-
-9. VAT Calculation
-
+9> VAT Calculation
 The system must clearly distinguish between VAT-inclusive product prices and delivery fees. The VAT rate and applicable tax treatment must be configured according to the business's accounting requirements.
 
-12. Day 1 Development Deliverables
-
-The goal of Day 1 is to establish a strong technical foundation before implementing individual features.
-
-The following tasks must be completed:
-
-Task
-
-Expected Deliverable
-
-Define project requirements
-
-Formal functional and non-functional requirements
-
-Finalize architecture
-
-MVVM architecture diagram
-
-Create Android project
-
-Properly configured project
-
-Establish package structure
-
-Organized MVVM folder structure
-
-Configure Firebase
-
-Firebase project connected to the application
-
-Configure Authentication
-
-Phone authentication setup
-
-Configure Firestore
-
-Database initialized
-
-Configure Storage
-
-Image storage initialized
-
-Plan database collections
-
-Initial Firestore schema
-
-Configure dependencies
-
-Required Gradle dependencies
-
-Establish navigation structure
-
-Initial screen navigation
-
-End-of-Day Goal:
-
-By the end of Day 1, the project should have a properly organized MVVM architecture, an initialized Firebase backend, a defined database structure, and a clear development foundation.
-
-No complete shopping, ordering, or administrative feature implementation is required on Day 1. The focus is on establishing the architecture correctly so that subsequent development can proceed systematically.
+13. Scalability
+I will be using Horizontal Scaling as the primary scaling strategy, rather than Vertical Scaling. Since my architecture uses Firebase, Cloud Firestore, Firebase Authentication, Cloud Storage, and Cloud Functions, horizontal scaling is a natural fit. However, I do not need to manually manage servers or add machines yourself. Firebase provides managed infrastructure that handles much of the scaling automatically.
