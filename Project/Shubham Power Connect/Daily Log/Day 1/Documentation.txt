@@ -2,287 +2,100 @@ Software Architecture:
 > Project: E-Commerce Management System
 > Development Phase: Day 1 : Architecture and Project Structure
 > Architecture Pattern: Model-View-ViewModel (MVVM)
-Backend Infrastructure: Firebase
-Database: Cloud Firestore
-Authentication: Firebase Authentication
-File Storage: Firebase Cloud Storage
+> Backend Infrastructure: Firebase
+> Database: Cloud Firestore
+> Authentication: Firebase Authentication
+> File Storage: Firebase Cloud Storage
 
-1. Introduction
+1.Purpose:
+The purpose of this project is to develop an e-commerce system that allows customers to browse products, place orders, track deliveries, and communicate with administrators. The system will also provide administrators with tools to manage products, brands, categories, grades, inventory, customer accounts, orders, delivery progress, and delivery charges.The application will use the MVVM architectural pattern to maintain a clean separation between the user interface, business logic, and data management. Firebase will be used as the primary backend infrastructure to provide authentication, database management, image storage, notifications, and server-side operations.
 
-1.1 Purpose
-
-The purpose of this project is to develop an e-commerce system that allows customers to browse products, place orders, track deliveries, and communicate with administrators.
-
-The system will also provide administrators with tools to manage products, brands, categories, grades, inventory, customer accounts, orders, delivery progress, and delivery charges.
-
-The application will use the MVVM architectural pattern to maintain a clean separation between the user interface, business logic, and data management.
-
-Firebase will be used as the primary backend infrastructure to provide authentication, database management, image storage, notifications, and server-side operations.
-
-1.2 System Users
-
+2.System Users:
 The system will have two primary user roles:
-
-1. Customer
-
-Register and log in using a mobile phone number.
-
-Browse and search for products.
-
-View product details and prices.
-
-Add products to a cart and place orders.
-
-Track order progress.
-
-Communicate with administrators.
-
-Confirm successful delivery.
-
-2. Administrator
-
-Log in using an administrator account created by an authorized administrator.
-
-Browse and purchase products using the same customer functionality.
-
-Manage products, brands, categories, and grades.
-
-Manage inventory and order availability.
-
-Update order progress.
-
-Manage customer information.
-
-Configure delivery charges.
-
-Communicate with customers.
-
-An administrator account cannot be created through public customer registration.
-
-2. Functional Requirements
-
-Functional requirements describe the specific operations and services that the system must provide.
-
-2.1 Authentication and User Registration
-
-2.1.1 Customer Registration
-
-Customers must register using their mobile phone number.
-
-The registration process will consist of two stages:
-
-Stage 1: Phone Number Verification
-
-The customer enters their mobile phone number.
-
-The system sends an OTP (One-Time Password).
-
-The customer enters the received OTP.
-
-The system verifies the OTP.
-
-Upon successful verification, the customer proceeds to the registration form.
-
-Stage 2: Customer Information
-
-The customer must provide the following information:
-
-Field
-
-Data Type
-
-Requirements
-
-Representative Name
-
-String
-
-Required
-
-Company Name
-
-String
-
-Required
-
-VAT Number
-
-String
-
-Exactly 9 numeric digits; must be unique
-
-Location
-
-Geographic Coordinates
-
-Obtained using device location services
-
-Phone Number
-
-String
-
-Automatically populated from verified phone number; cannot be edited
-
-Password
-
-String
-
-Minimum 9 characters, including at least one number and one special character
-
-Additional requirements:
-
-A password visibility toggle must be available.
-
-Location permission must be requested before accessing the device's current location.
-
-If location permission is denied, the customer should be allowed to select a location manually from the map.
-
-VAT numbers must be validated before account creation.
-
-Duplicate VAT numbers must not be accepted.
-
-2.1.2 Administrator Authentication
-
-Administrators must log in using their authorized credentials.
-
-Public administrator registration must not be available.
-
-Only an existing authorized administrator or Super Administrator can create another administrator account.
-
-Administrator privileges must be assigned and verified securely.
-
-A normal customer must never be able to grant themselves administrator privileges.
-
-2.2 Customer Dashboard / Home Page
-
-After successful authentication, the customer will be redirected to the home page.
-
-The home page must contain the following sections:
-
-Promotional Banners: Display promotional advertisements and special offers.
-
-Product Filters: Dropdown filters for Brand, Grade, and Product.
-
-Featured Products: Display selected or promoted products.
-
-Categories: Display available product categories.
-
-Deals and Offers: Display currently available discounts and promotions.
-
-Recently Added Products: Display newly added products.
-
-Product Search: Allow customers to search products by name.
-
-Shopping Cart: Provide access to the customer's cart through a floating button.
-
-Conditional Banner Display
-
-The promotional banner section must be displayed only when active banners are available.
-
-If no active banner exists, the banner section must be hidden completely. The product filters and other content must move upward without leaving unnecessary blank space.
-
-2.3 Product Management and Product Details
-
+1> Customer:
+    1. Register and log in using a mobile phone number.
+    2. Browse and search for products.
+    3. View product details and prices.
+    4. Add products to a cart and place orders.
+    5. Track order progress.
+    6. Communicate with administrators.
+    7. Confirm successful delivery.
+
+2> Administrator:
+    1. Log in using an administrator account created by an authorized administrator.
+    2. Browse and purchase products using the same customer functionality.
+    3. Manage products, brands, categories, and grades.
+    4. Manage inventory and order availability.
+    5. Update order progress.
+    6. Manage customer information.
+    7. Configure delivery charges.
+    8. Communicate with customers.
+    9. An administrator account cannot be created through public customer registration.
+
+3.Functional Requirements:
+1>Authentication and User Registration
+    1. Customer Registration:
+    Customers must register using their mobile phone number. The registration process will consist of two stages: 
+    Stage 1: Phone Number Verification: The customer enters their mobile phone number. The system sends an OTP (One-Time Password). The customer enters the received OTP. The system verifies the OTP. Upon successful verification, the customer proceeds to the registration form.
+
+    2. Customer Information:
+    The customer must provide the following information:
+        Representative Name-String
+        Company-String
+        Vat No- int and make sure it is exactly 9 and has not been used before. One Vat no cannot be used twice, hence account sharing is okay.
+        Location- Extract form map and using current location
+        Phone no: Do not let enter. Just use the phone number used for login
+        Password:Greater than 8 digits, has a symbol and numbers
+    Additional requirements:
+        A password visibility toggle must be available.
+        Location permission must be requested before accessing the device's current location. If location permission is denied, the customer should be allowed to select a location manually from the map.
+        VAT numbers must be validated before account creation.
+        Duplicate VAT numbers and Phone Numers must not be accepted.
+    
+    3. Administrator Authentication:
+        Administrators must log in using their authorized credentials. Public administrator registration must not be available. Only an existing authorized administrator or Super Administrator can create another administrator account. Administrator privileges must be assigned and verified securely. A normal customer must never be able to grant themselves administrator privileges.
+
+2> Customer Dashboard / Home Page:
+After successful authentication, the customer will be redirected to the home page. The home page must contain the following sections:
+    1. Promotional Banners: Display promotional advertisements and special offers.
+    2. Product Filters: Dropdown filters for Brand, Grade, and Product.
+    3. Featured Products: Display selected or promoted products.
+    4. Categories: Display available product categories.
+    5. Deals and Offers: Display currently available discounts and promotions.
+    6. Recently Added Products: Display newly added products.
+    7. Product Search: Allow customers to search products by name.
+    8. Shopping Cart: Provide access to the customer's cart through a floating button.
+Conditional Banner Display-The promotional banner section must be displayed only when active banners are available. If no active banner exists, the banner section must be hidden completely. The product filters and other content must move upward without leaving unnecessary blank space.
+
+3> Product Management and Product Details:
 Customers must be able to view detailed information about each product.
+    1. Product Information:
+    Each product must contain: 
+        Brand Name: String
+        Product Name: String
+        Category: String
+        Ltr: Int
+        Price: Float
+        Grade: String
+        Desc: String
+        Image: Image
+    Below the main product information, the system must display three recommendation sections:
+        Section 1: Same Brand: Display products belonging to the same brand. Prioritize best-selling products.
+        Section 2: Same Grade: Display products with the same grade. Products may belong to different brands. Prioritize best-selling products.
+        Section 3: Same Category: Display products belonging to the same category. Products may belong to different brands. Prioritize best-selling products. Products that are already being viewed should not be unnecessarily repeated in recommendation lists.
 
-Product Information
-
-Each product must contain:
-
-Field
-
-Description
-
-Brand Name
-
-Brand associated with the product
-
-Product Name
-
-Name of the product
-
-Category
-
-Product category
-
-Grade
-
-Product grade or classification
-
-Liter Selection
-
-Available liter quantities or variants
-
-Price per Liter
-
-Price associated with each liter variant
-
-Description
-
-Detailed product description
-
-Images
-
-One or more product images
-
-Availability
-
-Current stock availability
-
-Product Recommendations
-
-Below the main product information, the system must display three recommendation sections:
-
-Section 1: Same Brand
-
-Display products belonging to the same brand.
-
-Prioritize best-selling products.
-
-Section 2: Same Grade
-
-Display products with the same grade.
-
-Products may belong to different brands.
-
-Prioritize best-selling products.
-
-Section 3: Same Category
-
-Display products belonging to the same category.
-
-Products may belong to different brands.
-
-Prioritize best-selling products.
-
-Products that are already being viewed should not be unnecessarily repeated in recommendation lists.
-
-2.4 Shopping Cart and Checkout
-
-Customers must be able to add products to their shopping cart.
-
-The cart must support:
-
-Adding products.
-
-Removing products.
-
-Increasing or decreasing quantities.
-
-Selecting the required liter variant.
-
-Viewing individual product prices.
-
-Calculating the subtotal.
-
-Viewing VAT-inclusive pricing.
-
-Displaying delivery charges.
-
-Displaying the final payable amount.
-
-Checkout Requirements
-
+4> Shopping Cart and Checkout:
+Customers must be able to add products to their shopping cart. The cart must support:
+    1. Adding products.
+    2. Removing products.
+    3. Increasing or decreasing quantities.
+    4. Selecting the required liter variant.
+    5. Viewing individual product prices.
+    6. Calculating the subtotal.
+    7. Viewing VAT-inclusive pricing.
+    8. Displaying delivery charges.
+    9. Displaying the final payable amount.
+    10. Checkout Requirements
 During checkout:
 
 The system must display the customer's registered delivery location.
