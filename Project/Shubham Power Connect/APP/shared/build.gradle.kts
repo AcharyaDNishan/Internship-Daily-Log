@@ -6,6 +6,7 @@ plugins {
     alias(libs.plugins.androidMultiplatformLibrary)
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
+    alias(libs.plugins.googleGmsGoogleServices)
 }
 
 kotlin {
@@ -75,5 +76,6 @@ kotlin {
 }
 
 dependencies {
+    implementation(libs.firebase.auth)
     androidRuntimeClasspath(libs.compose.uiTooling)
 }
