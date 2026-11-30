@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "994244157760",
+    "project_id": "shubhampowerconnect",
+    "storage_bucket": "shubhampowerconnect.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:994244157760:android:184cf51efbb9b44c76daa5",
+        "android_client_info": {
+          "package_name": "com.nishan.shubhampowerconnect"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAxwJ6GntmhizbOhi-kAoedc_twonN6nVI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
