@@ -1,47 +1,97 @@
 package com.nishan.shubhampowerconnect
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.safeContentPadding
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
-import org.jetbrains.compose.resources.painterResource
+import com.nishan.shubhampowerconnect.model.AppRole
+import com.nishan.shubhampowerconnect.ui.AdminDashboardScreen
+import com.nishan.shubhampowerconnect.ui.AuthScreen
+import com.nishan.shubhampowerconnect.ui.CartCheckoutScreen
+import com.nishan.shubhampowerconnect.ui.CatalogScreen
+import com.nishan.shubhampowerconnect.ui.OrderHistoryScreen
+import com.nishan.shubhampowerconnect.viewmodel.AuthUiState
+import com.nishan.shubhampowerconnect.viewmodel.AuthViewModel
+import com.nishan.shubhampowerconnect.viewmodel.OrderViewModel
+import com.nishan.shubhampowerconnect.viewmodel.ProductViewModel
 
-import shubhampowerconnect.shared.generated.resources.Res
-import shubhampowerconnect.shared.generated.resources.compose_multiplatform
+enum class AppScreen {
+    AUTH,
+    CATALOG,
+    CART,
+    ORDERS,
+    ADMIN
+}
 
 @Composable
-@Preview
-fun App() {
+fun App(
+    authViewModel: AuthViewModel? = null,
+    productViewModel: ProductViewModel? = null,
+    orderViewModel: OrderViewModel? = null,
+    onSendOtpRequested: ((String) -> Unit)? = null
+) {
     MaterialTheme {
-        var showContent by remember { mutableStateOf(false) }
-        Column(
-            modifier = Modifier
-                .background(MaterialTheme.colorScheme.primaryContainer)
-                .safeContentPadding()
-                .fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Button(onClick = { showContent = !showContent }) {
-                Text("Click me!")
+        var currentScreen by remember { mutableStateOf(AppScreen.AUTH) }
+        val authState = authViewModel?.uiState?.collectAsState()?.value
+
+        val currentUser = (authState as? AuthUiState.Authenticated)?.user
+
+        LaunchedEffect(authState) {
+            if (authState is AuthUiState.Authenticated) {
+                currentScreen = if (authState.user.role == AppRole.ADMIN || authState.user.role == AppRole.SUPERADMIN) {
+                    AppScreen.ADMIN
+                } else {
+                    AppScreen.CATALOG
+                }
+            } else if (authState is AuthUiState.Idle || authState is AuthUiState.Error) {
+                currentScreen = AppScreen.AUTH
             }
-            AnimatedVisibility(showContent) {
-                val greeting = remember { Greeting().greet() }
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Image(painterResource(Res.drawable.compose_multiplatform), null)
-                    Text("Compose: $greeting")
+        }
+
+        when (currentScreen) {
+            AppScreen.AUTH -> {
+                if (authViewModel != null) {
+                    AuthScreen(
+                        authViewModel = authViewModel,
+                        onSendOtpRequested = { phone -> onSendOtpRequested?.invoke(phone) },
+                        onAuthSuccess = { currentScreen = AppScreen.CATALOG }
+                    )
+                }
+            }
+            AppScreen.CATALOG -> {
+                if (productViewModel != null && orderViewModel != null) {
+                    CatalogScreen(
+                        productViewModel = productViewModel,
+                        onAddToCart = { product, liters ->
+                            orderViewModel.addToCart(product, liters)
+                        },
+                        onViewCartClicked = { currentScreen = AppScreen.CART }
+                    )
+                }
+            }
+            AppScreen.CART -> {
+                if (orderViewModel != null && currentUser != null) {
+                    CartCheckoutScreen(
+                        orderViewModel = orderViewModel,
+                        currentUser = currentUser,
+                        onBackClicked = { currentScreen = AppScreen.CATALOG },
+                        onOrderPlaced = { currentScreen = AppScreen.ORDERS }
+                    )
+                }
+            }
+            AppScreen.ORDERS -> {
+                if (orderViewModel != null && currentUser != null) {
+                    OrderHistoryScreen(
+                        orderViewModel = orderViewModel,
+                        currentUser = currentUser,
+                        onBackClicked = { currentScreen = AppScreen.CATALOG }
+                    )
+                }
+            }
+            AppScreen.ADMIN -> {
+                if (orderViewModel != null) {
+                    AdminDashboardScreen(
+                        orderViewModel = orderViewModel,
+                        onBackClicked = { currentScreen = AppScreen.CATALOG }
+                    )
                 }
             }
         }

@@ -1,0 +1,13 @@
+connectorId: example
+generate:
+  kotlinSdk:
+    - outputDir: ../../desktopApp/src/main/kotlin
+      package: com.google.firebase.dataconnect.generated
+      clientCache: {}
+    - outputDir: ../../androidApp/src/main/kotlin
+      package: com.google.firebase.dataconnect.generated
+      clientCache: {}
+  swiftSdk:
+    - outputDir: ../../FirebaseDataConnectGenerated
+      package: DataConnectGenerated
+      clientCache: {}
