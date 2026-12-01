@@ -43,7 +43,8 @@ import com.nishan.shubhampowerconnect.ui.WaveBG
 
 @Composable
 fun SigninScr(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onFirstButtonClick: () -> Unit = {}
 ) {
     var phoneno by remember { mutableStateOf("") }
     Box(
@@ -125,7 +126,7 @@ fun SigninScr(
                 }
                 Text(
                     "Have an Account?",
-                    Modifier.clickable{true,LoginScreen()}
+                    Modifier.clickable(onClick = onFirstButtonClick)
                 )
             }
         }

@@ -1,12 +1,15 @@
 package com.nishan.shubhampowerconnect
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -42,40 +45,61 @@ fun StartPage(
         verticalArrangement = Arrangement.Center
     ){
         Text(
-            text = "Shubham Power Connect",
-            fontSize = 24.sp,
+            text = "Shubham Power",
+            fontSize = 35.sp,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFFF8F8F8)
+            color=Color.White
+        )
+        Text(
+            text = "Connect",
+            fontSize = 35.sp,
+            fontWeight = FontWeight.Bold,
+            color=Color.White
         )
         Spacer(modifier = Modifier.height(35.dp))
         Button(
             onClick = onFirstButtonClick,
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC66F7F)),
             shape = RoundedCornerShape(0.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFFC41036)
+            ),
             modifier = Modifier
-                .fillMaxWidth()
+                .width(150.dp)
                 .height(50.dp)
-        ) {
+                .border(
+                    width = 2.dp,
+                    color = Color.White,
+                    shape = RoundedCornerShape(0.dp)
+                )
+        ){
             Text(
                 text = "Log In",
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.Black
+                color=Color.White
             )
         }
+        Spacer(modifier = Modifier.height(35.dp))
         Button(
-            onClick = onSecondButtonClick,
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC66F7F)),
+            onClick = onFirstButtonClick,
             shape = RoundedCornerShape(0.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFFC41036)
+            ),
             modifier = Modifier
-                .fillMaxWidth()
+                .width(150.dp)
                 .height(50.dp)
-        ) {
+                .border(
+                    width = 2.dp,
+                    color = Color.White,
+                    shape = RoundedCornerShape(0.dp)
+                )
+        ){
             Text(
                 text = "Sign In",
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.Black
+                color = Color.White
             )
         }
 

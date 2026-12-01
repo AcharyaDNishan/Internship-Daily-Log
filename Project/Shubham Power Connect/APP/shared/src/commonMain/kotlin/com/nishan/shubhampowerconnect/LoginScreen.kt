@@ -43,7 +43,8 @@ import com.nishan.shubhampowerconnect.ui.WaveBG
 
 @Composable
 fun LoginScreen(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSecondButtonClick: () -> Unit = {}
 ) {
     var phoneno by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -185,7 +186,7 @@ fun LoginScreen(
                 }
                 Text(
                     "Don't have an Account?",
-                    Modifier.clickable{SiginScr()}
+                    Modifier.clickable(onClick = onSecondButtonClick)
                 )
             }
         }
