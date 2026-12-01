@@ -2,6 +2,7 @@ package com.nishan.shubhampowerconnect
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,11 +23,10 @@ fun App(modifier: Modifier = Modifier) {
             if (isSplash) {
                 SplashSc(onTimeout = { showSplash = false })
             } else {
-                LoginScreen(
-                    onSignInClick = { email, password ->
-
-                    },
-                    onSignUpClick = { /* Navigate to Sign Up */ }
+                StartPage(
+                    onFirstButtonClick = LoginScreen(modifier=modifier),
+                    onSecondButtonClick = SigninScr(modifier=modifier)
+                )
                 )
             }
         }

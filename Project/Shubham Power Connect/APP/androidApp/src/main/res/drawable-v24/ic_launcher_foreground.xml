@@ -4,6 +4,11 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <group
+        android:scaleX="0.68"
+        android:scaleY="0.68"
+        android:translateX="17.28"
+        android:translateY="17.28">
     <!-- White Border Frame -->
     <path
         android:fillColor="#FFFFFF"
@@ -78,5 +83,6 @@
         <path
             android:fillColor="#FFFFFF"
             android:pathData="M70.5,81.3h1.3l0.9,1.5l0.9,-1.5h1.3v4.1h-1.2v-2.1l-1.0,1.5l-1.0,-1.5v2.1h-1.2z" />
+    </group>
     </group>
 </vector>

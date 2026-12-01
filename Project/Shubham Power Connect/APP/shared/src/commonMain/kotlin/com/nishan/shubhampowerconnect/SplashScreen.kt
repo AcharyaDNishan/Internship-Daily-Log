@@ -39,7 +39,7 @@ fun SplashSc(
     onTimeout: () -> Unit = {}
 ) {
     LaunchedEffect(Unit) {
-        delay(5000L)
+        delay(1000L)
         onTimeout()
     }
     val spokeCount = 12
