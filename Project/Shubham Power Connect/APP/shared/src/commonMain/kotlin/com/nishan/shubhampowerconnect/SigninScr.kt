@@ -1,19 +1,16 @@
 package com.nishan.shubhampowerconnect
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -30,13 +27,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nishan.shubhampowerconnect.ui.WaveBG
@@ -44,9 +38,12 @@ import com.nishan.shubhampowerconnect.ui.WaveBG
 @Composable
 fun SigninScr(
     modifier: Modifier = Modifier,
-    onFirstButtonClick: () -> Unit = {}
+    onFirstButtonClick: () -> Unit = {},
+    otp: (phoneNumber: String) -> Unit = {}
 ) {
     var phoneno by remember { mutableStateOf("") }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -61,7 +58,7 @@ fun SigninScr(
         ) {
             Spacer(Modifier.size(25.dp))
             Text(
-                text = "Sign In",
+                text = "Sign Up",
                 fontSize = 28.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -70,10 +67,12 @@ fun SigninScr(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                // Phone Number Field
                 BasicTextField(
                     value = phoneno,
-                    onValueChange = { phoneno = it },
+                    onValueChange = {
+                        phoneno = it
+                        errorMessage = null
+                    },
                     singleLine = true,
                     textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
                     cursorBrush = SolidColor(Color(0xFFEC5F5F)),
@@ -108,9 +107,23 @@ fun SigninScr(
                         }
                     }
                 )
+                if (errorMessage != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = errorMessage!!,
+                        color = Color.Red,
+                        fontSize = 12.sp
+                    )
+                }
                 Spacer(Modifier.size(16.dp))
                 Button(
-                    onClick = {  },
+                    onClick = {
+                        if (phoneno.isBlank()) {
+                            errorMessage = "Please enter a valid phone number"
+                        } else {
+                            otp(phoneno)
+                        }
+                    },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF93051B)),
                     shape = RoundedCornerShape(0.dp),
                     modifier = Modifier
@@ -118,12 +131,13 @@ fun SigninScr(
                         .height(48.dp)
                 ) {
                     Text(
-                        text = "Sign In",
+                        text = "Verify",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White
                     )
                 }
+                Spacer(Modifier.height(16.dp))
                 Text(
                     "Have an Account?",
                     Modifier.clickable(onClick = onFirstButtonClick)

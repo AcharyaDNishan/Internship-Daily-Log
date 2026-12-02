@@ -1,6 +1,5 @@
 package com.nishan.shubhampowerconnect
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -30,7 +28,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -40,16 +37,23 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nishan.shubhampowerconnect.ui.WaveBG
+import dev.gitlive.firebase.Firebase
+import dev.gitlive.firebase.auth.auth
+import dev.gitlive.firebase.firestore.firestore
+import kotlin.time.Clock
 
 @Composable
 fun LoginScreen(
     modifier: Modifier = Modifier,
-    onSecondButtonClick: () -> Unit = {}
+    onSecondButtonClick: () -> Unit = {},
+    currentTimeMillis: Clock.System.() -> String
 ) {
     var phoneno by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
-
+    val uid = Firebase.auth.currentUser?.uid ?: return
+    val db = Firebase.firestore
+    val userdb=db.collection("users").document(uid).get()
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -73,8 +77,7 @@ fun LoginScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                // Phone Number Field
-                BasicTextField(
+               BasicTextField(
                     value = phoneno,
                     onValueChange = { phoneno = it },
                     singleLine = true,

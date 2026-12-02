@@ -81,7 +81,7 @@ fun StartPage(
         }
         Spacer(modifier = Modifier.height(35.dp))
         Button(
-            onClick = onFirstButtonClick,
+            onClick = onSecondButtonClick,
             shape = RoundedCornerShape(0.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = Color(0xFFC41036)
@@ -96,7 +96,7 @@ fun StartPage(
                 )
         ){
             Text(
-                text = "Sign In",
+                text = "Sign Up",
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White

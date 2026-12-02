@@ -17,6 +17,8 @@ import androidx.navigation.compose.rememberNavController
 fun App(modifier: Modifier = Modifier) {
     val navController = rememberNavController()
     var showSplash by remember { mutableStateOf(true) }
+    var userPhone by remember { mutableStateOf("") }
+    var userUid by remember { mutableStateOf("") }
     MaterialTheme {
         Crossfade(
             targetState = showSplash,
@@ -38,12 +40,51 @@ fun App(modifier: Modifier = Modifier) {
                         )
                     }
                     composable("login") {
-                        LoginScreen(modifier = modifier,
-                        onSecondButtonClick = { navController.navigate("signin") })
+                        LoginScreen(
+                            modifier = modifier,
+                        ) { navController.navigate("signin") }
                     }
                     composable("signin") {
-                        SigninScr(modifier = modifier,
-                        onFirstButtonClick = { navController.navigate("login") })
+                        SigninScr(
+                            modifier = modifier,
+                            onFirstButtonClick = { navController.navigate("login") },
+                            otp = { phone ->
+                                userPhone = phone
+                                navController.navigate("otp")
+                            }
+                        )
+                    }
+                    composable("otp") {
+                        OTPCheck(
+                            modifier = modifier,
+                            phoneNumber = userPhone,
+                            password = { uid, phone ->
+                                if (uid.isNotBlank()) userUid = uid
+                                if (phone.isNotBlank()) userPhone = phone
+                                navController.navigate("passset")
+                            }
+                        )
+                    }
+                    composable("passset") {
+                        PassSet(
+                            modifier = modifier,
+                            uid = userUid,
+                            phoneNumber = userPhone,
+                            profileset = { navController.navigate("profileset") }
+                        )
+                    }
+                    composable("profileset") {
+                        ProfileSet(
+                            modifier = modifier,
+                            uid = userUid,
+                            phoneNumber = userPhone,
+                            home = { navController.navigate("home") }
+                        )
+                    }
+                    composable("home") {
+                        LoginScreen(
+                            modifier = modifier,
+                        ) { navController.navigate("signin") }
                     }
                 }
             }
