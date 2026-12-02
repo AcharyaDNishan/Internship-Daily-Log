@@ -40,20 +40,16 @@ import com.nishan.shubhampowerconnect.ui.WaveBG
 import dev.gitlive.firebase.Firebase
 import dev.gitlive.firebase.auth.auth
 import dev.gitlive.firebase.firestore.firestore
-import kotlin.time.Clock
 
 @Composable
 fun LoginScreen(
     modifier: Modifier = Modifier,
     onSecondButtonClick: () -> Unit = {},
-    currentTimeMillis: Clock.System.() -> String
-) {
+    ) {
     var phoneno by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     val uid = Firebase.auth.currentUser?.uid ?: return
-    val db = Firebase.firestore
-    val userdb=db.collection("users").document(uid).get()
     Box(
         modifier = modifier
             .fillMaxSize()

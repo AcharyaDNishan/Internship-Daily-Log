@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.gitlive.firebase.Firebase
 import dev.gitlive.firebase.firestore.firestore
+import com.nishan.shubhampowerconnect.rememberProfileUploader
 import kotlinx.coroutines.launch
 
 @Composable
@@ -59,8 +60,10 @@ fun ProfileSet(
     var photoBytes by remember { mutableStateOf<ByteArray?>(null) }
     var photoUrl by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
+    val profileUploader = rememberProfileUploader()
     val imagePickerLauncher = rememberImagePickerLauncher { bytes ->
         photoBytes = bytes
     }
@@ -349,40 +352,32 @@ fun ProfileSet(
                     )
                 }
 
+                if (errorMessage.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = errorMessage,
+                        fontSize = 13.sp,
+                        color = Color(0xFF93051B)
+                    )
+                }
+
                 Spacer(Modifier.height(28.dp))
 
                 Button(
                     onClick = {
                         scope.launch {
                             isLoading = true
+                            errorMessage = ""
                             try {
-                                var finalPhotoUrl = photoUrl
-                                if (photoBytes != null) {
-                                    val storage = Firebase.storage
-                                    val db = Firebase.firestore
-                                    val uidToUse = uid.takeIf { it.isNotBlank() } ?: return@launch
-                                    val path = "profile_pictures/${uidToUse}_${getCurrentTimeMillis()}.jpg"
-                                    storage.reference.child(path).putBytes(photoBytes!!)
-                                        .addOnSuccessListener {
-                                            storage.reference.child(path).downloadUrlTask
-                                                .addOnSuccessListener {
-                                                    finalPhotoUrl = it.result.toString()
-                                                    val profileData = mapOf(
-                                                        "companyName" to cname,
-                                                        "vatNo" to vatno,
-                                                        "location" to location,
-                                                        "name" to name,
-                                                        "photoUrl" to finalPhotoUrl
-                                                    )
-                                                    db.collection("users").document(uidToUse).set(profileData)
-                                                }
-                                        }
-                                        .addOnFailureListener {
-                                            home()
-                                        }
-                                    return@launch
+                                val uidToUse = uid.takeIf { it.isNotBlank() }
+                                val bytes = photoBytes
+                                val finalPhotoUrl = if (uidToUse != null && bytes != null && bytes.isNotEmpty()) {
+                                    profileUploader.uploadProfilePhoto(uidToUse, bytes)
+                                } else {
+                                    photoUrl
                                 }
-                                if (uid.isNotBlank()) {
+                                photoUrl = finalPhotoUrl
+                                if (uidToUse != null) {
                                     val db = Firebase.firestore
                                     val profileData = mapOf(
                                         "companyName" to cname,
@@ -391,11 +386,11 @@ fun ProfileSet(
                                         "name" to name,
                                         "photoUrl" to finalPhotoUrl
                                     )
-                                    db.collection("users").document(uid).set(profileData)
+                                    db.collection("users").document(uidToUse).set(profileData)
                                 }
                                 home()
                             } catch (e: Exception) {
-                                home()
+                                errorMessage = "Could not save your profile. Please try again."
                             } finally {
                                 isLoading = false
                             }

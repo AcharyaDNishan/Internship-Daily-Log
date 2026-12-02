@@ -2,6 +2,11 @@ package com.nishan.shubhampowerconnect
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import dev.gitlive.firebase.Firebase
+import dev.gitlive.firebase.storage.Data
+import dev.gitlive.firebase.storage.storage
+import dev.gitlive.firebase.storage.storageMetadata
+import org.khronos.webgl.Uint8Array
 import web.dom.document
 import web.events.Event
 import web.events.EventHandler
@@ -43,4 +48,20 @@ class JsImagePickerLauncher(
 @Composable
 actual fun rememberImagePickerLauncher(onImagePicked: (ByteArray?) -> Unit): ImagePickerLauncher {
     return remember { JsImagePickerLauncher(onImagePicked) }
+}
+
+class JsProfileUploader : ProfileUploader {
+    override suspend fun uploadProfilePhoto(uid: String, photoBytes: ByteArray): String {
+        val ref = Firebase.storage.reference
+            .child("profile_pictures/${uid}_${getCurrentTimeMillis()}.jpg")
+        val data = Uint8Array(photoBytes.size)
+        data.set(photoBytes.toTypedArray())
+        ref.putData(Data(data), storageMetadata { contentType = "image/jpeg" })
+        return ref.getDownloadUrl()
+    }
+}
+
+@Composable
+actual fun rememberProfileUploader(): ProfileUploader {
+    return remember { JsProfileUploader() }
 }

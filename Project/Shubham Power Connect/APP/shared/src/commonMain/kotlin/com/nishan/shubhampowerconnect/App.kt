@@ -28,7 +28,7 @@ fun App(modifier: Modifier = Modifier) {
             if (isSplash) {
                 SplashSc(onTimeout = { showSplash = false })
             } else {
-                NavHost(
+                                NavHost(
                     navController = navController,
                     startDestination = "start"
                 ) {
@@ -78,13 +78,8 @@ fun App(modifier: Modifier = Modifier) {
                             modifier = modifier,
                             uid = userUid,
                             phoneNumber = userPhone,
-                            home = { navController.navigate("home") }
+                            home = { showSplash = true }
                         )
-                    }
-                    composable("home") {
-                        LoginScreen(
-                            modifier = modifier,
-                        ) { navController.navigate("signin") }
                     }
                 }
             }

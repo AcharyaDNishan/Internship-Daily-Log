@@ -25,3 +25,14 @@ class JvmImagePickerLauncher(
 actual fun rememberImagePickerLauncher(onImagePicked: (ByteArray?) -> Unit): ImagePickerLauncher {
     return remember { JvmImagePickerLauncher(onImagePicked) }
 }
+
+class JvmProfileUploader : ProfileUploader {
+    override suspend fun uploadProfilePhoto(uid: String, photoBytes: ByteArray): String {
+        throw UnsupportedOperationException("Profile picture upload is not supported on desktop")
+    }
+}
+
+@Composable
+actual fun rememberProfileUploader(): ProfileUploader {
+    return remember { JvmProfileUploader() }
+}
