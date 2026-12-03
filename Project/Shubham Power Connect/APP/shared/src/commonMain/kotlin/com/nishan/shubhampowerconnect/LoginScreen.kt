@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nishan.shubhampowerconnect.ui.WaveBG
@@ -45,11 +46,12 @@ import dev.gitlive.firebase.firestore.firestore
 fun LoginScreen(
     modifier: Modifier = Modifier,
     onSecondButtonClick: () -> Unit = {},
+    home: () -> Unit = {},
     ) {
     var phoneno by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
-    val uid = Firebase.auth.currentUser?.uid ?: return
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -169,7 +171,7 @@ fun LoginScreen(
                 )
                 Spacer(Modifier.height(32.dp))
                 Button(
-                    onClick = {  },
+                    onClick = home,
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF93051B)),
                     shape = RoundedCornerShape(0.dp),
                     modifier = Modifier
@@ -190,4 +192,10 @@ fun LoginScreen(
             }
         }
     }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun LoginScreenPreview(modifier: Modifier= Modifier){
+    LoginScreen(Modifier)
 }

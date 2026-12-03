@@ -42,7 +42,9 @@ fun App(modifier: Modifier = Modifier) {
                     composable("login") {
                         LoginScreen(
                             modifier = modifier,
-                        ) { navController.navigate("signin") }
+                         { navController.navigate("signin") },
+                                 { navController.navigate("home")},
+                        )
                     }
                     composable("signin") {
                         SigninScr(
@@ -78,9 +80,37 @@ fun App(modifier: Modifier = Modifier) {
                             modifier = modifier,
                             uid = userUid,
                             phoneNumber = userPhone,
-                            home = { showSplash = true }
+                            home = { navController.navigate("home")}
                         )
                     }
+                    composable("home") {
+                        HomeScreen(
+                            modifier = modifier,
+                            uid = userUid,
+                            phoneNumber = userPhone,
+                            cartv = { navController.navigate("cartview")},
+                            profilev = { navController.navigate("profileview")}
+                        )
+                    }
+                                    composable("cartview") {
+                                        CartScreen(
+                                            modifier = modifier,
+                                            uid = userUid,
+                                            phoneNumber = userPhone,
+                                            homev = { navController.navigate("home")},
+                                            profilev = { navController.navigate("profileview")}
+                                        )
+                                    }
+                                    composable("profileview") {
+                                        ProfileScreen(
+                                            modifier = modifier,
+                                            uid = userUid,
+                                            phoneNumber = userPhone,
+                                            cartv = { navController.navigate("cartview")},
+                                            homev = { navController.navigate("home")},
+                                            logout={ navController.navigate("start")}
+                                        )
+                                    }
                 }
             }
         }
