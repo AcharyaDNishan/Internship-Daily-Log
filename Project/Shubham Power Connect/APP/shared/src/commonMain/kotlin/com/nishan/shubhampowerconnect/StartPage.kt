@@ -1,5 +1,6 @@
 package com.nishan.shubhampowerconnect
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +23,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.jetbrains.compose.resources.painterResource
+import shubhampowerconnect.shared.generated.resources.Res
+import shubhampowerconnect.shared.generated.resources.logophoto
 
 @Composable
 fun StartPage(
@@ -44,6 +48,11 @@ fun StartPage(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ){
+        Image(
+            painterResource(Res.drawable.logophoto),
+            "Start Company Logo"
+        )
+        Spacer(Modifier.size(20.dp))
         Text(
             text = "Shubham Power",
             fontSize = 35.sp,
