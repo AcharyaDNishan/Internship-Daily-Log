@@ -39,7 +39,8 @@ import com.nishan.shubhampowerconnect.ui.WaveBG
 fun SigninScr(
     modifier: Modifier = Modifier,
     onFirstButtonClick: () -> Unit = {},
-    otp: (phoneNumber: String) -> Unit = {}
+    otp: (phoneNumber: String) -> Unit = {},
+    termsandcon: ()->Unit={}
 ) {
     var phoneno by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -115,6 +116,13 @@ fun SigninScr(
                         fontSize = 12.sp
                     )
                 }
+                Spacer(Modifier.size(16.dp))
+                Text(
+                    "Read Terms and Conditions before creating an Account.",
+                    Modifier.clickable(onClick = termsandcon),
+                    fontSize=10.sp,
+                    color=Color(0xFF0021FC)
+                )
                 Spacer(Modifier.size(16.dp))
                 Button(
                     onClick = {

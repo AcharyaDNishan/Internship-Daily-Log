@@ -9,6 +9,7 @@ import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -36,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Alignment.Companion.CenterHorizontally
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -46,8 +49,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.jetbrains.compose.resources.painterResource
 import shubhampowerconnect.shared.generated.resources.Res
+import shubhampowerconnect.shared.generated.resources.admin
 import shubhampowerconnect.shared.generated.resources.allDrawableResources
 import shubhampowerconnect.shared.generated.resources.default_pp
+import shubhampowerconnect.shared.generated.resources.edit
+import shubhampowerconnect.shared.generated.resources.invoicelogo
+import shubhampowerconnect.shared.generated.resources.message
+import shubhampowerconnect.shared.generated.resources.terms
+import shubhampowerconnect.shared.generated.resources.track
 
 @Composable
 fun ProfileScreen(
@@ -56,16 +65,23 @@ fun ProfileScreen(
     phoneNumber: String = "phonenumber",
     cartv: () -> Unit = {},
     homev: () -> Unit = {},
-    logout: () -> Unit = {}
+    logout: () -> Unit = {},
+    proedit: () -> Unit = {},
+    termsandcon: () -> Unit = {},
+    invoicehis: () -> Unit = {},
+    trackorder: () -> Unit = {},
+    chat: () -> Unit = {}
 ) {
     val pp by remember { mutableStateOf(false) }
     val name by remember { mutableStateOf("") }
+    val adminstatus by remember { mutableStateOf(true) }
     Scaffold(
         modifier = modifier,
         bottomBar = {
+            HorizontalDivider(thickness = 5.dp, color = Color.Black)
             Row(
                 Modifier.background(color = Color.White)
-            ){
+            ) {
                 Box(
                     Modifier.clickable(onClick = homev)
                 ) {
@@ -94,12 +110,13 @@ fun ProfileScreen(
         }
     ) { innerpadding ->
         Column() {
-            Spacer(Modifier.size(15.dp))
+            Spacer(Modifier.size(30.dp))
             Row() {
                 Text(
                     text = "Profile",
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 30.sp
+                    fontSize = 30.sp,
+                    modifier = Modifier.padding(5.dp)
                 )
                 Box(
                     contentAlignment = Alignment.CenterEnd,
@@ -136,43 +153,223 @@ fun ProfileScreen(
                 }
             }
             Spacer(Modifier.size(20.dp))
-            Text("Name", textAlign = TextAlign.Center,modifier= Modifier.fillMaxWidth(), fontSize = 25.sp) //name from db here
+            Text(
+                "Name",
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+                fontSize = 25.sp
+            ) //name from db here
             Spacer(Modifier.size(5.dp))
-            Text(text=phoneNumber, textAlign = TextAlign.Center,modifier= Modifier.fillMaxWidth(), fontSize = 15.sp) //phonenumber from db
+            Text(
+                text = phoneNumber,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+                fontSize = 15.sp
+            ) //phonenumber from db
             Spacer(Modifier.size(5.dp))
-            Text(text="Company Name", textAlign = TextAlign.Center,modifier= Modifier.fillMaxWidth(), fontSize = 15.sp) //company name from db
+            Text(
+                text = "Company Name",
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+                fontSize = 15.sp
+            ) //company name from db
             Spacer(Modifier.size(5.dp))
-            Text(text="VAT No.", textAlign = TextAlign.Center,modifier= Modifier.fillMaxWidth(), fontSize = 15.sp) //vat no from db
+            Text(
+                text = "VAT No.", textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+                fontSize = 15.sp
+            ) //vat no from db
             Text(
                 text = "Settings",
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 25.sp
             )
-            Box(
-                Modifier
-                    .background(
-                        Color(0xFFE2758D),
-                        shape = RoundedCornerShape(35.dp)
+            Spacer(Modifier.size(10.dp))
+            LazyColumn(
+                Modifier.background(
+                    Color(0xFF000000)
+                ),
+                contentPadding = PaddingValues(5.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                item {
+                    Box(
+                        Modifier
+                            .background(
+                                Color(0xFFFFFFFF)
+                            )
+                            .padding(10.dp)
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .clickable(onClick = proedit),
+                        Alignment.Center
                     )
-                    .padding(start = 10.dp, end = 10.dp)
-            ){
-                LazyColumn {
-                    item{
-                        Box()
+                    {
+                        Row() {
+                            Image(
+                                painterResource(Res.drawable.edit),
+                                null,
+                                modifier = Modifier.size(25.dp)
+                            )
+                            Spacer(Modifier.size(20.dp))
+                            Text("Edit Profile", fontSize = 20.sp)
+                        }
+                    }
+                }
+                item {
+                    Box(
+                        Modifier
+                            .background(
+                                Color(0xFFFFFFFF)
+                            )
+                            .padding(10.dp)
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .clickable(onClick = invoicehis),
+                        Alignment.Center
+                    )
+                    {
+                        Row() {
+                            Image(
+                                painterResource(Res.drawable.invoicelogo),
+                                null,
+                                modifier = Modifier.size(25.dp)
+                            )
+                            Spacer(Modifier.size(20.dp))
+                            Text("Invoice History", fontSize = 20.sp)
+                        }
+                    }
+                }
+                item {
+                    Box(
+                        Modifier
+                            .background(
+                                Color(0xFFFFFFFF)
+                            )
+                            .padding(10.dp)
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .clickable(onClick=trackorder),
+                        Alignment.Center
+                    )
+                    {
+                        Row() {
+                            Image(
+                                painterResource(Res.drawable.track),
+                                null,
+                                modifier = Modifier.size(25.dp)
+                            )
+                            Spacer(Modifier.size(20.dp))
+                            Text("Track Your Order", fontSize = 20.sp)
+                        }
+                    }
+                }
+                if (adminstatus) {
+                    item {
+                        Box(
+                            Modifier
+                                .background(
+                                    Color(0xFFFFFFFF)
+                                )
+                                .padding(10.dp)
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .clickable(onClick = chat),
+                            Alignment.Center
+                        )
                         {
                             Row() {
-                                Image(painterResource(Res.drawable.billingic),null)
-                                Text("Invoice")
-                            }
+                                Image(
+                                    painterResource(Res.drawable.message),
+                                    null,
+                                    modifier = Modifier.size(25.dp)
+                                )
+                                Spacer(Modifier.size(20.dp))
+                                Text("Message from Customer", fontSize = 20.sp)
                             }
                         }
+                    }
+                }else{
+                    item {
+                        Box(
+                            Modifier
+                                .background(
+                                    Color(0xFFFFFFFF)
+                                )
+                                .padding(10.dp)
+                                .fillMaxWidth()
+                                .height(50.dp),
+                            Alignment.Center
+                        )
+                        {
+                            Row() {
+                                Image(
+                                    painterResource(Res.drawable.message),
+                                    null,
+                                    modifier = Modifier.size(25.dp)
+                                )
+                                Spacer(Modifier.size(20.dp))
+                                Text("Message Admin", fontSize = 20.sp)
+                            }
+                        }
+                    }
+                }
+                item {
+                    Box(
+                        Modifier
+                            .background(
+                                Color(0xFFFFFFFF)
+                            )
+                            .padding(10.dp)
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .clickable(onClick = termsandcon),
+                        Alignment.Center
+                    )
+                    {
+                        Row() {
+                            Image(
+                                painterResource(Res.drawable.terms),
+                                null,
+                                modifier = Modifier.size(25.dp)
+                            )
+                            Spacer(Modifier.size(20.dp))
+                            Text("Terms and Condition", fontSize = 20.sp)
+                        }
+                    }
+                }
+                if (adminstatus) {
+                    item {
+                        Box(
+                            Modifier
+                                .background(
+                                    Color(0xFFFFFFFF)
+                                )
+                                .padding(10.dp)
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .clickable(onClick = termsandcon),
+                            Alignment.Center
+                        )
+                        {
+                            Row() {
+                                Image(
+                                    painterResource(Res.drawable.admin),
+                                    null,
+                                    modifier = Modifier.size(25.dp)
+                                )
+                                Spacer(Modifier.size(20.dp))
+                                Text("Admin Control", fontSize = 20.sp)
+                            }
+                        }
+
                     }
                 }
             }
         }
     }
-
 }
+
 @Preview(showBackground = true)
 @Composable
 fun ProfileScreenPreview(modifier: Modifier = Modifier) {

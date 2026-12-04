@@ -53,7 +53,8 @@ fun App(modifier: Modifier = Modifier) {
                             otp = { phone ->
                                 userPhone = phone
                                 navController.navigate("otp")
-                            }
+                            },
+                            termsandcon = {navController.navigate("terms")}
                         )
                     }
                     composable("otp") {
@@ -108,7 +109,44 @@ fun App(modifier: Modifier = Modifier) {
                                             phoneNumber = userPhone,
                                             cartv = { navController.navigate("cartview")},
                                             homev = { navController.navigate("home")},
-                                            logout={ navController.navigate("start")}
+                                            logout={ navController.navigate("start")},
+                                            proedit = {navController.navigate("proedit")},
+                                            termsandcon = {navController.navigate("terms")},
+                                            invoicehis = {navController.navigate("invoicehis")},
+                                            trackorder = {navController.navigate("trackorder")},
+                                            {navController.navigate("chat")}
+                                        )
+                                    }
+                                    composable("proedit") {
+                                        ProfileEdit(
+                                            modifier = modifier,
+                                            uid = userUid,
+                                            phoneNumber = userPhone,
+                                            { navController.navigate("profileview")}
+                                        )
+                                    }
+                                    composable("terms") {
+                                        TermsandCondition(
+                                            modifier = modifier,
+                                            { navController.popBackStack()}
+                                        )
+                                    }
+                                    composable("invoicehis") {
+                                        InvoiceHis(
+                                            modifier = modifier,
+                                            { navController.popBackStack()}
+                                        )
+                                    }
+                                    composable("trackorder") {
+                                        TrackOrder(
+                                            modifier = modifier,
+                                            { navController.popBackStack()}
+                                        )
+                                    }
+                                    composable("chat") {
+                                        AdminListScreen(
+                                            modifier = modifier,
+                                            { navController.popBackStack()}
                                         )
                                     }
                 }
