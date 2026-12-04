@@ -1,7 +1,7 @@
 package com.nishan.shubhampowerconnect
 
-class WasmPlatform: Platform {
-    override val name: String = "Web with Kotlin/Wasm"
+class WasmJsPlatform : Platform {
+    override val name: String = "WebAssembly"
 }
 
-actual fun getPlatform(): Platform = WasmPlatform()
+actual fun getPlatform(): Platform = WasmJsPlatform()
