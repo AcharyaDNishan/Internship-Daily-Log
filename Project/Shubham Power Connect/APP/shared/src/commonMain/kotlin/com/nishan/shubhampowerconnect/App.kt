@@ -90,7 +90,8 @@ fun App(modifier: Modifier = Modifier) {
                             uid = userUid,
                             phoneNumber = userPhone,
                             cartv = { navController.navigate("cartview")},
-                            profilev = { navController.navigate("profileview")}
+                            profilev = { navController.navigate("profileview")},
+                            {navController.navigate("productdet")}
                         )
                     }
                                     composable("cartview") {
@@ -145,6 +146,12 @@ fun App(modifier: Modifier = Modifier) {
                                     }
                                     composable("chat") {
                                         AdminListScreen(
+                                            modifier = modifier,
+                                            { navController.popBackStack()}
+                                        )
+                                    }
+                                    composable("productdet") {
+                                        ProductDetailScreen(
                                             modifier = modifier,
                                             { navController.popBackStack()}
                                         )
