@@ -61,7 +61,7 @@ fun TrackOrder(
                             .padding(10.dp)
                             .fillMaxWidth()
                             .height(50.dp)
-                            .clickable(onClick = {}),//should take to a Pop up display with an image of the inovice posted by the admin- it should have the current state {received, item not in stock, packing, ready for delivery, on route, complete}
+                            .clickable(onClick = {}),//should take to a Pop up display with an image of the inovice posted by the admin- it should have the current state {processing payment,received, item not in stock, packing, ready for delivery, on route, complete}
                     ){
 
                     }

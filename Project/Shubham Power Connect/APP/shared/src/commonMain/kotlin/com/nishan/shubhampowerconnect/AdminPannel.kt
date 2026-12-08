@@ -1,0 +1,273 @@
+package com.nishan.shubhampowerconnect
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.jetbrains.compose.resources.painterResource
+import shubhampowerconnect.shared.generated.resources.Res
+import shubhampowerconnect.shared.generated.resources.logophoto
+
+@Composable
+fun AdminPannel(
+    modifier: Modifier = Modifier,
+    addcategory: () -> Unit = {},
+    addproduct: () -> Unit = {},
+    addgrade: () -> Unit = {},
+    addbrand: () -> Unit = {},
+    viewall: () -> Unit = {},
+    addbanners: () -> Unit = {},
+    createadmin: () -> Unit = {}
+){
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF93051B),
+                        Color(0xFFC41036),
+                        Color(0xFFC62A4E)
+                    )
+                )
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ){
+        Text(
+            text = "Admin Pannel",
+            fontSize = 35.sp,
+            fontWeight = FontWeight.Bold,
+            color=Color.White
+        )
+        Spacer(modifier = Modifier.height(35.dp))
+        Button(
+            onClick = addbrand,
+            shape = RoundedCornerShape(0.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFF93051B)
+            ),
+            modifier = Modifier
+                .width(275.dp)
+                .height(50.dp)
+                .border(
+                    width = 2.dp,
+                    color = Color.White,
+                    shape = RoundedCornerShape(0.dp)
+                )
+        ){
+            Text(
+                text = "+ Add Brand",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color=Color.White
+            )
+        }
+        Spacer(modifier = Modifier.height(35.dp))
+        Button(
+            onClick = addcategory,
+            shape = RoundedCornerShape(0.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFFC41036)
+            ),
+            modifier = Modifier
+                .width(275.dp)
+                .height(50.dp)
+                .border(
+                    width = 2.dp,
+                    color = Color.White,
+                    shape = RoundedCornerShape(0.dp)
+                )
+        ){
+            Text(
+                text = "+ Add Category",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color=Color.White
+            )
+        }
+        Spacer(modifier = Modifier.height(35.dp))
+        Button(
+            onClick = addgrade,
+            shape = RoundedCornerShape(0.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFFC41036)
+            ),
+            modifier = Modifier
+                .width(275.dp)
+                .height(50.dp)
+                .border(
+                    width = 2.dp,
+                    color = Color.White,
+                    shape = RoundedCornerShape(0.dp)
+                )
+        ){
+            Text(
+                text = "+ Add Grade",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color=Color.White
+            )
+        }
+        Spacer(modifier = Modifier.height(35.dp))
+        Button(
+            onClick = addproduct,
+            shape = RoundedCornerShape(0.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFFC41036)
+            ),
+            modifier = Modifier
+                .width(275.dp)
+                .height(50.dp)
+                .border(
+                    width = 2.dp,
+                    color = Color.White,
+                    shape = RoundedCornerShape(0.dp)
+                )
+        ){
+            Text(
+                text = "+ Add Product",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color=Color.White
+            )
+        }
+        Spacer(modifier = Modifier.height(35.dp))
+        Button(
+            onClick = addbanners,
+            shape = RoundedCornerShape(0.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFFC41036)
+            ),
+            modifier = Modifier
+                .width(275.dp)
+                .height(50.dp)
+                .border(
+                    width = 2.dp,
+                    color = Color.White,
+                    shape = RoundedCornerShape(0.dp)
+                )
+        ){
+            Text(
+                text = "+ Add Banners",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color=Color.White
+            )
+        }
+        Spacer(modifier = Modifier.height(35.dp))
+        Button(
+            onClick = createadmin,
+            shape = RoundedCornerShape(0.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFFC62A4E)
+            ),
+            modifier = Modifier
+                .width(275.dp)
+                .height(50.dp)
+                .border(
+                    width = 2.dp,
+                    color = Color.White,
+                    shape = RoundedCornerShape(0.dp)
+                )
+        ){
+            Text(
+                text = "+ Add New Admin",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color=Color.White
+            )
+        }
+        Spacer(modifier = Modifier.height(35.dp))
+        Button(
+            onClick = viewall,
+            shape = RoundedCornerShape(0.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFFC62A4E)
+            ),
+            modifier = Modifier
+                .width(275.dp)
+                .height(50.dp)
+                .border(
+                    width = 2.dp,
+                    color = Color.White,
+                    shape = RoundedCornerShape(0.dp)
+                )
+        ){
+            Text(
+                text = "View Users and Admins",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color=Color.White
+            )
+        }
+
+    }
+}
+
+/** Shown when a non-admin account reaches an admin-only route. */
+@Composable
+fun AdminAccessDenied(
+    modifier: Modifier = Modifier,
+    onBack: () -> Unit = {}
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.White),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = "Admins only",
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF93051B)
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = "This area is restricted to admin accounts.",
+            fontSize = 14.sp,
+            color = Color.Gray
+        )
+        Spacer(modifier = Modifier.height(20.dp))
+        Button(
+            onClick = onBack,
+            shape = RoundedCornerShape(0.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF93051B))
+        ) {
+            Text(
+                text = "Back",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun AdminPannelView(modifier: Modifier= Modifier){
+    AdminPannel(modifier = modifier)
+}

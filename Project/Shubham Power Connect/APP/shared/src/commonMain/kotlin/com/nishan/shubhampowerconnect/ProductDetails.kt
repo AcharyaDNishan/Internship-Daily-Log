@@ -3,6 +3,7 @@ package com.nishan.shubhampowerconnect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -61,7 +62,7 @@ fun ProductDetailScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(210.dp)
+                    .height(100.dp)
                     .padding(horizontal = 24.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color(0xFFE5E7EB)),
@@ -78,12 +79,9 @@ fun ProductDetailScreen(
                 color = Color(0xFF111827),
                 fontSize = 28.sp,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 16.dp)
+                modifier = Modifier.padding(horizontal = 5.dp)
             )
-
             Spacer(modifier = Modifier.height(12.dp))
-
-            // Product Attributes (Category, Brand, Grade)
             Column(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -125,18 +123,16 @@ fun ProductDetailScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Description
+            // Description clickable
             Text(
                 text = "Description",
                 color = Color(0xFF111827),
                 fontSize = 16.sp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 80.dp)
+                    .heightIn(min = 50.dp)
             )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
+            Spacer(modifier = Modifier.height(5.dp))
             // Clickable Reviews Row
             Row(
                 modifier = Modifier
@@ -151,6 +147,54 @@ fun ProductDetailScreen(
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Medium
                 )
+            }
+            Spacer(Modifier.size(10.dp))
+            Text("Same Brand Products:", fontWeight = FontWeight.Bold)
+            LazyRow(){
+                item{
+                    Box(
+                        Modifier.clickable(onClick = { })//opens the item this same pade
+                    ) {
+                        Column { //Image here
+                            Spacer(Modifier.size(50.dp))
+                            Text("Name here")
+                            Text("Price here")
+                        }
+
+                    }
+                }
+            }
+            Spacer(Modifier.size(10.dp))
+            Text("Same Category Products:", fontWeight = FontWeight.Bold)
+            LazyRow(){
+                item{
+                    Box(
+                        Modifier.clickable(onClick = { })//opens the item this same pade
+                    ) {
+                        Column { //Image here
+                            Spacer(Modifier.size(50.dp))
+                            Text("Name here")
+                            Text("Price here")
+                        }
+
+                    }
+                }
+            }
+            Spacer(Modifier.size(10.dp))
+            Text("Same Grade Products:", fontWeight = FontWeight.Bold)
+            LazyRow(){
+                item{
+                    Box(
+                        Modifier.clickable(onClick = { })//opens the item this same pade
+                    ) {
+                        Column { //Image here
+                            Spacer(Modifier.size(50.dp))
+                            Text("Name here")
+                            Text("Price here")
+                        }
+
+                    }
+                }
             }
         }
 

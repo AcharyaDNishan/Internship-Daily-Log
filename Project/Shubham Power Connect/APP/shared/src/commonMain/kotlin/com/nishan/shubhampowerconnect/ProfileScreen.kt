@@ -70,11 +70,12 @@ fun ProfileScreen(
     termsandcon: () -> Unit = {},
     invoicehis: () -> Unit = {},
     trackorder: () -> Unit = {},
-    chat: () -> Unit = {}
+    chat: () -> Unit = {},
+    admin: ()->Unit={},
+    isAdmin: Boolean = false
 ) {
     val pp by remember { mutableStateOf(false) }
     val name by remember { mutableStateOf("") }
-    val adminstatus by remember { mutableStateOf(true) }
     Scaffold(
         modifier = modifier,
         bottomBar = {
@@ -264,7 +265,7 @@ fun ProfileScreen(
                         }
                     }
                 }
-                if (adminstatus) {
+                if (isAdmin) {
                     item {
                         Box(
                             Modifier
@@ -338,7 +339,7 @@ fun ProfileScreen(
                         }
                     }
                 }
-                if (adminstatus) {
+                if (isAdmin) {
                     item {
                         Box(
                             Modifier
@@ -348,7 +349,7 @@ fun ProfileScreen(
                                 .padding(10.dp)
                                 .fillMaxWidth()
                                 .height(50.dp)
-                                .clickable(onClick = termsandcon),
+                                .clickable(onClick = admin),
                             Alignment.Center
                         )
                         {

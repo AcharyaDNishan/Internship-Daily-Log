@@ -39,12 +39,11 @@ import com.nishan.shubhampowerconnect.ui.WaveBG
 fun SigninScr(
     modifier: Modifier = Modifier,
     onFirstButtonClick: () -> Unit = {},
-    otp: (phoneNumber: String) -> Unit = {},
+    onPhoneSubmit: (phoneNumber: String) -> Unit = {},
     termsandcon: ()->Unit={}
 ) {
     var phoneno by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -126,10 +125,13 @@ fun SigninScr(
                 Spacer(Modifier.size(16.dp))
                 Button(
                     onClick = {
+                        val normalized = normalizePhoneNumber(phoneno)
                         if (phoneno.isBlank()) {
                             errorMessage = "Please enter a valid phone number"
+                        } else if (normalized == null) {
+                            errorMessage = "Enter a valid phone number, e.g. 98XXXXXXXX"
                         } else {
-                            otp(phoneno)
+                            onPhoneSubmit(normalized)
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF93051B)),
@@ -139,7 +141,7 @@ fun SigninScr(
                         .height(48.dp)
                 ) {
                     Text(
-                        text = "Verify",
+                        text = "Continue",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White

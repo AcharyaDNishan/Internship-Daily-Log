@@ -39,9 +39,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nishan.shubhampowerconnect.ui.WaveBG
-import dev.gitlive.firebase.Firebase
-import dev.gitlive.firebase.auth.auth
-import dev.gitlive.firebase.firestore.firestore
 import kotlinx.coroutines.launch
 
 @Composable
@@ -157,18 +154,10 @@ fun PassSet(
                             isLoading = true
                             errorMessage = null
                             try {
-                                val auth = Firebase.auth
-                                val finalUid = if (uid.isNotBlank()) uid else (auth.currentUser?.uid ?: "user_default")
-                                val finalPhone = if (phoneNumber.isNotBlank()) phoneNumber else (auth.currentUser?.phoneNumber ?: "")
+                                val finalPhone = phoneNumber
+                                val finalUid = uid.ifBlank { userIdForPhone(finalPhone) }
 
-                                val db = Firebase.firestore
-                                val userMap = mapOf(
-                                    "phoneNumber" to finalPhone,
-                                    "role" to "CUSTOMER",
-                                    "createdAt" to getCurrentTimeMillis(),
-                                    "password" to password
-                                )
-                                db.collection("users").document(finalUid).set(userMap)
+                                savePasswordCredentials(finalUid, finalPhone, password)
                                 profileset()
                             } catch (e: Exception) {
                                 errorMessage = e.message ?: "Failed to save user data"

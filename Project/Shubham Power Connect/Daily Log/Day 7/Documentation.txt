@@ -1,0 +1,2 @@
+Database schema execution ( setup_tables.sql), Firebase Auth (Phone OTP & UID mapping), VAT number validation (should be 9 digits), lat/long geolocation saving, and Role-Based Access Control (CUSTOMER, ADMIN. Automatically Customer. Only Admin can create Admin).
+

@@ -17,11 +17,13 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,19 +40,21 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nishan.shubhampowerconnect.ui.WaveBG
-import dev.gitlive.firebase.Firebase
-import dev.gitlive.firebase.auth.auth
-import dev.gitlive.firebase.firestore.firestore
+import kotlinx.coroutines.launch
 
 @Composable
 fun LoginScreen(
     modifier: Modifier = Modifier,
     onSecondButtonClick: () -> Unit = {},
-    home: () -> Unit = {},
+    onLoggedIn: (uid: String, phoneNumber: String, role: String) -> Unit = { _, _, _ -> },
     ) {
     var phoneno by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+    var isLoading by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
 
     Box(
         modifier = modifier
@@ -75,9 +79,12 @@ fun LoginScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth()
             ) {
-               BasicTextField(
+                BasicTextField(
                     value = phoneno,
-                    onValueChange = { phoneno = it },
+                    onValueChange = {
+                        phoneno = it
+                        errorMessage = null
+                    },
                     singleLine = true,
                     textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
                     cursorBrush = SolidColor(Color(0xFFEC5F5F)),
@@ -112,10 +119,13 @@ fun LoginScreen(
                         }
                     }
                 )
-                Spacer(Modifier.size(16.dp))
+                Spacer(Modifier.height(12.dp))
                 BasicTextField(
                     value = password,
-                    onValueChange = { password = it },
+                    onValueChange = {
+                        password = it
+                        errorMessage = null
+                    },
                     singleLine = true,
                     textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
                     cursorBrush = SolidColor(Color(0xFFEC5F5F)),
@@ -169,22 +179,58 @@ fun LoginScreen(
                         }
                     }
                 )
+                if (errorMessage != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = errorMessage!!,
+                        color = Color.Red,
+                        fontSize = 12.sp
+                    )
+                }
                 Spacer(Modifier.height(32.dp))
                 Button(
-                    onClick = home,
+                    onClick = {
+                        if (phoneno.isBlank()) {
+                            errorMessage = "Please enter your phone number"
+                            return@Button
+                        }
+                        if (password.isBlank()) {
+                            errorMessage = "Please enter your password"
+                            return@Button
+                        }
+                        scope.launch {
+                            isLoading = true
+                            errorMessage = null
+                            when (val result = loginWithPassword(phoneno, password)) {
+                                is LoginResult.Success -> onLoggedIn(result.uid, result.phoneNumber, result.role)
+                                is LoginResult.Failure -> errorMessage = result.message
+                            }
+                            isLoading = false
+                        }
+                    },
+                    enabled = !isLoading,
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF93051B)),
                     shape = RoundedCornerShape(0.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
                 ) {
-                    Text(
-                        text = "Log In",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White
-                    )
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            modifier = Modifier.size(24.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text(
+                            text = "Log In",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                    }
                 }
+                Spacer(Modifier.height(16.dp))
                 Text(
                     "Don't have an Account?",
                     Modifier.clickable(onClick = onSecondButtonClick)
@@ -196,6 +242,6 @@ fun LoginScreen(
 
 @Preview(showBackground = true)
 @Composable
-fun LoginScreenPreview(modifier: Modifier= Modifier){
+fun LoginScreenPreview(modifier: Modifier = Modifier) {
     LoginScreen(Modifier)
 }

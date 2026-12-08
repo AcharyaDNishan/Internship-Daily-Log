@@ -41,10 +41,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.gitlive.firebase.Firebase
-import dev.gitlive.firebase.firestore.firestore
+import com.nishan.shubhampowerconnect.rememberLocationFetcher
 import com.nishan.shubhampowerconnect.rememberProfileUploader
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun ProfileSet(
@@ -64,10 +64,10 @@ fun ProfileSet(
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
     val profileUploader = rememberProfileUploader()
+    val locationFetcher = rememberLocationFetcher()
     val imagePickerLauncher = rememberImagePickerLauncher { bytes ->
         photoBytes = bytes
     }
-
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -106,7 +106,6 @@ fun ProfileSet(
                 )
                 Spacer(Modifier.height(16.dp))
 
-                // Profile Picture Avatar
                 Box(
                     contentAlignment = Alignment.BottomEnd,
                     modifier = Modifier
@@ -155,10 +154,7 @@ fun ProfileSet(
                     color = Color(0xFF93051B),
                     modifier = Modifier.clickable { imagePickerLauncher.launch() }
                 )
-
                 Spacer(Modifier.height(20.dp))
-
-                // Company Field
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = "Company:",
@@ -204,10 +200,7 @@ fun ProfileSet(
                         }
                     )
                 }
-
                 Spacer(Modifier.height(16.dp))
-
-                // VAT No Field
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = "VAT No.:",
@@ -217,7 +210,7 @@ fun ProfileSet(
                     )
                     BasicTextField(
                         value = vatno,
-                        onValueChange = { vatno = it },
+                        onValueChange = { vatno = it.filter(Char::isDigit).take(9) },
                         singleLine = true,
                         textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
                         cursorBrush = SolidColor(Color(0xFFEC5F5F)),
@@ -366,6 +359,10 @@ fun ProfileSet(
                 Button(
                     onClick = {
                         scope.launch {
+                            if (!isValidVatNumber(vatno)) {
+                                errorMessage = "VAT number must be exactly 9 digits."
+                                return@launch
+                            }
                             isLoading = true
                             errorMessage = ""
                             try {
@@ -378,15 +375,19 @@ fun ProfileSet(
                                 }
                                 photoUrl = finalPhotoUrl
                                 if (uidToUse != null) {
-                                    val db = Firebase.firestore
-                                    val profileData = mapOf(
-                                        "companyName" to cname,
-                                        "vatNo" to vatno,
-                                        "location" to location,
-                                        "name" to name,
-                                        "photoUrl" to finalPhotoUrl
+                                    val coordinates = withTimeoutOrNull(6000) {
+                                        locationFetcher.currentLocation()
+                                    }
+                                    saveProfile(
+                                        uid = uidToUse,
+                                        name = name,
+                                        companyName = cname,
+                                        vatNumber = vatno,
+                                        location = location,
+                                        photoUrl = finalPhotoUrl,
+                                        latitude = coordinates?.latitude ?: 0.0,
+                                        longitude = coordinates?.longitude ?: 0.0,
                                     )
-                                    db.collection("users").document(uidToUse).set(profileData)
                                 }
                                 home()
                             } catch (e: Exception) {
