@@ -54,6 +54,44 @@ internal fun encodeProductWorkbook(rows: List<ProductSheetRow>): ByteArray {
     return ZipWriter().write(parts)
 }
 
+/** Writes a plain text workbook, used for the brand/category/grade tables. */
+internal fun encodeCatalogWorkbook(headers: List<String>, rows: List<List<String>>): ByteArray {
+    val sheet = buildString {
+        append(XML_DECLARATION)
+        append("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">")
+        append("<dimension ref=\"A1:${columnLetter(headers.size)}${rows.size + 1}\"/>")
+        append("<sheetViews><sheetView workbookViewId=\"0\"/></sheetViews>")
+        append("<sheetFormatPr defaultRowHeight=\"15\"/>")
+        append("<cols>")
+        headers.indices.forEach { index ->
+            append("<col min=\"${index + 1}\" max=\"${index + 1}\" width=\"24\" customWidth=\"1\"/>")
+        }
+        append("</cols>")
+        append("<sheetData>")
+        appendRow(1, headers, headerStyle = true)
+        rows.forEachIndexed { index, cells ->
+            val line = index + 2
+            append("<row r=\"$line\">")
+            cells.forEachIndexed { column, value ->
+                append(textCell("${columnLetter(column + 1)}$line", value))
+            }
+            append("</row>")
+        }
+        append("</sheetData>")
+        append("</worksheet>")
+    }
+
+    val parts = listOf(
+        "[Content_Types].xml" to CONTENT_TYPES,
+        "_rels/.rels" to ROOT_RELS,
+        "xl/workbook.xml" to WORKBOOK,
+        "xl/_rels/workbook.xml.rels" to WORKBOOK_RELS,
+        "xl/styles.xml" to STYLES,
+        "xl/worksheets/sheet1.xml" to sheet,
+    )
+    return ZipWriter().write(parts)
+}
+
 private fun StringBuilder.appendRow(rowNumber: Int, texts: List<String>, headerStyle: Boolean) {
     append("<row r=\"$rowNumber\">")
     texts.forEachIndexed { index, value ->

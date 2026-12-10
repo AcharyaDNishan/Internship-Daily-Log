@@ -1184,18 +1184,15 @@ create table if not exists public.orders (
     id text primary key default gen_random_uuid()::text,
     order_number text not null unique,
     user_id text not null references public.users (id) on delete cascade,
-    status text not null default 'Processing Payment'
-        check (status in (
-            'Processing Payment',
-            'Received',
-            'Item Not in Stock',
-            'Packing',
-            'Ready for Delivery',
-            'On Route',
-            'Complete'
-        )),
+    -- The order moves through this chain only:
+    -- ORDER_RECEIVED -> PACKING -> ON_DELIVERY_ROUTE -> DELIVERED -> COMPLETED.
+    -- Admins may advance up to DELIVERED; only the customer may complete it.
+    status text not null default 'ORDER_RECEIVED',
     total numeric(12, 2) not null default 0 check (total >= 0),
     summary text not null default '',
+    delivery_zone text not null default '',
+    delivery_address text not null default '',
+    delivery_fee numeric(12, 2) not null default 0 check (delivery_fee >= 0),
     invoice_url text not null default '',
     -- Transport company's bill, kept only for deliveries outside the valley.
     bilty_url text not null default '',
@@ -1206,6 +1203,42 @@ create table if not exists public.orders (
 
 alter table public.orders
     add column if not exists bilty_url text not null default '';
+alter table public.orders
+    add column if not exists delivery_zone text not null default '';
+alter table public.orders
+    add column if not exists delivery_address text not null default '';
+alter table public.orders
+    add column if not exists delivery_fee numeric(12, 2) not null default 0;
+
+-- Migrate rows written before the status machine existed, then enforce it.
+alter table public.orders drop constraint if exists orders_status_check;
+
+update public.orders
+   set status = case status
+       when 'Processing Payment' then 'ORDER_RECEIVED'
+       when 'Received' then 'ORDER_RECEIVED'
+       when 'Item Not in Stock' then 'ORDER_RECEIVED'
+       when 'Packing' then 'PACKING'
+       when 'Ready for Delivery' then 'ON_DELIVERY_ROUTE'
+       when 'On Route' then 'ON_DELIVERY_ROUTE'
+       when 'Complete' then 'COMPLETED'
+       else status
+   end
+ where status in (
+     'Processing Payment', 'Received', 'Item Not in Stock', 'Packing',
+     'Ready for Delivery', 'On Route', 'Complete'
+ );
+
+alter table public.orders alter column status set default 'ORDER_RECEIVED';
+
+alter table public.orders add constraint orders_status_check
+    check (status in (
+        'ORDER_RECEIVED',
+        'PACKING',
+        'ON_DELIVERY_ROUTE',
+        'DELIVERED',
+        'COMPLETED'
+    ));
 
 create index if not exists orders_user_idx
     on public.orders (user_id, ordered_at desc);
@@ -1216,6 +1249,25 @@ create index if not exists orders_day_idx
 alter table public.orders enable row level security;
 revoke all on table public.orders from anon, authenticated;
 
+-- One row per product line on an order. Written only by place_order, inside the
+-- same transaction that reserves stock, so an order can never be half-created.
+create table if not exists public.order_items (
+    id text primary key default gen_random_uuid()::text,
+    order_id text not null references public.orders (id) on delete cascade,
+    product_id text not null references public.products (id) on delete restrict,
+    product_name text not null,
+    unit_price numeric(12, 2) not null check (unit_price >= 0),
+    quantity integer not null check (quantity > 0),
+    line_total numeric(12, 2) not null check (line_total >= 0),
+    unique (order_id, product_id)
+);
+
+create index if not exists order_items_order_idx
+    on public.order_items (order_id);
+
+alter table public.order_items enable row level security;
+revoke all on table public.order_items from anon, authenticated;
+
 drop function if exists public.list_my_orders(text);
 
 create or replace function public.list_my_orders(p_user_id text)
@@ -1225,6 +1277,9 @@ returns table (
     status text,
     total numeric,
     summary text,
+    delivery_zone text,
+    delivery_address text,
+    delivery_fee numeric,
     invoice_url text,
     bilty_url text,
     ordered_at bigint,
@@ -1235,8 +1290,9 @@ stable
 security definer
 set search_path = public, pg_temp
 as $$
-    select o.id, o.order_number, o.status, o.total, o.summary, o.invoice_url,
-           o.bilty_url, o.ordered_at, o.completed_at
+    select o.id, o.order_number, o.status, o.total, o.summary,
+           o.delivery_zone, o.delivery_address, o.delivery_fee,
+           o.invoice_url, o.bilty_url, o.ordered_at, o.completed_at
     from public.orders o
     where o.user_id = p_user_id
     order by o.ordered_at desc, o.id desc;
@@ -1255,6 +1311,9 @@ returns table (
     status text,
     total numeric,
     summary text,
+    delivery_zone text,
+    delivery_address text,
+    delivery_fee numeric,
     invoice_url text,
     bilty_url text,
     ordered_at bigint,
@@ -1269,12 +1328,13 @@ begin
     perform public.assert_admin(p_admin_id);
 
     return query
-        select o.id, o.order_number, o.status, o.total, o.summary, o.invoice_url,
-               o.bilty_url, o.ordered_at, o.completed_at
+        select o.id, o.order_number, o.status, o.total, o.summary,
+               o.delivery_zone, o.delivery_address, o.delivery_fee,
+               o.invoice_url, o.bilty_url, o.ordered_at, o.completed_at
         from public.orders o
         where o.ordered_at >= coalesce(p_from, 0)
           and o.ordered_at < coalesce(p_to, 0)
-          and o.status <> 'Complete'
+          and o.status <> 'COMPLETED'
         order by o.ordered_at asc, o.id asc;
 end;
 $$;
@@ -1294,6 +1354,9 @@ returns table (
     status text,
     total numeric,
     summary text,
+    delivery_zone text,
+    delivery_address text,
+    delivery_fee numeric,
     invoice_url text,
     bilty_url text,
     ordered_at bigint,
@@ -1312,8 +1375,9 @@ begin
     perform public.assert_admin(p_admin_id);
 
     return query
-        select o.id, o.order_number, o.status, o.total, o.summary, o.invoice_url,
-               o.bilty_url, o.ordered_at, o.completed_at,
+        select o.id, o.order_number, o.status, o.total, o.summary,
+               o.delivery_zone, o.delivery_address, o.delivery_fee,
+               o.invoice_url, o.bilty_url, o.ordered_at, o.completed_at,
                coalesce(
                    nullif(trim(coalesce(u.company_name, '')), ''),
                    nullif(trim(coalesce(u.representative_name, '')), ''),
@@ -1332,54 +1396,174 @@ begin
 end;
 $$;
 
-create or replace function public.create_order(
+-- Creates an order, its lines and its stock reservation as one transaction.
+-- Inventory rows are locked with FOR UPDATE in product-id order (deterministic,
+-- so concurrent checkouts cannot deadlock), stock is checked and decremented
+-- before anything becomes visible, and the total is priced from the products
+-- table rather than trusted from the client.
+drop function if exists public.create_order(text, numeric, text, text);
+
+drop function if exists public.place_order(text, jsonb, text, text, numeric);
+
+create or replace function public.place_order(
     p_user_id text,
-    p_total numeric,
-    p_summary text default '',
-    p_order_number text default ''
+    p_items jsonb,
+    p_delivery_zone text default '',
+    p_delivery_address text default '',
+    p_delivery_fee numeric default 0
 )
-returns text
+returns table (
+    id text,
+    order_number text,
+    status text,
+    total numeric
+)
 language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
 declare
     v_id text := gen_random_uuid()::text;
-    v_number text := trim(coalesce(p_order_number, ''));
-    v_total numeric := coalesce(p_total, 0);
+    v_number text;
+    v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+    v_items_total numeric := 0;
+    v_delivery_fee numeric := round(coalesce(p_delivery_fee, 0), 2);
+    v_total numeric;
+    v_summary text := '';
+    v_item record;
+    v_stock integer;
+    v_requested integer;
 begin
     if not exists (select 1 from public.users u where u.id = p_user_id) then
         raise exception 'Customer not found.';
     end if;
 
-    if v_total < 0 then
-        raise exception 'Order total cannot be negative.';
+    if p_items is null
+       or jsonb_typeof(p_items) <> 'array'
+       or jsonb_array_length(p_items) = 0 then
+        raise exception 'Your cart is empty.';
     end if;
 
-    if v_number = '' then
-        v_number := 'ORD-' || to_char(now(), 'YYYYMMDD') || '-' ||
-                    upper(substr(replace(v_id, '-', ''), 1, 6));
+    if v_delivery_fee < 0 then
+        raise exception 'Delivery fee cannot be negative.';
     end if;
 
+    -- Reject duplicate products and malformed quantities up front.
+    if exists (
+        select 1 from jsonb_array_elements(p_items) e
+        group by (e ->> 'product_id')
+        having count(*) > 1
+    ) then
+        raise exception 'Each product may appear only once in an order.';
+    end if;
+
+    if exists (
+        select 1 from jsonb_array_elements(p_items) e
+        where coalesce((e ->> 'quantity')::integer, 0) <= 0
+    ) then
+        raise exception 'Order quantities must be positive.';
+    end if;
+
+    v_requested := jsonb_array_length(p_items);
+
+    if (
+        select count(*) from public.products p
+        where p.is_active
+          and p.id in (select e ->> 'product_id' from jsonb_array_elements(p_items) e)
+    ) <> v_requested then
+        raise exception 'One or more products are no longer available.';
+    end if;
+
+    v_number := 'ORD-' || to_char(now(), 'YYYYMMDD') || '-' ||
+                upper(substr(replace(v_id, '-', ''), 1, 6));
+
+    -- The header exists while lines are written; the total and summary are set
+    -- after the reservation loop below, all inside this same transaction.
     insert into public.orders (
-        id, order_number, user_id, status, total, summary, ordered_at, updated_at
+        id, order_number, user_id, status, total, summary,
+        delivery_zone, delivery_address, delivery_fee,
+        ordered_at, updated_at
     )
     values (
         v_id,
         v_number,
         p_user_id,
-        'Processing Payment',
-        v_total,
-        trim(coalesce(p_summary, '')),
-        (extract(epoch from now()) * 1000)::bigint,
-        (extract(epoch from now()) * 1000)::bigint
+        'ORDER_RECEIVED',
+        0,
+        '',
+        trim(coalesce(p_delivery_zone, '')),
+        trim(coalesce(p_delivery_address, '')),
+        v_delivery_fee,
+        v_now,
+        v_now
     );
 
-    return v_id;
+    -- Lock every inventory row first, in a stable order.
+    perform 1
+      from public.inventory i
+      join public.products p on p.id = i.product_id
+     where p.id in (select e ->> 'product_id' from jsonb_array_elements(p_items) e)
+     order by i.product_id
+       for update of i;
+
+    for v_item in
+        select p.id,
+               p.name,
+               p.price,
+               (e ->> 'quantity')::integer as quantity
+          from jsonb_array_elements(p_items) e
+          join public.products p on p.id = e ->> 'product_id'
+         order by p.id
+    loop
+        select i.stock_quantity into v_stock
+          from public.inventory i
+         where i.product_id = v_item.id;
+
+        if v_stock is null then
+            raise exception 'Stock is not tracked for %.', v_item.name;
+        end if;
+
+        if v_stock < v_item.quantity then
+            raise exception 'Only % left in stock for %.', v_stock, v_item.name;
+        end if;
+
+        update public.inventory
+           set stock_quantity = stock_quantity - v_item.quantity,
+               updated_at = v_now
+         where product_id = v_item.id;
+
+        insert into public.order_items (
+            order_id, product_id, product_name, unit_price, quantity, line_total
+        )
+        values (
+            v_id,
+            v_item.id,
+            v_item.name,
+            v_item.price,
+            v_item.quantity,
+            round(v_item.price * v_item.quantity, 2)
+        );
+
+        v_items_total := v_items_total + round(v_item.price * v_item.quantity, 2);
+        v_summary := v_summary
+            || case when v_summary = '' then '' else ', ' end
+            || v_item.quantity || ' × ' || v_item.name;
+    end loop;
+
+    v_total := round(v_items_total + v_delivery_fee, 2);
+
+    update public.orders o
+       set total = v_total,
+           summary = v_summary
+     where o.id = v_id;
+
+    return query select v_id, v_number, 'ORDER_RECEIVED'::text, v_total;
 end;
 $$;
 
-create or replace function public.update_order_status(
+-- Admins move an order exactly one step forward. DELIVERED is their last step;
+-- COMPLETED is reserved for complete_order, which the customer calls.
+create or replace function public.advance_order_status(
     p_admin_id text,
     p_order_id text,
     p_status text
@@ -1391,30 +1575,116 @@ set search_path = public, pg_temp
 as $$
 declare
     v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+    v_current text;
+    v_next text;
 begin
     perform public.assert_admin(p_admin_id);
 
-    if p_status not in (
-        'Processing Payment',
-        'Received',
-        'Item Not in Stock',
-        'Packing',
-        'Ready for Delivery',
-        'On Route',
-        'Complete'
-    ) then
-        raise exception 'Unknown order status: %', p_status;
+    if p_status = 'COMPLETED' then
+        raise exception 'Only the customer can complete a delivered order.';
+    end if;
+
+    select o.status into v_current
+      from public.orders o
+     where o.id = p_order_id
+       for update;
+
+    if v_current is null then
+        raise exception 'Order not found.';
+    end if;
+
+    v_next := case v_current
+        when 'ORDER_RECEIVED' then 'PACKING'
+        when 'PACKING' then 'ON_DELIVERY_ROUTE'
+        when 'ON_DELIVERY_ROUTE' then 'DELIVERED'
+        else null
+    end;
+
+    if v_next is null then
+        if v_current = 'DELIVERED' then
+            raise exception 'Waiting for the customer to confirm delivery.';
+        end if;
+        raise exception 'This order is already completed.';
+    end if;
+
+    if p_status is distinct from v_next then
+        raise exception 'Order status must move from % to %.', v_current, v_next;
     end if;
 
     update public.orders
-       set status = p_status,
-           completed_at = case when p_status = 'Complete' then v_now else null end,
+       set status = v_next,
            updated_at = v_now
      where id = p_order_id;
+end;
+$$;
+
+-- The customer's only status action: confirming a delivered order.
+create or replace function public.complete_order(
+    p_user_id text,
+    p_order_id text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+begin
+    update public.orders
+       set status = 'COMPLETED',
+           completed_at = v_now,
+           updated_at = v_now
+     where id = p_order_id
+       and user_id = p_user_id
+       and status = 'DELIVERED';
 
     if not found then
+        raise exception 'Only your own delivered order can be completed.';
+    end if;
+end;
+$$;
+
+-- Line items of one order, for its owner or for an admin.
+create or replace function public.list_order_items(
+    p_user_id text,
+    p_order_id text
+)
+returns table (
+    product_id text,
+    product_name text,
+    unit_price numeric,
+    quantity integer,
+    line_total numeric
+)
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    if not exists (
+        select 1 from public.orders o
+        where o.id = p_order_id
+          and (
+              o.user_id = p_user_id
+              or exists (
+                  select 1 from public.users u
+                  where u.id = p_user_id
+                    and u.role = 'ADMIN'
+                    and u.account_status = 'ACTIVE'
+              )
+          )
+    ) then
         raise exception 'Order not found.';
     end if;
+
+    return query
+        select oi.product_id, oi.product_name, oi.unit_price,
+               oi.quantity, oi.line_total
+        from public.order_items oi
+        where oi.order_id = p_order_id
+        order by oi.product_name asc;
 end;
 $$;
 
@@ -1469,10 +1739,16 @@ $$;
 grant execute on function public.list_my_orders(text) to anon, authenticated;
 grant execute on function public.list_orders_for_admin(text, bigint, bigint) to anon, authenticated;
 grant execute on function public.list_all_orders_for_admin(text, text) to anon, authenticated;
-grant execute on function public.create_order(text, numeric, text, text) to anon, authenticated;
-grant execute on function public.update_order_status(text, text, text) to anon, authenticated;
+grant execute on function public.list_order_items(text, text) to anon, authenticated;
+grant execute on function public.place_order(text, jsonb, text, text, numeric) to anon, authenticated;
+grant execute on function public.advance_order_status(text, text, text) to anon, authenticated;
+grant execute on function public.complete_order(text, text) to anon, authenticated;
 grant execute on function public.set_order_invoice(text, text, text) to anon, authenticated;
 grant execute on function public.set_order_bilty(text, text, text) to anon, authenticated;
+
+-- The superseded RPCs would bypass the status machine and stock reservation.
+drop function if exists public.update_order_status(text, text, text);
+drop function if exists public.create_order(text, numeric, text, text);
 
 -- 13. Delivery fees ------------------------------------------------------
 --

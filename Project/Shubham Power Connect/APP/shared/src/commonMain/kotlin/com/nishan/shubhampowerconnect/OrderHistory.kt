@@ -227,7 +227,7 @@ private fun OrderHistoryRow(
                 color = HistoryDark
             )
             Text(
-                text = order.status,
+                text = orderStatusLabel(order.status),
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 13.sp,
                 color = historyStatusColor(order.status)
@@ -312,7 +312,7 @@ private fun OrderHistoryDialog(order: Order, showCustomer: Boolean, onDismiss: (
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Status: ${order.status}",
+                text = "Status: ${orderStatusLabel(order.status)}",
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 15.sp,
                 color = historyStatusColor(order.status)
@@ -392,11 +392,11 @@ private fun OrderHistoryDialog(order: Order, showCustomer: Boolean, onDismiss: (
 }
 
 private fun historyStatusColor(status: String): Color = when (status) {
-    "Complete" -> Color(0xFF2E7D32)
-    "Item Not in Stock" -> Color(0xFFC01C28)
-    "On Route", "Ready for Delivery" -> Color(0xFF1565C0)
-    "Packing" -> Color(0xFFE65100)
-    "Received" -> Color(0xFF6A1B9A)
+    "COMPLETED" -> Color(0xFF2E7D32)
+    "DELIVERED" -> Color(0xFF1565C0)
+    "ON_DELIVERY_ROUTE" -> Color(0xFF0D47A1)
+    "PACKING" -> Color(0xFFE65100)
+    "ORDER_RECEIVED" -> Color(0xFF6A1B9A)
     else -> Color(0xFF374151)
 }
 

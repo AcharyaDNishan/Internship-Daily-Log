@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -21,8 +22,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -194,7 +193,67 @@ fun TrackOrder(
                 }
             )
         } else {
-            CustomerOrderDialog(order = selected, onClose = { selectedOrder = null })
+            CustomerOrderDialog(
+                order = selected,
+                uid = uid,
+                onClose = { selectedOrder = null },
+                onOrderChanged = {
+                    selectedOrder = null
+                    reloadKey++
+                }
+            )
+        }
+    }
+}
+
+/**
+ * Five-step progress trail. Steps up to the current one are filled; later ones
+ * stay muted, so the customer and the admin read the same picture.
+ */
+@Composable
+private fun OrderProgress(status: String) {
+    val currentIndex = ORDER_STATUSES.indexOf(status)
+    Column {
+        ORDER_STATUSES.forEachIndexed { index, step ->
+            val reached = currentIndex >= 0 && index <= currentIndex
+            val isCurrent = index == currentIndex
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .background(
+                            if (reached) OrderAccent else Color(0xFFE5E7EB),
+                            RoundedCornerShape(50)
+                        )
+                ) {
+                    if (reached) {
+                        Text("✓", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    orderStatusLabel(step),
+                    color = when {
+                        isCurrent -> OrderAccent
+                        reached -> OrderDark
+                        else -> OrderMuted
+                    },
+                    fontSize = 13.sp,
+                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
+                )
+            }
+            if (index != ORDER_STATUSES.lastIndex) {
+                Box(
+                    Modifier
+                        .padding(start = 8.dp)
+                        .width(2.dp)
+                        .height(14.dp)
+                        .background(
+                            if (currentIndex > index) OrderAccent else Color(0xFFE5E7EB)
+                        )
+                )
+            }
         }
     }
 }
@@ -261,7 +320,7 @@ private fun OrderRow(order: Order, onClick: () -> Unit) {
                 color = OrderDark
             )
             Text(
-                text = order.status,
+                text = orderStatusLabel(order.status),
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 13.sp,
                 color = statusColor(order.status)
@@ -298,10 +357,23 @@ private fun OrderRow(order: Order, onClick: () -> Unit) {
 }
 
 @Composable
-private fun CustomerOrderDialog(order: Order, onClose: () -> Unit) {
+private fun CustomerOrderDialog(
+    order: Order,
+    uid: String,
+    onClose: () -> Unit,
+    onOrderChanged: () -> Unit
+) {
     val uriHandler = LocalUriHandler.current
+    val scope = rememberCoroutineScope()
+    var completing by remember { mutableStateOf(false) }
+    var actionError by remember { mutableStateOf<String?>(null) }
+    var orderItems by remember(order.id) { mutableStateOf<List<OrderItem>>(emptyList()) }
 
-    Dialog(onDismissRequest = onClose) {
+    LaunchedEffect(order.id) {
+        orderItems = runCatching { loadOrderItems(uid, order.id) }.getOrElse { emptyList() }
+    }
+
+    Dialog(onDismissRequest = { if (!completing) onClose() }) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -316,22 +388,47 @@ private fun CustomerOrderDialog(order: Order, onClose: () -> Unit) {
                 fontSize = 20.sp,
                 color = OrderDark
             )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "Status: ${order.status}",
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 15.sp,
-                color = statusColor(order.status)
-            )
             Spacer(Modifier.height(4.dp))
             Text(
                 text = "${formatOrderDate(order.orderedAt)}  •  Rs ${formatPrice(order.total)}",
                 fontSize = 13.sp,
                 color = Color.Gray
             )
-            if (order.summary.isNotBlank()) {
-                Spacer(Modifier.height(8.dp))
-                Text(text = order.summary, fontSize = 14.sp, color = OrderDark)
+
+            Spacer(Modifier.height(14.dp))
+            Text("Progress", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = OrderDark)
+            Spacer(Modifier.height(8.dp))
+            OrderProgress(order.status)
+
+            if (orderItems.isNotEmpty()) {
+                Spacer(Modifier.height(14.dp))
+                Text("Items", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = OrderDark)
+                Spacer(Modifier.height(6.dp))
+                orderItems.forEach { item ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "${item.quantity} × ${item.productName}",
+                            fontSize = 13.sp,
+                            color = OrderDark,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            "Rs ${formatPrice(item.lineTotal)}",
+                            fontSize = 13.sp,
+                            color = OrderMuted
+                        )
+                    }
+                }
+            }
+
+            if (order.deliveryAddress.isNotBlank()) {
+                Spacer(Modifier.height(14.dp))
+                Text("Delivery", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = OrderDark)
+                Spacer(Modifier.height(4.dp))
+                Text(order.deliveryAddress, fontSize = 13.sp, color = OrderDark)
             }
 
             Spacer(Modifier.height(14.dp))
@@ -385,9 +482,43 @@ private fun CustomerOrderDialog(order: Order, onClose: () -> Unit) {
                 }
             }
 
+            actionError?.let { error ->
+                Spacer(Modifier.height(8.dp))
+                Text(error, color = Color.Red, fontSize = 13.sp)
+            }
+
+            if (order.status == "DELIVERED") {
+                Spacer(Modifier.height(14.dp))
+                Button(
+                    onClick = {
+                        scope.launch {
+                            completing = true
+                            actionError = null
+                            try {
+                                completeOrder(uid, order.id)
+                                onOrderChanged()
+                            } catch (e: Exception) {
+                                actionError = e.message ?: "Could not complete the order."
+                            } finally {
+                                completing = false
+                            }
+                        }
+                    },
+                    enabled = !completing,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        if (completing) "Completing…" else "Confirm Delivery",
+                        color = Color.White
+                    )
+                }
+            }
+
             Spacer(Modifier.height(16.dp))
             Button(
                 onClick = onClose,
+                enabled = !completing,
                 colors = ButtonDefaults.buttonColors(containerColor = OrderAccent),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -407,7 +538,6 @@ private fun AdminOrderDialog(
     val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     val uploader = remember { SupabaseOrderInvoiceUploader() }
-    var statusMenuOpen by remember { mutableStateOf(false) }
     var savingStatus by remember { mutableStateOf(false) }
     var uploading by remember { mutableStateOf(false) }
     var uploadingBilty by remember { mutableStateOf(false) }
@@ -474,43 +604,41 @@ private fun AdminOrderDialog(
                 Spacer(Modifier.height(8.dp))
                 Text(text = order.summary, fontSize = 14.sp, color = OrderDark)
             }
+            if (order.deliveryAddress.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text("Delivery: ${order.deliveryAddress}", fontSize = 13.sp, color = OrderMuted)
+            }
 
             Spacer(Modifier.height(14.dp))
             Text("Status", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = OrderDark)
-            Spacer(Modifier.height(6.dp))
-            Box {
-                OutlinedButton(
-                    onClick = { statusMenuOpen = true },
-                    enabled = !isBusy
-                ) {
-                    Text(
-                        if (savingStatus) "Saving…" else order.status,
-                        color = statusColor(order.status),
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text("  ▾", color = OrderMuted)
-                }
-                DropdownMenu(
-                    expanded = statusMenuOpen,
-                    onDismissRequest = { statusMenuOpen = false }
-                ) {
-                    ORDER_STATUSES.forEach { status ->
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    status,
-                                    color = statusColor(status),
-                                    fontWeight = if (status == order.status) FontWeight.Bold else FontWeight.Normal
-                                )
-                            },
+            Spacer(Modifier.height(8.dp))
+            OrderProgress(order.status)
+            Spacer(Modifier.height(10.dp))
+
+            when {
+                order.status == "COMPLETED" -> Text(
+                    "This order is completed.",
+                    color = Color(0xFF2E7D32),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                order.status == "DELIVERED" -> Text(
+                    "Delivered. Waiting for the customer to confirm.",
+                    color = Color(0xFF1565C0),
+                    fontSize = 13.sp
+                )
+
+                else -> {
+                    val next = nextAdminOrderStatus(order.status)
+                    if (next != null) {
+                        Button(
                             onClick = {
-                                statusMenuOpen = false
-                                if (status == order.status) return@DropdownMenuItem
                                 scope.launch {
                                     savingStatus = true
                                     actionError = null
                                     try {
-                                        updateOrderStatus(adminUid, order.id, status)
+                                        advanceOrderStatus(adminUid, order.id, next)
                                         onOrderChanged()
                                     } catch (e: Exception) {
                                         actionError = e.message ?: "Could not update the order status."
@@ -518,8 +646,16 @@ private fun AdminOrderDialog(
                                         savingStatus = false
                                     }
                                 }
-                            }
-                        )
+                            },
+                            enabled = !isBusy,
+                            colors = ButtonDefaults.buttonColors(containerColor = OrderAccent),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                if (savingStatus) "Saving…" else "Mark as ${orderStatusLabel(next)}",
+                                color = Color.White
+                            )
+                        }
                     }
                 }
             }
@@ -645,10 +781,10 @@ private fun AdminOrderDialog(
 }
 
 private fun statusColor(status: String): Color = when (status) {
-    "Complete" -> Color(0xFF2E7D32)
-    "Item Not in Stock" -> Color(0xFFC01C28)
-    "On Route", "Ready for Delivery" -> Color(0xFF1565C0)
-    "Packing" -> Color(0xFFE65100)
-    "Received" -> Color(0xFF6A1B9A)
+    "COMPLETED" -> Color(0xFF2E7D32)
+    "DELIVERED" -> Color(0xFF1565C0)
+    "ON_DELIVERY_ROUTE" -> Color(0xFF0D47A1)
+    "PACKING" -> Color(0xFFE65100)
+    "ORDER_RECEIVED" -> Color(0xFF6A1B9A)
     else -> Color(0xFF374151)
 }

@@ -33,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlin.math.roundToLong
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,7 +56,8 @@ fun CartScreen(
     uid: String = "",
     phoneNumber: String = "",
     homev: () -> Unit = {},
-    profilev: () -> Unit = {}
+    profilev: () -> Unit = {},
+    trackorderv: () -> Unit = {}
 ) {
     val items = CartStore.items
     val delivery = CartStore.delivery
@@ -63,6 +65,9 @@ fun CartScreen(
     val scope = rememberCoroutineScope()
     var showCheckoutNotice by remember { mutableStateOf(false) }
     var showLocationValidation by remember { mutableStateOf(false) }
+    var placingOrder by remember { mutableStateOf(false) }
+    var checkoutError by remember { mutableStateOf<String?>(null) }
+    var placedOrder by remember { mutableStateOf<PlacedOrder?>(null) }
 
     // Stop nagging once the customer has picked a usable location.
     LaunchedEffect(delivery.isComplete) {
@@ -160,7 +165,8 @@ fun CartScreen(
 
                 Button(
                     onClick = {
-                        if (delivery.isComplete) {
+                        if (delivery.isComplete && items.isNotEmpty() && uid.isNotBlank()) {
+                            checkoutError = null
                             showCheckoutNotice = true
                         } else {
                             showLocationValidation = true
@@ -210,17 +216,109 @@ fun CartScreen(
                         fontSize = 13.sp
                     )
                     Text("Total: Rs ${formatPrice(total)}", color = DarkText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(10.dp))
+                    checkoutError?.let { error ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(error, color = Color.Red, fontSize = 12.sp)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showCheckoutNotice = false },
+                    enabled = !placingOrder
+                ) {
+                    Text("Cancel", color = MutedText)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !placingOrder,
+                    onClick = {
+                        scope.launch {
+                            placingOrder = true
+                            checkoutError = null
+                            try {
+                                val order = placeOrder(
+                                    userId = uid,
+                                    items = items.map {
+                                        PlaceOrderItem(productId = it.productId, quantity = it.quantity)
+                                    },
+                                    deliveryZone = delivery.zone?.name.orEmpty(),
+                                    deliveryAddress = when (val zone = delivery.zone) {
+                                        DeliveryZone.InsideValley -> {
+                                            val pin = delivery.pin
+                                            if (pin == null) "" else {
+                                                val lat = (pin.latitude * 100_000).roundToLong() / 100_000.0
+                                                val lng = (pin.longitude * 100_000).roundToLong() / 100_000.0
+                                                "Pin: $lat, $lng"
+                                            }
+                                        }
+                                        DeliveryZone.OutsideValley -> delivery.address.trim()
+                                        null -> ""
+                                    },
+                                    deliveryFee = delivery.deliveryFee
+                                )
+                                showCheckoutNotice = false
+                                placedOrder = order
+                                CartStore.clear()
+                                delivery.reset()
+                            } catch (e: Exception) {
+                                checkoutError = e.message ?: "Could not place the order."
+                            } finally {
+                                placingOrder = false
+                            }
+                        }
+                    }
+                ) {
                     Text(
-                        "Placing orders is not available yet. Your cart is saved on this device until you place an order.",
+                        if (placingOrder) "Placing…" else "Place Order",
+                        color = Accent,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        )
+    }
+
+    placedOrder?.let { order ->
+        AlertDialog(
+            onDismissRequest = { placedOrder = null },
+            title = { Text("Order Placed", fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    Text(
+                        "Your order ${order.orderNumber} was received.",
+                        color = DarkText,
+                        fontSize = 14.sp
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Total: Rs ${formatPrice(order.total)}",
+                        color = DarkText,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "You can follow its progress from Track Order in your profile.",
                         color = MutedText,
                         fontSize = 12.sp
                     )
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showCheckoutNotice = false }) {
-                    Text("OK", color = Accent)
+                TextButton(
+                    onClick = {
+                        placedOrder = null
+                        trackorderv()
+                    }
+                ) {
+                    Text("Track Order", color = Accent)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { placedOrder = null }) {
+                    Text("Keep Shopping", color = MutedText)
                 }
             }
         )

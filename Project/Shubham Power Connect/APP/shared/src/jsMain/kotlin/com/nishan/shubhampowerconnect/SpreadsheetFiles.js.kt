@@ -6,6 +6,8 @@ import androidx.compose.runtime.remember
 /** Kexcel publishes no JS artifact, so xlsx import/export is unavailable on the web app. */
 actual fun productSheetCodec(): ProductSheetCodec? = null
 
+actual fun catalogSheetCodec(): CatalogSheetCodec? = null
+
 actual val spreadsheetFilesSupported: Boolean = false
 
 @Composable

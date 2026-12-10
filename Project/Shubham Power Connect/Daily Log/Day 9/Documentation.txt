@@ -1,3 +1,6 @@
-Dynamic CRUD APIs for Brands, Categories, and Grades through the admin panel.
-Supabase Storage image upload pipelined. 
-Real-time stock sync with inventory tables and also allowing exporting and importing in excel(through the Export and Import button in the View PAge)
+Order History
+Order Managment
+Banner Managment
+Haversine Distance Formula backend engine to compute delivery fees from business headquarters (27.69017327651295, 85.27912908697715) to user delivery address for inside Kathmandu Valley. 
+A Radio Button style for  differentianting out of valley where the transportation fee will be paid to the transport company
+No need to login until logout

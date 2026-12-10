@@ -1,10 +1,9 @@
 package com.nishan.shubhampowerconnect
 
-import androidx.compose.foundation.Image
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,11 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,17 +46,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
-import org.jetbrains.compose.resources.painterResource
-import shubhampowerconnect.shared.generated.resources.Res
-import shubhampowerconnect.shared.generated.resources.default_pp
-import shubhampowerconnect.shared.generated.resources.logophoto
-
 @Composable
 fun AddCategory(
     modifier: Modifier= Modifier,
@@ -765,8 +754,6 @@ fun AddProduct(
     val brandOptions = brands.filter { it.isActive }.map { DropdownOption(it.id, it.name) }
     val categoryOptions = categoriesForBrand(categories, brandId).map { DropdownOption(it.id, it.name) }
     val gradeOptions = gradesForBrand(grades, brandId).map { DropdownOption(it.id, it.name) }
-
-    var searching by remember { mutableStateOf("") }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -1486,6 +1473,9 @@ fun ViewAllBrands(
             isLoading = false
         }
     }
+    val sheetActions = rememberCatalogSheetActions(CatalogKind.BRAND, adminUid, rows, brands) {
+        reloadKey++
+    }
     Column(
         Modifier.fillMaxSize()
     )
@@ -1503,24 +1493,28 @@ fun ViewAllBrands(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(){
-                    Text(
-                        text = "Import",
-                        fontSize = 15.sp,
-                        color = Color.Red,
-                        modifier = Modifier.padding(top = 10.dp, end = 5.dp)
-                            .clickable(onClick = {  })//should allow import and the import is pushed into the Table
-                    )
+                    if (sheetActions.supported) {
+                        Text(
+                            text = if (sheetActions.isWorking) "Importing…" else "Import",
+                            fontSize = 15.sp,
+                            color = Color.Red,
+                            modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                                .clickable(enabled = !sheetActions.isWorking) { sheetActions.import() }
+                        )
 
-                    Spacer(Modifier.size(10.dp))
-                    Text(
-                        text = "Export",
-                        fontSize = 15.sp,
-                        color = Color.Red,
-                        modifier = Modifier.padding(top = 10.dp, end = 5.dp)
-                            .clickable(onClick = {}) //should allow export from the table
-                    )
+                        Spacer(Modifier.size(10.dp))
+                        Text(
+                            text = "Export",
+                            fontSize = 15.sp,
+                            color = Color.Red,
+                            modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                                .clickable(enabled = !sheetActions.isWorking && rows.isNotEmpty()) {
+                                    sheetActions.export()
+                                }
+                        )
 
-                    Spacer(Modifier.size(10.dp))
+                        Spacer(Modifier.size(10.dp))
+                    }
                     Text(
                         text = "Back",
                         fontSize = 15.sp,
@@ -1532,6 +1526,14 @@ fun ViewAllBrands(
                     Spacer(Modifier.size(10.dp))
                 }
             }
+        }
+        sheetActions.message?.let { message ->
+            Text(
+                text = message,
+                fontSize = 12.sp,
+                color = Color(0xFF2D2D2D),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
         }
         CatalogListBody(
             rows = rows,
@@ -1584,6 +1586,9 @@ fun ViewAllGrade(
             isLoading = false
         }
     }
+    val sheetActions = rememberCatalogSheetActions(CatalogKind.GRADE, adminUid, rows, brands) {
+        reloadKey++
+    }
     Column(
         Modifier.fillMaxSize()
     )
@@ -1601,24 +1606,28 @@ fun ViewAllGrade(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(){
-                    Text(
-                        text = "Import",
-                        fontSize = 15.sp,
-                        color = Color.Red,
-                        modifier = Modifier.padding(top = 10.dp, end = 5.dp)
-                            .clickable(onClick = {  })//should allow import and the import is pushed into the Table
-                    )
+                    if (sheetActions.supported) {
+                        Text(
+                            text = if (sheetActions.isWorking) "Importing…" else "Import",
+                            fontSize = 15.sp,
+                            color = Color.Red,
+                            modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                                .clickable(enabled = !sheetActions.isWorking) { sheetActions.import() }
+                        )
 
-                    Spacer(Modifier.size(10.dp))
-                    Text(
-                        text = "Export",
-                        fontSize = 15.sp,
-                        color = Color.Red,
-                        modifier = Modifier.padding(top = 10.dp, end = 5.dp)
-                            .clickable(onClick = {}) //should allow export from the table
-                    )
+                        Spacer(Modifier.size(10.dp))
+                        Text(
+                            text = "Export",
+                            fontSize = 15.sp,
+                            color = Color.Red,
+                            modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                                .clickable(enabled = !sheetActions.isWorking && rows.isNotEmpty()) {
+                                    sheetActions.export()
+                                }
+                        )
 
-                    Spacer(Modifier.size(10.dp))
+                        Spacer(Modifier.size(10.dp))
+                    }
                     Text(
                         text = "Back",
                         fontSize = 15.sp,
@@ -1630,6 +1639,14 @@ fun ViewAllGrade(
                     Spacer(Modifier.size(10.dp))
                 }
             }
+        }
+        sheetActions.message?.let { message ->
+            Text(
+                text = message,
+                fontSize = 12.sp,
+                color = Color(0xFF2D2D2D),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
         }
         CatalogListBody(
             rows = rows,
@@ -1682,6 +1699,9 @@ fun ViewAllCategory(
             isLoading = false
         }
     }
+    val sheetActions = rememberCatalogSheetActions(CatalogKind.CATEGORY, adminUid, rows, brands) {
+        reloadKey++
+    }
     Column(
         Modifier.fillMaxSize()
     )
@@ -1699,24 +1719,28 @@ fun ViewAllCategory(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(){
-                    Text(
-                        text = "Import",
-                        fontSize = 15.sp,
-                        color = Color.Red,
-                        modifier = Modifier.padding(top = 10.dp, end = 5.dp)
-                            .clickable(onClick = {  })//should allow import and the import is pushed into the Table
-                    )
+                    if (sheetActions.supported) {
+                        Text(
+                            text = if (sheetActions.isWorking) "Importing…" else "Import",
+                            fontSize = 15.sp,
+                            color = Color.Red,
+                            modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                                .clickable(enabled = !sheetActions.isWorking) { sheetActions.import() }
+                        )
 
-                    Spacer(Modifier.size(10.dp))
-                    Text(
-                        text = "Export",
-                        fontSize = 15.sp,
-                        color = Color.Red,
-                        modifier = Modifier.padding(top = 10.dp, end = 5.dp)
-                            .clickable(onClick = {}) //should allow export from the table
-                    )
+                        Spacer(Modifier.size(10.dp))
+                        Text(
+                            text = "Export",
+                            fontSize = 15.sp,
+                            color = Color.Red,
+                            modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                                .clickable(enabled = !sheetActions.isWorking && rows.isNotEmpty()) {
+                                    sheetActions.export()
+                                }
+                        )
 
-                    Spacer(Modifier.size(10.dp))
+                        Spacer(Modifier.size(10.dp))
+                    }
                     Text(
                         text = "Back",
                         fontSize = 15.sp,
@@ -1728,6 +1752,14 @@ fun ViewAllCategory(
                     Spacer(Modifier.size(10.dp))
                 }
             }
+        }
+        sheetActions.message?.let { message ->
+            Text(
+                text = message,
+                fontSize = 12.sp,
+                color = Color(0xFF2D2D2D),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
         }
         CatalogListBody(
             rows = rows,

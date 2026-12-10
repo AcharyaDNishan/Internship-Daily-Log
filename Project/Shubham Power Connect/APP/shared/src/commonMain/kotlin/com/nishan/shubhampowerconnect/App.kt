@@ -163,7 +163,8 @@ fun App(modifier: Modifier = Modifier) {
                             uid = userUid,
                             phoneNumber = userPhone,
                             homev = { navController.navigate("home") },
-                            profilev = { navController.navigate("profileview") }
+                            profilev = { navController.navigate("profileview") },
+                            trackorderv = { navController.navigate("trackorder") }
                         )
                     }
                     composable("profileview") {

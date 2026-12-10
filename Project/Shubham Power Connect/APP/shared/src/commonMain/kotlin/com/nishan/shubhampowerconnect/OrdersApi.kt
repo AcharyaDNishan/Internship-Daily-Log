@@ -7,18 +7,37 @@ import io.ktor.http.ContentType
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-/** The order statuses understood by the `orders` table. */
+/**
+ * The only path an order takes. Admins move it up to DELIVERED; only the
+ * customer can apply COMPLETED, through [completeOrder].
+ */
 val ORDER_STATUSES = listOf(
-    "Processing Payment",
-    "Received",
-    "Item Not in Stock",
-    "Packing",
-    "Ready for Delivery",
-    "On Route",
-    "Complete",
+    "ORDER_RECEIVED",
+    "PACKING",
+    "ON_DELIVERY_ROUTE",
+    "DELIVERED",
+    "COMPLETED",
 )
 
-const val COMPLETE_ORDER_STATUS = "Complete"
+const val COMPLETED_ORDER_STATUS = "COMPLETED"
+
+/** The single forward step an admin may apply, or null when only the customer can act. */
+fun nextAdminOrderStatus(status: String): String? = when (status) {
+    "ORDER_RECEIVED" -> "PACKING"
+    "PACKING" -> "ON_DELIVERY_ROUTE"
+    "ON_DELIVERY_ROUTE" -> "DELIVERED"
+    else -> null
+}
+
+/** Human-readable label for a status code. */
+fun orderStatusLabel(status: String): String = when (status) {
+    "ORDER_RECEIVED" -> "Order Received"
+    "PACKING" -> "Packing"
+    "ON_DELIVERY_ROUTE" -> "On Delivery Route"
+    "DELIVERED" -> "Delivered"
+    "COMPLETED" -> "Completed"
+    else -> status
+}
 
 /** Nepal is UTC+5:45; order days are filtered in local time. */
 const val ORDER_TIMEZONE_OFFSET_MS = 20_700_000L
@@ -32,6 +51,9 @@ data class Order(
     val status: String = ORDER_STATUSES.first(),
     val total: Double = 0.0,
     val summary: String = "",
+    @SerialName("delivery_zone") val deliveryZone: String = "",
+    @SerialName("delivery_address") val deliveryAddress: String = "",
+    @SerialName("delivery_fee") val deliveryFee: Double = 0.0,
     @SerialName("invoice_url") val invoiceUrl: String = "",
     @SerialName("bilty_url") val biltyUrl: String = "",
     @SerialName("ordered_at") val orderedAt: Long = 0L,
@@ -39,6 +61,53 @@ data class Order(
     /** Only filled in by the admin list; blank for a customer's own orders. */
     @SerialName("customer_name") val customerName: String = "",
     @SerialName("customer_phone") val customerPhone: String = "",
+)
+
+/** One product line of an order, read through `list_order_items`. */
+@Serializable
+data class OrderItem(
+    @SerialName("product_id") val productId: String = "",
+    @SerialName("product_name") val productName: String = "",
+    @SerialName("unit_price") val unitPrice: Double = 0.0,
+    val quantity: Int = 0,
+    @SerialName("line_total") val lineTotal: Double = 0.0,
+)
+
+/** The order row returned by `place_order` once its transaction commits. */
+@Serializable
+data class PlacedOrder(
+    val id: String,
+    @SerialName("order_number") val orderNumber: String = "",
+    val status: String = "ORDER_RECEIVED",
+    val total: Double = 0.0,
+)
+
+/** A product and quantity sent to `place_order`. */
+@Serializable
+data class PlaceOrderItem(
+    @SerialName("product_id") val productId: String,
+    val quantity: Int,
+)
+
+@Serializable
+private data class PlaceOrderParams(
+    @SerialName("p_user_id") val userId: String,
+    @SerialName("p_items") val items: List<PlaceOrderItem>,
+    @SerialName("p_delivery_zone") val deliveryZone: String,
+    @SerialName("p_delivery_address") val deliveryAddress: String,
+    @SerialName("p_delivery_fee") val deliveryFee: Double,
+)
+
+@Serializable
+private data class OrderItemsParams(
+    @SerialName("p_user_id") val userId: String,
+    @SerialName("p_order_id") val orderId: String,
+)
+
+@Serializable
+private data class CompleteOrderParams(
+    @SerialName("p_user_id") val userId: String,
+    @SerialName("p_order_id") val orderId: String,
 )
 
 @Serializable
@@ -80,6 +149,48 @@ private data class SetBiltyParams(
     @SerialName("p_bilty_url") val biltyUrl: String,
 )
 
+/**
+ * Places an order atomically on the server: stock is reserved, order lines and
+ * the order header are written, and the total is priced server-side. Throws
+ * with the server's message when a product ran out, so the cart can be fixed.
+ */
+suspend fun placeOrder(
+    userId: String,
+    items: List<PlaceOrderItem>,
+    deliveryZone: String,
+    deliveryAddress: String,
+    deliveryFee: Double,
+): PlacedOrder {
+    val placed = try {
+        supabase.postgrest
+            .rpc(
+                "place_order",
+                PlaceOrderParams(
+                    userId = userId,
+                    items = items,
+                    deliveryZone = deliveryZone,
+                    deliveryAddress = deliveryAddress,
+                    deliveryFee = deliveryFee,
+                )
+            )
+            .decodeList<PlacedOrder>()
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not place the order."))
+    }
+    return placed.firstOrNull()
+        ?: throw IllegalStateException("The order could not be created.")
+}
+
+/** Product lines of [orderId], readable by its owner or an admin. */
+suspend fun loadOrderItems(userId: String, orderId: String): List<OrderItem> =
+    try {
+        supabase.postgrest
+            .rpc("list_order_items", OrderItemsParams(userId, orderId))
+            .decodeList<OrderItem>()
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not load the order items."))
+    }
+
 /** Returns [uid]'s own orders, newest first. */
 suspend fun loadMyOrders(uid: String): List<Order> =
     try {
@@ -110,11 +221,26 @@ suspend fun loadAllOrdersForAdmin(adminUid: String, search: String = ""): List<O
         throw IllegalStateException(readableError(e, "Could not load the order history."))
     }
 
-suspend fun updateOrderStatus(adminUid: String, orderId: String, status: String) {
+/**
+ * Advances an order by exactly one step. The database rejects skips, backward
+ * moves, and COMPLETED, so the UI cannot grant an admin that power.
+ */
+suspend fun advanceOrderStatus(adminUid: String, orderId: String, status: String) {
     try {
-        supabase.postgrest.rpc("update_order_status", UpdateStatusParams(adminUid, orderId, status))
+        supabase.postgrest.rpc("advance_order_status", UpdateStatusParams(adminUid, orderId, status))
     } catch (e: Exception) {
         throw IllegalStateException(readableError(e, "Could not update the order status."))
+    }
+}
+
+/** Customer-only: confirms receipt of a DELIVERED order and completes it. */
+suspend fun completeOrder(userId: String, orderId: String) {
+    try {
+        supabase.postgrest.rpc("complete_order", CompleteOrderParams(userId, orderId))
+    } catch (e: Exception) {
+        throw IllegalStateException(
+            readableError(e, "Could not complete the order. It must be delivered first.")
+        )
     }
 }
 
