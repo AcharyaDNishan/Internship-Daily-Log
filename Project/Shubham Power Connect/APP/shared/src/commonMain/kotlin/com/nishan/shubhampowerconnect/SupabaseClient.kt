@@ -14,6 +14,9 @@ const val PRODUCT_IMAGE_BUCKET = "product_images"
 /** Public storage bucket that holds the order invoice and bilty images posted by admins. */
 const val INVOICE_IMAGE_BUCKET = "invoices"
 
+/** Public storage bucket that holds the promotional banner images. */
+const val BANNER_IMAGE_BUCKET = "banners"
+
 /**
  * Supabase project client. The key must be the publishable/anon key,
  * never the service_role/secret key.

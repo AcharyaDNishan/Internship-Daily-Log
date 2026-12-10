@@ -119,7 +119,8 @@ fun CartScreen(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                if (items.isEmpty()) "No items yet" else "${CartStore.itemCount} item(s) in your cart",
+                if (items.isEmpty()) "No items yet"
+                else "${CartStore.itemCount} item(s) · Rs ${formatPrice(CartStore.subtotal)}",
                 color = MutedText,
                 fontSize = 14.sp
             )
@@ -211,7 +212,7 @@ fun CartScreen(
                     Text("Total: Rs ${formatPrice(total)}", color = DarkText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        "Placing orders is not available yet. Your cart will stay saved while the app is open.",
+                        "Placing orders is not available yet. Your cart is saved on this device until you place an order.",
                         color = MutedText,
                         fontSize = 12.sp
                     )

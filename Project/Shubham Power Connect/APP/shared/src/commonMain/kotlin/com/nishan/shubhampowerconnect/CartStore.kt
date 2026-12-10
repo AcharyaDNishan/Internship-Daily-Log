@@ -1,33 +1,63 @@
 package com.nishan.shubhampowerconnect
 
 import androidx.compose.runtime.mutableStateListOf
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlin.math.roundToLong
 
 /**
- * Front-end cart state. It lives in memory for the running app; placing orders
- * (pricing, stock reservation, payment) is handled separately.
+ * Front-end cart state. It survives app restarts through a serialized snapshot
+ * in [CartStorage]; placing orders (stock reservation, payment) is handled
+ * separately on the server.
  */
+@Serializable
 data class CartItem(
     val productId: String,
     val name: String,
-    val brandName: String,
-    val imageUrl: String,
+    val brandName: String = "",
+    val imageUrl: String = "",
     val unitPrice: Double,
     val stockQuantity: Int,
     val quantity: Int = 1,
 ) {
-    val lineTotal: Double get() = unitPrice * quantity
+    val lineTotal: Double get() = roundMoney(unitPrice * quantity)
     val maxQuantity: Int get() = if (stockQuantity > 0) stockQuantity else 99
 }
 
+/** Money is kept to two decimals so repeated sums do not drift. */
+internal fun roundMoney(value: Double): Double =
+    if (value.isFinite()) (value * 100.0).roundToLong() / 100.0 else 0.0
+
+/** Serialized form of the cart, versioned so old payloads are ignored safely. */
+@Serializable
+private data class CartSnapshot(
+    val version: Int = CartStore.SNAPSHOT_VERSION,
+    val items: List<CartItem> = emptyList(),
+)
+
 object CartStore {
+    const val SNAPSHOT_VERSION = 1
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
     val items = mutableStateListOf<CartItem>()
 
     /** Delivery choice made at checkout; kept while the customer browses. */
     val delivery = DeliveryLocationState()
 
+    /** Total number of units in the cart, across all products. */
     val itemCount: Int get() = items.sumOf { it.quantity }
 
-    val subtotal: Double get() = items.sumOf { it.lineTotal }
+    /** Number of different products in the cart. */
+    val distinctItemCount: Int get() = items.size
+
+    /** Sum of every line, rounded once so the total matches the displayed lines. */
+    val subtotal: Double get() = roundMoney(items.sumOf { it.lineTotal })
 
     fun add(product: Product) {
         val index = items.indexOfFirst { it.productId == product.id }
@@ -38,7 +68,7 @@ object CartStore {
                     name = product.name,
                     brandName = product.brandName,
                     imageUrl = product.imageUrl,
-                    unitPrice = product.price,
+                    unitPrice = roundMoney(product.price),
                     stockQuantity = product.stockQuantity,
                 )
             )
@@ -68,5 +98,35 @@ object CartStore {
 
     fun clear() {
         items.clear()
+    }
+
+    /** Current cart as persisted text. Called whenever [items] changes. */
+    fun snapshot(): String =
+        json.encodeToString(CartSnapshot(version = SNAPSHOT_VERSION, items = items.toList()))
+
+    /**
+     * Loads a saved cart. A blank, malformed, foreign-version or already-filled
+     * cart is left alone, so a broken snapshot can never block shopping.
+     */
+    fun restore(snapshot: String?) {
+        if (snapshot.isNullOrBlank() || items.isNotEmpty()) return
+        val saved = runCatching { json.decodeFromString<CartSnapshot>(snapshot) }.getOrNull() ?: return
+        if (saved.version != SNAPSHOT_VERSION) return
+        items.addAll(
+            saved.items
+                .mapNotNull { it.sanitized() }
+                .distinctBy { it.productId }
+        )
+    }
+
+    /** Drops rows that could not be sold and re-applies current stock limits. */
+    private fun CartItem.sanitized(): CartItem? {
+        if (productId.isBlank() || name.isBlank() || unitPrice < 0 || quantity <= 0) return null
+        val stock = stockQuantity.coerceAtLeast(0)
+        return copy(
+            unitPrice = roundMoney(unitPrice),
+            stockQuantity = stock,
+            quantity = quantity.coerceIn(1, maxQuantity),
+        )
     }
 }

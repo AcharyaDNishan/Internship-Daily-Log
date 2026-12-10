@@ -1716,3 +1716,175 @@ grant execute on function public.haversine_km(double precision, double precision
 grant execute on function public.is_inside_kathmandu_valley(double precision, double precision) to anon, authenticated;
 grant execute on function public.quote_delivery(double precision, double precision, boolean) to anon, authenticated;
 grant execute on function public.quote_delivery_for_user(text, boolean) to anon, authenticated;
+
+-- 14. Promotional banners ------------------------------------------------
+--
+-- Banner slides shown on the home screen, each promoting a deal. Only rows
+-- with is_active = true are read by customers through list_active_banners;
+-- admins manage every row through the checked RPCs below. Images live in the
+-- public `banners` bucket.
+
+create table if not exists public.promotional_banners (
+    id text primary key default gen_random_uuid()::text,
+    title text not null default '',
+    subtitle text not null default '',
+    image_url text not null default '',
+    is_active boolean not null default true,
+    sort_order integer not null default 0,
+    created_at bigint not null default (extract(epoch from now()) * 1000)::bigint
+);
+
+create index if not exists promotional_banners_active_idx
+    on public.promotional_banners (is_active, sort_order, created_at desc);
+
+alter table public.promotional_banners enable row level security;
+revoke all on table public.promotional_banners from anon, authenticated;
+
+create or replace function public.list_active_banners()
+returns table (
+    id text,
+    title text,
+    subtitle text,
+    image_url text,
+    sort_order integer
+)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+    select b.id, b.title, b.subtitle, b.image_url, b.sort_order
+    from public.promotional_banners b
+    where b.is_active
+    order by b.sort_order asc, b.created_at desc;
+$$;
+
+create or replace function public.list_all_banners(p_admin_id text)
+returns table (
+    id text,
+    title text,
+    subtitle text,
+    image_url text,
+    is_active boolean,
+    sort_order integer,
+    created_at bigint
+)
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    perform public.assert_admin(p_admin_id);
+
+    return query
+        select b.id, b.title, b.subtitle, b.image_url, b.is_active, b.sort_order, b.created_at
+        from public.promotional_banners b
+        order by b.sort_order asc, b.created_at desc;
+end;
+$$;
+
+create or replace function public.create_banner(
+    p_admin_id text,
+    p_title text,
+    p_subtitle text,
+    p_image_url text,
+    p_sort_order integer default 0,
+    p_is_active boolean default true
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    perform public.assert_admin(p_admin_id);
+
+    if trim(coalesce(p_image_url, '')) = '' then
+        raise exception 'Add a banner image.';
+    end if;
+
+    insert into public.promotional_banners (
+        title, subtitle, image_url, is_active, sort_order
+    )
+    values (
+        trim(coalesce(p_title, '')),
+        trim(coalesce(p_subtitle, '')),
+        trim(p_image_url),
+        coalesce(p_is_active, true),
+        coalesce(p_sort_order, 0)
+    );
+end;
+$$;
+
+create or replace function public.set_banner_active(
+    p_admin_id text,
+    p_id text,
+    p_is_active boolean
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    perform public.assert_admin(p_admin_id);
+
+    update public.promotional_banners
+       set is_active = coalesce(p_is_active, false)
+     where id = p_id;
+
+    if not found then
+        raise exception 'Banner not found.';
+    end if;
+end;
+$$;
+
+create or replace function public.delete_banner(
+    p_admin_id text,
+    p_id text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    perform public.assert_admin(p_admin_id);
+
+    delete from public.promotional_banners where id = p_id;
+
+    if not found then
+        raise exception 'Banner not found.';
+    end if;
+end;
+$$;
+
+insert into storage.buckets (id, name, public)
+values ('banners', 'banners', true)
+on conflict (id) do update set public = true;
+
+drop policy if exists "Banner images are publicly readable" on storage.objects;
+create policy "Banner images are publicly readable"
+    on storage.objects for select
+    to anon, authenticated
+    using (bucket_id = 'banners');
+
+drop policy if exists "Banner images can be uploaded" on storage.objects;
+create policy "Banner images can be uploaded"
+    on storage.objects for insert
+    to anon, authenticated
+    with check (bucket_id = 'banners');
+
+drop policy if exists "Banner images can be replaced" on storage.objects;
+create policy "Banner images can be replaced"
+    on storage.objects for update
+    to anon, authenticated
+    using (bucket_id = 'banners')
+    with check (bucket_id = 'banners');
+
+grant execute on function public.list_active_banners() to anon, authenticated;
+grant execute on function public.list_all_banners(text) to anon, authenticated;
+grant execute on function public.create_banner(text, text, text, text, integer, boolean) to anon, authenticated;
+grant execute on function public.set_banner_active(text, text, boolean) to anon, authenticated;
+grant execute on function public.delete_banner(text, text) to anon, authenticated;

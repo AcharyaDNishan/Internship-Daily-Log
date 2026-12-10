@@ -4,10 +4,12 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -18,6 +20,7 @@ import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import coil3.request.crossfade
+import kotlinx.coroutines.flow.collect
 
 @Composable
 fun App(modifier: Modifier = Modifier) {
@@ -29,7 +32,15 @@ fun App(modifier: Modifier = Modifier) {
             .crossfade(true)
             .build()
     }
+    // Restore the saved cart once, then keep the stored snapshot in sync with it.
+    val cartStorage = rememberCartStorage()
+    LaunchedEffect(cartStorage) {
+        CartStore.restore(cartStorage.read())
+        snapshotFlow { CartStore.snapshot() }.collect { cartStorage.write(it) }
+    }
+
     val navController = rememberNavController()
+    val sessionStorage = rememberSessionStorage()
     var showSplash by remember { mutableStateOf(true) }
     // Session lives in memory for the running app; signing in sets these values.
     var userPhone by remember { mutableStateOf("") }
@@ -37,9 +48,11 @@ fun App(modifier: Modifier = Modifier) {
     var userRole by remember { mutableStateOf(Roles.CUSTOMER) }
     var isNewAccount by remember { mutableStateOf(false) }
     val isAdmin = userRole == Roles.ADMIN
-    // Captured once: changing this later would rebuild the nav graph and reset the
-    // back stack, which used to throw freshly signed-up users straight to home.
-    val startDestination = remember { if (userUid.isNotBlank()) "home" else "start" }
+    // Re-evaluated when the splash ends: a saved session sends the user straight
+    // to home. It then stays fixed so later changes cannot reset the back stack.
+    val startDestination = remember(showSplash) {
+        if (userUid.isNotBlank()) "home" else "start"
+    }
 
     MaterialTheme {
         Crossfade(
@@ -48,7 +61,16 @@ fun App(modifier: Modifier = Modifier) {
             label = "SplashToSignIn"
         ) { isSplash ->
             if (isSplash) {
-                SplashSc(onTimeout = { showSplash = false })
+                SplashSc(
+                    onTimeout = { saved ->
+                        if (saved != null) {
+                            userUid = saved.uid
+                            userPhone = saved.phoneNumber
+                            userRole = saved.role
+                        }
+                        showSplash = false
+                    }
+                )
             } else {
                 NavHost(
                     navController = navController,
@@ -70,6 +92,7 @@ fun App(modifier: Modifier = Modifier) {
                                 userUid = uid
                                 userPhone = phone
                                 userRole = role
+                                SessionStore.save(sessionStorage, uid, phone, role)
                                 navController.navigate("home") {
                                     popUpTo("start") { inclusive = true }
                                 }
@@ -96,6 +119,8 @@ fun App(modifier: Modifier = Modifier) {
                             uid = userUid,
                             phoneNumber = userPhone,
                             profileset = {
+                                // Credentials are stored in the database at this point.
+                                SessionStore.save(sessionStorage, userUid, userPhone, userRole)
                                 if (isNewAccount) {
                                     navController.navigate("profileset")
                                 } else {
@@ -149,6 +174,7 @@ fun App(modifier: Modifier = Modifier) {
                             cartv = { navController.navigate("cartview") },
                             homev = { navController.navigate("home") },
                             logout = {
+                                SessionStore.clear(sessionStorage)
                                 userUid = ""
                                 userPhone = ""
                                 userRole = Roles.CUSTOMER
@@ -244,6 +270,17 @@ fun App(modifier: Modifier = Modifier) {
                     composable("createadmin") {
                         if (isAdmin) {
                             AddAdmin(
+                                modifier = modifier,
+                                adminUid = userUid,
+                                back = { navController.popBackStack() }
+                            )
+                        } else {
+                            AdminAccessDenied(onBack = { navController.popBackStack() })
+                        }
+                    }
+                    composable("addbanners") {
+                        if (isAdmin) {
+                            ManageBanners(
                                 modifier = modifier,
                                 adminUid = userUid,
                                 back = { navController.popBackStack() }

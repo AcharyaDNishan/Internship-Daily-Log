@@ -48,6 +48,7 @@ fun HomeScreen(
     var brands by remember { mutableStateOf<List<Brand>>(emptyList()) }
     var categories by remember { mutableStateOf<List<Category>>(emptyList()) }
     var grades by remember { mutableStateOf<List<Grade>>(emptyList()) }
+    var banners by remember { mutableStateOf<List<Banner>>(emptyList()) }
 
     var selectedBrandId by remember { mutableStateOf<String?>(null) }
     var selectedCategoryId by remember { mutableStateOf<String?>(null) }
@@ -67,6 +68,15 @@ fun HomeScreen(
             errorMessage = e.message ?: "Could not load products."
         } finally {
             isLoading = false
+        }
+    }
+
+    // A banner failure must not hide the catalogue, so it loads on its own.
+    LaunchedEffect(Unit) {
+        banners = try {
+            listActiveBanners()
+        } catch (e: Exception) {
+            emptyList()
         }
     }
 
@@ -192,6 +202,18 @@ fun HomeScreen(
                         modifier = Modifier.weight(1f),
                         onSelect = { selectedGradeId = it.id.ifBlank { null } },
                     )
+                }
+            }
+
+            // Banners sit under the search/filter row and step out of the way while
+            // a search or filter is active so results start right below the controls.
+            val isFiltering = searching.isNotBlank() ||
+                selectedBrandId != null ||
+                selectedCategoryId != null ||
+                selectedGradeId != null
+            if (banners.isNotEmpty() && !isFiltering) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    PromotionalBannerSlider(banners)
                 }
             }
 

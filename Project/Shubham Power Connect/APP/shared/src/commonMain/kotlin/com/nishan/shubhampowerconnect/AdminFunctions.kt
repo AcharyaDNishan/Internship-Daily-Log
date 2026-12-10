@@ -48,12 +48,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import shubhampowerconnect.shared.generated.resources.Res
@@ -1753,87 +1755,348 @@ fun ViewAllCategory(
 
 
 @Composable
-fun addbanner(
-    modifier: Modifier= Modifier,
-    back: () -> Unit
-){
+fun ManageBanners(
+    modifier: Modifier = Modifier,
+    adminUid: String = "",
+    back: () -> Unit = {}
+) {
+    var banners by remember { mutableStateOf<List<Banner>>(emptyList()) }
     var title by remember { mutableStateOf("") }
+    var subtitle by remember { mutableStateOf("") }
+    var sortOrder by remember { mutableStateOf("0") }
+    var isActive by remember { mutableStateOf(true) }
+    var photoBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var isLoading by remember { mutableStateOf(true) }
+    var isSaving by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var successMessage by remember { mutableStateOf<String?>(null) }
+    var reloadKey by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
+    val imagePickerLauncher = rememberImagePickerLauncher { bytes ->
+        if (bytes != null && bytes.isNotEmpty()) {
+            photoBytes = bytes
+            errorMessage = null
+        }
+    }
+
+    LaunchedEffect(reloadKey) {
+        isLoading = true
+        try {
+            banners = listAllBanners(adminUid)
+        } catch (e: Exception) {
+            errorMessage = e.message ?: "Could not load the banners."
+        } finally {
+            isLoading = false
+        }
+    }
+
     Column(
-        Modifier.fillMaxSize()
-    )
-    {
-        Spacer(Modifier.size(10.dp))
-        Row() {
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0xFFF7F7F8))
+            .verticalScroll(rememberScrollState())
+            .padding(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
-                text = "New Banner",
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 30.sp,
-                modifier = Modifier.padding(5.dp)
+                text = "Promotional Banners",
+                fontWeight = FontWeight.Bold,
+                fontSize = 24.sp,
+                color = Color(0xFF111827),
+                modifier = Modifier.weight(1f)
             )
-            Box(
-                contentAlignment = Alignment.CenterEnd,
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            Text(
+                text = "Back",
+                fontSize = 15.sp,
+                color = Color(0xFFC41036),
+                modifier = Modifier
+                    .padding(8.dp)
+                    .clickable(onClick = back)
+            )
+        }
+        Text(
+            text = "Active banners rotate as a slider at the top of the home screen.",
+            fontSize = 13.sp,
+            color = Color(0xFF6B7280),
+            modifier = Modifier.padding(bottom = 12.dp)
+        )
+
+        errorMessage?.let {
+            Text(
+                text = it,
+                color = Color(0xFFB91C1C),
+                fontSize = 13.sp,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+        }
+        successMessage?.let {
+            Text(
+                text = it,
+                color = Color(0xFF15803D),
+                fontSize = 13.sp,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color.White, RoundedCornerShape(12.dp))
+                .padding(12.dp)
+        ) {
+            Column {
                 Text(
-                    text = "Back",
-                    fontSize = 15.sp,
-                    color = Color.Red,
-                    modifier = Modifier.padding(top = 10.dp, end = 5.dp)
-                        .clickable(onClick = back)
+                    text = "New banner",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF111827)
                 )
-            }
-            Row(){
-                Text("Banner Title:")
-                BasicTextField(
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
+                    label = { Text("Title") },
                     singleLine = true,
-                    textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
-                    cursorBrush = SolidColor(Color(0xFFEC5F5F)),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .drawBehind {
-                            val stroke = 1.5.dp.toPx()
-                            val y = size.height - stroke / 2f
-                            drawLine(
-                                color = Color.Black,
-                                start = Offset(0f, y),
-                                end = Offset(size.width, y),
-                                strokeWidth = stroke
-                            )
-                        }
-                        .padding(horizontal = 8.dp),
-                    decorationBox = { innerTextField ->
-                        Box(
-                            contentAlignment = Alignment.CenterStart,
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            if (title.isEmpty()) {
-                                Text(
-                                    text = "Title",
-                                    fontSize = 14.sp,
-                                    color = Color.Gray
-                                )
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = subtitle,
+                    onValueChange = { subtitle = it },
+                    label = { Text("Deal / offer text") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = sortOrder,
+                    onValueChange = { sortOrder = it.filter(Char::isDigit).take(4) },
+                    label = { Text("Display order") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (photoBytes == null) "No image chosen" else "Image ready to upload",
+                        fontSize = 13.sp,
+                        color = if (photoBytes == null) Color(0xFF6B7280) else Color(0xFF15803D)
+                    )
+                    Text(
+                        text = if (isActive) "Shown to customers" else "Hidden",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isActive) Color(0xFF15803D) else Color(0xFF6B7280),
+                        modifier = Modifier.clickable { isActive = !isActive }
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = { imagePickerLauncher.launch() },
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6B7280)),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Choose Image")
+                    }
+                    Button(
+                        onClick = {
+                            if (photoBytes == null) {
+                                errorMessage = "Choose a banner image first."
+                                return@Button
                             }
-                            innerTextField()
+                            scope.launch {
+                                isSaving = true
+                                errorMessage = null
+                                successMessage = null
+                                try {
+                                    val imageUrl = SupabaseBannerImageUploader()
+                                        .uploadBannerImage(photoBytes!!)
+                                    createBanner(
+                                        adminUid = adminUid,
+                                        title = title,
+                                        subtitle = subtitle,
+                                        imageUrl = imageUrl,
+                                        sortOrder = sortOrder.toIntOrNull() ?: 0,
+                                        isActive = isActive,
+                                    )
+                                    title = ""
+                                    subtitle = ""
+                                    sortOrder = "0"
+                                    isActive = true
+                                    photoBytes = null
+                                    successMessage = "Banner added."
+                                    reloadKey++
+                                } catch (e: Exception) {
+                                    errorMessage = e.message ?: "Could not save the banner."
+                                } finally {
+                                    isSaving = false
+                                }
+                            }
+                        },
+                        enabled = !isSaving,
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC41036)),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (isSaving) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        } else {
+                            Text("Add Banner")
                         }
                     }
-                )
+                }
             }
-            Box(
-                contentAlignment = Alignment.Center
-            ){
-                Text(
-                    text = "Add Banner",
-                    fontSize = 40.sp,
-                    color = Color.Red,
-                    modifier = Modifier.padding(top = 10.dp, end = 5.dp)
-                        .clickable(onClick = {  })// on click adds image as banner
-                )
-            }
+        }
 
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = "All banners",
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF111827),
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
+
+        if (isLoading) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(120.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = Color(0xFFC41036))
+            }
+        } else if (banners.isEmpty()) {
+            Text(
+                text = "There are no banners yet.",
+                fontSize = 14.sp,
+                color = Color(0xFF6B7280),
+                modifier = Modifier.padding(vertical = 12.dp)
+            )
+        } else {
+            banners.forEach { banner ->
+                BannerAdminRow(
+                    banner = banner,
+                    adminUid = adminUid,
+                    onChanged = { reloadKey++ },
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun BannerAdminRow(
+    banner: Banner,
+    adminUid: String,
+    onChanged: () -> Unit,
+) {
+    var isBusy by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color.White, RoundedCornerShape(12.dp))
+            .padding(10.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AsyncImage(
+                model = banner.imageUrl,
+                contentDescription = banner.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(width = 84.dp, height = 56.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFFE5E7EB))
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 10.dp)
+            ) {
+                Text(
+                    text = banner.title.ifBlank { "Untitled banner" },
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF111827)
+                )
+                if (banner.subtitle.isNotBlank()) {
+                    Text(
+                        text = banner.subtitle,
+                        fontSize = 12.sp,
+                        color = Color(0xFF6B7280)
+                    )
+                }
+                Text(
+                    text = if (banner.isActive) "Active" else "Hidden",
+                    fontSize = 12.sp,
+                    color = if (banner.isActive) Color(0xFF15803D) else Color(0xFF6B7280)
+                )
+                errorMessage?.let {
+                    Text(text = it, fontSize = 11.sp, color = Color(0xFFB91C1C))
+                }
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = if (banner.isActive) "Hide" else "Show",
+                    fontSize = 13.sp,
+                    color = Color(0xFFC41036),
+                    modifier = Modifier
+                        .clickable(enabled = !isBusy) {
+                            scope.launch {
+                                isBusy = true
+                                errorMessage = null
+                                try {
+                                    setBannerActive(adminUid, banner.id, !banner.isActive)
+                                    onChanged()
+                                } catch (e: Exception) {
+                                    errorMessage = e.message ?: "Could not change the banner."
+                                } finally {
+                                    isBusy = false
+                                }
+                            }
+                        }
+                        .padding(vertical = 6.dp)
+                )
+                Text(
+                    text = "Delete",
+                    fontSize = 13.sp,
+                    color = Color(0xFF6B7280),
+                    modifier = Modifier
+                        .clickable(enabled = !isBusy) {
+                            scope.launch {
+                                isBusy = true
+                                errorMessage = null
+                                try {
+                                    deleteBanner(adminUid, banner.id)
+                                    onChanged()
+                                } catch (e: Exception) {
+                                    errorMessage = e.message ?: "Could not delete the banner."
+                                } finally {
+                                    isBusy = false
+                                }
+                            }
+                        }
+                        .padding(vertical = 6.dp)
+                )
+            }
         }
     }
 }

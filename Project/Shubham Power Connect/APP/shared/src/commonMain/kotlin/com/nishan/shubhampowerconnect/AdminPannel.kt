@@ -169,7 +169,7 @@ fun AdminPannel(
                 )
         ){
             Text(
-                text = "+ Add Banners",
+                text = "Manage Banners",
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
                 color=Color.White

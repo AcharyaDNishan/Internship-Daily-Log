@@ -36,11 +36,13 @@ import shubhampowerconnect.shared.generated.resources.app_logo
 @Composable
 fun SplashSc(
     modifier: Modifier = Modifier,
-    onTimeout: () -> Unit = {}
+    onTimeout: (SavedSession?) -> Unit = {}
 ) {
-    LaunchedEffect(Unit) {
+    val sessionStorage = rememberSessionStorage()
+    LaunchedEffect(sessionStorage) {
         delay(1000L)
-        onTimeout()
+        // Restore a still-valid sign-in while the splash is on screen.
+        onTimeout(SessionStore.load(sessionStorage))
     }
     val spokeCount = 12
     val transition = rememberInfiniteTransition(label = "spinner")

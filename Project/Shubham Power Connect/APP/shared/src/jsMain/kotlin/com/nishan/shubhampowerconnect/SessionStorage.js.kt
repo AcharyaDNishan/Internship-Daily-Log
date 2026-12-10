@@ -1,0 +1,23 @@
+package com.nishan.shubhampowerconnect
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import kotlinx.browser.localStorage
+
+private const val SESSION_KEY = "shubham_power_connect_session"
+
+/** Browsers cannot write files, so the session snapshot lives in local storage. */
+private object JsSessionStorage : SessionStorage {
+    override fun read(): String? = runCatching { localStorage.getItem(SESSION_KEY) }.getOrNull()
+
+    override fun write(value: String) {
+        runCatching { localStorage.setItem(SESSION_KEY, value) }
+    }
+
+    override fun clear() {
+        runCatching { localStorage.removeItem(SESSION_KEY) }
+    }
+}
+
+@Composable
+actual fun rememberSessionStorage(): SessionStorage = remember { JsSessionStorage }
