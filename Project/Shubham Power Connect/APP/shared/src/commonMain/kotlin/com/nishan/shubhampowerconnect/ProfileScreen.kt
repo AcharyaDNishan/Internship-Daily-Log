@@ -34,19 +34,23 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Alignment.Companion.CenterHorizontally
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import com.nishan.shubhampowerconnect.ui.WaveBG
 import org.jetbrains.compose.resources.painterResource
 import shubhampowerconnect.shared.generated.resources.Res
 import shubhampowerconnect.shared.generated.resources.admin
@@ -74,8 +78,26 @@ fun ProfileScreen(
     admin: ()->Unit={},
     isAdmin: Boolean = false
 ) {
-    val pp by remember { mutableStateOf(false) }
-    val name by remember { mutableStateOf("") }
+    var profile by remember(uid) { mutableStateOf<UserProfile?>(null) }
+    var isLoading by remember(uid) { mutableStateOf(uid.isNotBlank()) }
+    var errorMessage by remember(uid) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(uid) {
+        if (uid.isBlank()) {
+            isLoading = false
+            return@LaunchedEffect
+        }
+        isLoading = true
+        errorMessage = null
+        try {
+            profile = loadProfile(uid)
+        } catch (e: Exception) {
+            errorMessage = e.message ?: "Could not load your profile."
+        } finally {
+            isLoading = false
+        }
+    }
+
     Scaffold(
         modifier = modifier,
         bottomBar = {
@@ -137,49 +159,81 @@ fun ProfileScreen(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                if (pp) {
-                    //Profile Picture fetch
+                val photoUrl = profile?.photoUrl.orEmpty()
+                if (photoUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = photoUrl,
+                        contentDescription = "Profile picture",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(150.dp)
+                            .clip(CircleShape)
+                            .border(
+                                width = 5.dp,
+                                color = Color(0xFF93051B),
+                                shape = CircleShape
+                            )
+                    )
                 } else {
                     Image(
                         painter = painterResource(Res.drawable.default_pp),
                         contentDescription = null,
                         modifier = Modifier.size(150.dp)
-                            .clip(RoundedCornerShape(150.dp))
+                            .clip(CircleShape)
                             .border(
                                 width = 5.dp,
                                 color = Color(0xFF93051B),
-                                shape = RoundedCornerShape(150.dp)
+                                shape = CircleShape
                             )
                     )
                 }
             }
             Spacer(Modifier.size(20.dp))
             Text(
-                "Name",
+                text = profile?.representativeName?.takeIf { it.isNotBlank() } ?: "Name",
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
                 fontSize = 25.sp
-            ) //name from db here
+            )
             Spacer(Modifier.size(5.dp))
             Text(
-                text = phoneNumber,
+                text = profile?.phoneNumber?.takeIf { it.isNotBlank() } ?: phoneNumber,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
                 fontSize = 15.sp
-            ) //phonenumber from db
+            )
             Spacer(Modifier.size(5.dp))
             Text(
-                text = "Company Name",
+                text = profile?.companyName?.takeIf { it.isNotBlank() } ?: "Company Name",
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
                 fontSize = 15.sp
-            ) //company name from db
+            )
             Spacer(Modifier.size(5.dp))
             Text(
-                text = "VAT No.", textAlign = TextAlign.Center,
+                text = profile?.vatNumber?.takeIf { it.isNotBlank() } ?: "VAT No.",
+                textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
                 fontSize = 15.sp
-            ) //vat no from db
+            )
+            if (isLoading) {
+                Spacer(Modifier.size(8.dp))
+                CircularProgressIndicator(
+                    color = Color(0xFF93051B),
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            val error = errorMessage
+            if (error != null) {
+                Spacer(Modifier.size(8.dp))
+                Text(
+                    text = error,
+                    color = Color.Red,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
             Text(
                 text = "Settings",
                 fontWeight = FontWeight.SemiBold,
@@ -261,7 +315,10 @@ fun ProfileScreen(
                                 modifier = Modifier.size(25.dp)
                             )
                             Spacer(Modifier.size(20.dp))
-                            Text("Track Your Order", fontSize = 20.sp)
+                            Text(
+                                if (isAdmin) "Order Management" else "Track Your Order",
+                                fontSize = 20.sp
+                            )
                         }
                     }
                 }

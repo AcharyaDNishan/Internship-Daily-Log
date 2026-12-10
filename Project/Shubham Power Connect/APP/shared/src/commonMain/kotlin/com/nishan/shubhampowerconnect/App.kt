@@ -9,12 +9,26 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import coil3.ImageLoader
+import coil3.compose.setSingletonImageLoaderFactory
+import coil3.network.ktor3.KtorNetworkFetcherFactory
+import coil3.request.crossfade
 
 @Composable
 fun App(modifier: Modifier = Modifier) {
+    // Compose Multiplatform cannot rely on the platform service loader for network
+    // images, so register Coil's Ktor fetcher once at the app root.
+    setSingletonImageLoaderFactory { context ->
+        ImageLoader.Builder(context)
+            .components { add(KtorNetworkFetcherFactory()) }
+            .crossfade(true)
+            .build()
+    }
     val navController = rememberNavController()
     var showSplash by remember { mutableStateOf(true) }
     // Session lives in memory for the running app; signing in sets these values.
@@ -57,7 +71,7 @@ fun App(modifier: Modifier = Modifier) {
                                 userPhone = phone
                                 userRole = role
                                 navController.navigate("home") {
-                                    popUpTo(navController.graph.startDestinationId) { inclusive = true }
+                                    popUpTo("start") { inclusive = true }
                                 }
                             },
                         )
@@ -86,7 +100,7 @@ fun App(modifier: Modifier = Modifier) {
                                     navController.navigate("profileset")
                                 } else {
                                     navController.navigate("home") {
-                                        popUpTo(navController.graph.startDestinationId) { inclusive = true }
+                                        popUpTo("start") { inclusive = true }
                                     }
                                 }
                             }
@@ -99,7 +113,7 @@ fun App(modifier: Modifier = Modifier) {
                             phoneNumber = userPhone,
                             home = {
                                 navController.navigate("home") {
-                                    popUpTo(navController.graph.startDestinationId) { inclusive = true }
+                                    popUpTo("start") { inclusive = true }
                                 }
                             }
                         )
@@ -111,7 +125,11 @@ fun App(modifier: Modifier = Modifier) {
                             phoneNumber = userPhone,
                             cartv = { navController.navigate("cartview") },
                             profilev = { navController.navigate("profileview") },
-                            { navController.navigate("productdet") }
+                            productdt = { productId ->
+                                navController.navigate("productdet/$productId") {
+                                    launchSingleTop = true
+                                }
+                            }
                         )
                     }
                     composable("cartview") {
@@ -135,7 +153,7 @@ fun App(modifier: Modifier = Modifier) {
                                 userPhone = ""
                                 userRole = Roles.CUSTOMER
                                 navController.navigate("start") {
-                                    popUpTo(navController.graph.startDestinationId) { inclusive = true }
+                                    popUpTo("start") { inclusive = true }
                                     launchSingleTop = true
                                 }
                             },
@@ -153,7 +171,14 @@ fun App(modifier: Modifier = Modifier) {
                             modifier = modifier,
                             uid = userUid,
                             phoneNumber = userPhone,
-                            { navController.navigate("profileview") }
+                            backtoprofile = {
+                                // Replace the profile screen so it reloads the saved values
+                                // without stacking a new entry on every edit.
+                                navController.navigate("profileview") {
+                                    popUpTo("profileview") { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            }
                         )
                     }
                     composable("terms") {
@@ -165,13 +190,16 @@ fun App(modifier: Modifier = Modifier) {
                     composable("invoicehis") {
                         InvoiceHis(
                             modifier = modifier,
-                            { navController.popBackStack() }
+                            uid = userUid,
+                            back = { navController.popBackStack() }
                         )
                     }
                     composable("trackorder") {
                         TrackOrder(
                             modifier = modifier,
-                            { navController.popBackStack() }
+                            uid = userUid,
+                            isAdmin = isAdmin,
+                            back = { navController.popBackStack() }
                         )
                     }
                     composable("chat") {
@@ -180,10 +208,20 @@ fun App(modifier: Modifier = Modifier) {
                             { navController.popBackStack() }
                         )
                     }
-                    composable("productdet") {
+                    composable(
+                        route = "productdet/{productId}",
+                        arguments = listOf(navArgument("productId") { type = NavType.StringType })
+                    ) { backStackEntry ->
+                        val productId = backStackEntry.arguments?.getString("productId").orEmpty()
                         ProductDetailScreen(
                             modifier = modifier,
-                            { navController.popBackStack() }
+                            productId = productId,
+                            onBackClick = { navController.popBackStack() },
+                            onProductClick = { id ->
+                                if (id != productId) {
+                                    navController.navigate("productdet/$id") { launchSingleTop = true }
+                                }
+                            },
                         )
                     }
                     composable("admin") {
@@ -215,54 +253,62 @@ fun App(modifier: Modifier = Modifier) {
                     }
                     composable("addcategory") {
                         AddCategory(
-                            modifier,
-                            { navController.navigate("veiwallcat") },
-                            { navController.popBackStack() },
+                            modifier = modifier,
+                            adminUid = userUid,
+                            view = { navController.navigate("viewallcat") },
+                            back = { navController.popBackStack() },
                         )
                     }
                     composable("addproduct") {
                         AddProduct(
-                            modifier,
-                            { navController.navigate("veiwallpro") },
-                            { navController.popBackStack() },
+                            modifier = modifier,
+                            adminUid = userUid,
+                            view = { navController.navigate("viewallpro") },
+                            back = { navController.popBackStack() },
                         )
                     }
                     composable("addgrade") {
                         AddGrade(
-                            modifier,
-                            { navController.navigate("veiwallgrade") },
-                            { navController.popBackStack() },
+                            modifier = modifier,
+                            adminUid = userUid,
+                            view = { navController.navigate("viewallgrade") },
+                            back = { navController.popBackStack() },
                         )
                     }
                     composable("addbrand") {
                         AddBrand(
-                            modifier,
-                            { navController.navigate("veiwallbra") },
-                            { navController.popBackStack() },
+                            modifier = modifier,
+                            adminUid = userUid,
+                            view = { navController.navigate("viewallbra") },
+                            back = { navController.popBackStack() },
                         )
                     }
                     composable("viewallcat") {
                         ViewAllCategory(
-                            modifier,
-                            { navController.popBackStack() },
+                            modifier = modifier,
+                            adminUid = userUid,
+                            backed = { navController.popBackStack() },
                         )
                     }
                     composable("viewallpro") {
                         ViewAllProducts(
-                            modifier,
-                            { navController.popBackStack() },
+                            modifier = modifier,
+                            adminUid = userUid,
+                            backed = { navController.popBackStack() },
                         )
                     }
                     composable("viewallgrade") {
                         ViewAllGrade(
-                            modifier,
-                            { navController.popBackStack() },
+                            modifier = modifier,
+                            adminUid = userUid,
+                            backed = { navController.popBackStack() },
                         )
                     }
                     composable("viewallbra") {
                         ViewAllBrands(
-                            modifier,
-                            { navController.popBackStack() },
+                            modifier = modifier,
+                            adminUid = userUid,
+                            backed = { navController.popBackStack() },
                         )
                     }
                 }

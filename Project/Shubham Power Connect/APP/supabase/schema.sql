@@ -149,6 +149,36 @@ begin
 end;
 $$;
 
+drop function if exists public.get_profile(text);
+
+-- Read side of the profile screen. The app has no Supabase auth session, so the
+-- row is looked up by the uid the app keeps after login.
+create or replace function public.get_profile(p_id text)
+returns table (
+    id text,
+    phone_number text,
+    role text,
+    representative_name text,
+    company_name text,
+    vat_number text,
+    location_address text,
+    location_latitude double precision,
+    location_longitude double precision,
+    photo_url text
+)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+    select u.id, u.phone_number, u.role,
+           u.representative_name, u.company_name, u.vat_number,
+           u.location_address, u.location_latitude, u.location_longitude,
+           u.photo_url
+    from public.users u
+    where u.id = p_id;
+$$;
+
 -- 5. Admin accounts -----------------------------------------------------
 -- Only an existing ADMIN row may create another admin. New signups always get
 -- CUSTOMER (see register_user), so the first admin must be promoted in SQL:
@@ -208,9 +238,780 @@ $$;
 grant execute on function public.register_user(text, text, text) to anon, authenticated;
 grant execute on function public.verify_login(text, text) to anon, authenticated;
 grant execute on function public.save_profile(text, text, text, text, text, text, double precision, double precision) to anon, authenticated;
+grant execute on function public.get_profile(text) to anon, authenticated;
 grant execute on function public.create_admin(text, text, text) to anon, authenticated;
 
--- 6. Profile picture storage --------------------------------------------
+-- 6. Catalog: brands, categories, grades --------------------------------
+--
+-- Managed from the admin panel. Reads are public because product filters and
+-- the product form need the lists; every write goes through the functions
+-- below, which require an ACTIVE ADMIN (the UI check alone is not security).
+
+create table if not exists public.brands (
+    id text primary key default gen_random_uuid()::text,
+    name text not null,
+    country_of_origin text not null default '',
+    is_active boolean not null default true,
+    created_at bigint not null default (extract(epoch from now()) * 1000)::bigint
+);
+
+create unique index if not exists brands_name_key on public.brands (lower(name));
+
+create table if not exists public.categories (
+    id text primary key default gen_random_uuid()::text,
+    name text not null,
+    is_brand_exclusive boolean not null default false,
+    associated_brand_id text references public.brands (id),
+    is_active boolean not null default true,
+    created_at bigint not null default (extract(epoch from now()) * 1000)::bigint
+);
+
+create unique index if not exists categories_name_key on public.categories (lower(name));
+create index if not exists categories_brand_idx on public.categories (associated_brand_id);
+
+create table if not exists public.grades (
+    id text primary key default gen_random_uuid()::text,
+    name text not null,
+    is_brand_exclusive boolean not null default false,
+    associated_brand_id text references public.brands (id),
+    is_active boolean not null default true,
+    created_at bigint not null default (extract(epoch from now()) * 1000)::bigint
+);
+
+create unique index if not exists grades_name_key on public.grades (lower(name));
+create index if not exists grades_brand_idx on public.grades (associated_brand_id);
+
+alter table public.brands enable row level security;
+alter table public.categories enable row level security;
+alter table public.grades enable row level security;
+revoke all on table public.brands, public.categories, public.grades from anon, authenticated;
+
+-- Shared guard for every catalog write. SECURITY DEFINER so it can read users
+-- even though clients have no table access.
+create or replace function public.assert_admin(p_id text)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    if not exists (
+        select 1 from public.users u
+        where u.id = p_id and u.role = 'ADMIN' and u.account_status = 'ACTIVE'
+    ) then
+        raise exception 'Only an admin can manage the catalog.';
+    end if;
+end;
+$$;
+
+-- Reads -------------------------------------------------------------------
+
+create or replace function public.list_brands()
+returns table (id text, name text, country_of_origin text, is_active boolean)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+    select b.id, b.name, b.country_of_origin, b.is_active
+    from public.brands b
+    order by b.is_active desc, lower(b.name);
+$$;
+
+create or replace function public.list_categories()
+returns table (
+    id text,
+    name text,
+    is_brand_exclusive boolean,
+    associated_brand_id text,
+    associated_brand_name text,
+    is_active boolean
+)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+    select c.id, c.name, c.is_brand_exclusive, c.associated_brand_id, b.name, c.is_active
+    from public.categories c
+    left join public.brands b on b.id = c.associated_brand_id
+    order by c.is_active desc, lower(c.name);
+$$;
+
+create or replace function public.list_grades()
+returns table (
+    id text,
+    name text,
+    is_brand_exclusive boolean,
+    associated_brand_id text,
+    associated_brand_name text,
+    is_active boolean
+)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+    select g.id, g.name, g.is_brand_exclusive, g.associated_brand_id, b.name, g.is_active
+    from public.grades g
+    left join public.brands b on b.id = g.associated_brand_id
+    order by g.is_active desc, lower(g.name);
+$$;
+
+-- Brands: create / update / deactivate ------------------------------------
+
+create or replace function public.create_brand(
+    p_admin_id text,
+    p_name text,
+    p_country text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_name text := trim(coalesce(p_name, ''));
+begin
+    perform public.assert_admin(p_admin_id);
+
+    if v_name = '' then
+        raise exception 'Enter a brand name.';
+    end if;
+
+    if exists (select 1 from public.brands b where lower(b.name) = lower(v_name)) then
+        raise exception 'A brand with this name already exists.';
+    end if;
+
+    insert into public.brands (name, country_of_origin)
+    values (v_name, trim(coalesce(p_country, '')));
+end;
+$$;
+
+create or replace function public.update_brand(
+    p_admin_id text,
+    p_id text,
+    p_name text,
+    p_country text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_name text := trim(coalesce(p_name, ''));
+begin
+    perform public.assert_admin(p_admin_id);
+
+    if v_name = '' then
+        raise exception 'Enter a brand name.';
+    end if;
+
+    if not exists (select 1 from public.brands b where b.id = p_id) then
+        raise exception 'Brand not found.';
+    end if;
+
+    if exists (
+        select 1 from public.brands b
+        where lower(b.name) = lower(v_name) and b.id <> p_id
+    ) then
+        raise exception 'A brand with this name already exists.';
+    end if;
+
+    update public.brands
+    set name = v_name,
+        country_of_origin = trim(coalesce(p_country, ''))
+    where id = p_id;
+end;
+$$;
+
+create or replace function public.set_brand_active(
+    p_admin_id text,
+    p_id text,
+    p_is_active boolean
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    perform public.assert_admin(p_admin_id);
+
+    update public.brands set is_active = coalesce(p_is_active, true) where id = p_id;
+
+    if not found then
+        raise exception 'Brand not found.';
+    end if;
+end;
+$$;
+
+-- Categories: create / update / deactivate -------------------------------
+
+create or replace function public.create_category(
+    p_admin_id text,
+    p_name text,
+    p_is_brand_exclusive boolean,
+    p_brand_id text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_name text := trim(coalesce(p_name, ''));
+    v_exclusive boolean := coalesce(p_is_brand_exclusive, false);
+    v_brand_id text := nullif(trim(coalesce(p_brand_id, '')), '');
+begin
+    perform public.assert_admin(p_admin_id);
+
+    if v_name = '' then
+        raise exception 'Enter a category name.';
+    end if;
+
+    if v_exclusive then
+        if v_brand_id is null then
+            raise exception 'Select the brand this category belongs to.';
+        end if;
+        if not exists (select 1 from public.brands b where b.id = v_brand_id) then
+            raise exception 'Brand not found.';
+        end if;
+    else
+        v_brand_id := null;
+    end if;
+
+    if exists (select 1 from public.categories c where lower(c.name) = lower(v_name)) then
+        raise exception 'A category with this name already exists.';
+    end if;
+
+    insert into public.categories (name, is_brand_exclusive, associated_brand_id)
+    values (v_name, v_exclusive, v_brand_id);
+end;
+$$;
+
+create or replace function public.update_category(
+    p_admin_id text,
+    p_id text,
+    p_name text,
+    p_is_brand_exclusive boolean,
+    p_brand_id text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_name text := trim(coalesce(p_name, ''));
+    v_exclusive boolean := coalesce(p_is_brand_exclusive, false);
+    v_brand_id text := nullif(trim(coalesce(p_brand_id, '')), '');
+begin
+    perform public.assert_admin(p_admin_id);
+
+    if v_name = '' then
+        raise exception 'Enter a category name.';
+    end if;
+
+    if not exists (select 1 from public.categories c where c.id = p_id) then
+        raise exception 'Category not found.';
+    end if;
+
+    if v_exclusive then
+        if v_brand_id is null then
+            raise exception 'Select the brand this category belongs to.';
+        end if;
+        if not exists (select 1 from public.brands b where b.id = v_brand_id) then
+            raise exception 'Brand not found.';
+        end if;
+    else
+        v_brand_id := null;
+    end if;
+
+    if exists (
+        select 1 from public.categories c
+        where lower(c.name) = lower(v_name) and c.id <> p_id
+    ) then
+        raise exception 'A category with this name already exists.';
+    end if;
+
+    update public.categories
+    set name = v_name,
+        is_brand_exclusive = v_exclusive,
+        associated_brand_id = v_brand_id
+    where id = p_id;
+end;
+$$;
+
+create or replace function public.set_category_active(
+    p_admin_id text,
+    p_id text,
+    p_is_active boolean
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    perform public.assert_admin(p_admin_id);
+
+    update public.categories set is_active = coalesce(p_is_active, true) where id = p_id;
+
+    if not found then
+        raise exception 'Category not found.';
+    end if;
+end;
+$$;
+
+-- Grades: create / update / deactivate ------------------------------------
+
+create or replace function public.create_grade(
+    p_admin_id text,
+    p_name text,
+    p_is_brand_exclusive boolean,
+    p_brand_id text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_name text := trim(coalesce(p_name, ''));
+    v_exclusive boolean := coalesce(p_is_brand_exclusive, false);
+    v_brand_id text := nullif(trim(coalesce(p_brand_id, '')), '');
+begin
+    perform public.assert_admin(p_admin_id);
+
+    if v_name = '' then
+        raise exception 'Enter a grade name.';
+    end if;
+
+    if v_exclusive then
+        if v_brand_id is null then
+            raise exception 'Select the brand this grade belongs to.';
+        end if;
+        if not exists (select 1 from public.brands b where b.id = v_brand_id) then
+            raise exception 'Brand not found.';
+        end if;
+    else
+        v_brand_id := null;
+    end if;
+
+    if exists (select 1 from public.grades g where lower(g.name) = lower(v_name)) then
+        raise exception 'A grade with this name already exists.';
+    end if;
+
+    insert into public.grades (name, is_brand_exclusive, associated_brand_id)
+    values (v_name, v_exclusive, v_brand_id);
+end;
+$$;
+
+create or replace function public.update_grade(
+    p_admin_id text,
+    p_id text,
+    p_name text,
+    p_is_brand_exclusive boolean,
+    p_brand_id text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_name text := trim(coalesce(p_name, ''));
+    v_exclusive boolean := coalesce(p_is_brand_exclusive, false);
+    v_brand_id text := nullif(trim(coalesce(p_brand_id, '')), '');
+begin
+    perform public.assert_admin(p_admin_id);
+
+    if v_name = '' then
+        raise exception 'Enter a grade name.';
+    end if;
+
+    if not exists (select 1 from public.grades g where g.id = p_id) then
+        raise exception 'Grade not found.';
+    end if;
+
+    if v_exclusive then
+        if v_brand_id is null then
+            raise exception 'Select the brand this grade belongs to.';
+        end if;
+        if not exists (select 1 from public.brands b where b.id = v_brand_id) then
+            raise exception 'Brand not found.';
+        end if;
+    else
+        v_brand_id := null;
+    end if;
+
+    if exists (
+        select 1 from public.grades g
+        where lower(g.name) = lower(v_name) and g.id <> p_id
+    ) then
+        raise exception 'A grade with this name already exists.';
+    end if;
+
+    update public.grades
+    set name = v_name,
+        is_brand_exclusive = v_exclusive,
+        associated_brand_id = v_brand_id
+    where id = p_id;
+end;
+$$;
+
+create or replace function public.set_grade_active(
+    p_admin_id text,
+    p_id text,
+    p_is_active boolean
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    perform public.assert_admin(p_admin_id);
+
+    update public.grades set is_active = coalesce(p_is_active, true) where id = p_id;
+
+    if not found then
+        raise exception 'Grade not found.';
+    end if;
+end;
+$$;
+
+grant execute on function public.list_brands() to anon, authenticated;
+grant execute on function public.list_categories() to anon, authenticated;
+grant execute on function public.list_grades() to anon, authenticated;
+grant execute on function public.create_brand(text, text, text) to anon, authenticated;
+grant execute on function public.update_brand(text, text, text, text) to anon, authenticated;
+grant execute on function public.set_brand_active(text, text, boolean) to anon, authenticated;
+grant execute on function public.create_category(text, text, boolean, text) to anon, authenticated;
+grant execute on function public.update_category(text, text, text, boolean, text) to anon, authenticated;
+grant execute on function public.set_category_active(text, text, boolean) to anon, authenticated;
+grant execute on function public.create_grade(text, text, boolean, text) to anon, authenticated;
+grant execute on function public.update_grade(text, text, text, boolean, text) to anon, authenticated;
+grant execute on function public.set_grade_active(text, text, boolean) to anon, authenticated;
+
+-- 7. Products --------------------------------------------------------------
+--
+-- Products reference a brand, category and grade. A category or grade that is
+-- exclusive to a brand can only be used for products of that brand.
+
+create table if not exists public.products (
+    id text primary key default gen_random_uuid()::text,
+    name text not null,
+    description text not null default '',
+    brand_id text not null references public.brands (id),
+    category_id text not null references public.categories (id),
+    grade_id text not null references public.grades (id),
+    price numeric(12, 2) not null default 0 check (price >= 0),
+    image_url text not null default '',
+    is_active boolean not null default true,
+    created_at bigint not null default (extract(epoch from now()) * 1000)::bigint
+);
+
+create index if not exists products_brand_idx on public.products (brand_id);
+create index if not exists products_category_idx on public.products (category_id);
+create index if not exists products_grade_idx on public.products (grade_id);
+
+alter table public.products enable row level security;
+revoke all on table public.products from anon, authenticated;
+
+-- Stock lives in its own table so the admin and the storefront can follow it in
+-- real time. Rows are written only through the admin-checked set_stock RPC;
+-- reads are public so the app can stream changes from the Realtime publication.
+create table if not exists public.inventory (
+    product_id text primary key references public.products (id) on delete cascade,
+    stock_quantity integer not null default 0 check (stock_quantity >= 0),
+    updated_at bigint not null default (extract(epoch from now()) * 1000)::bigint
+);
+
+alter table public.inventory enable row level security;
+revoke all on table public.inventory from anon, authenticated;
+grant select on table public.inventory to anon, authenticated;
+
+drop policy if exists "Inventory is publicly readable" on public.inventory;
+create policy "Inventory is publicly readable"
+    on public.inventory for select
+    to anon, authenticated
+    using (true);
+
+-- Realtime delivery requires the table to be part of the supabase_realtime
+-- publication. The guards make the script safe to run more than once and on a
+-- plain PostgreSQL instance where the publication does not exist.
+do $$
+begin
+    if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+       and not exists (
+           select 1 from pg_publication_tables
+           where pubname = 'supabase_realtime'
+             and schemaname = 'public'
+             and tablename = 'inventory'
+       ) then
+        alter publication supabase_realtime add table public.inventory;
+    end if;
+end;
+$$;
+
+-- Shared validation for create/update: the three relations must exist and an
+-- exclusive category/grade must belong to the selected brand.
+create or replace function public.assert_product_relations(
+    p_brand_id text,
+    p_category_id text,
+    p_grade_id text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    if not exists (select 1 from public.brands b where b.id = p_brand_id) then
+        raise exception 'Brand not found.';
+    end if;
+
+    if not exists (select 1 from public.categories c where c.id = p_category_id) then
+        raise exception 'Category not found.';
+    end if;
+
+    if exists (
+        select 1 from public.categories c
+        where c.id = p_category_id
+          and c.is_brand_exclusive
+          and c.associated_brand_id is distinct from p_brand_id
+    ) then
+        raise exception 'The selected category is exclusive to another brand.';
+    end if;
+
+    if not exists (select 1 from public.grades g where g.id = p_grade_id) then
+        raise exception 'Grade not found.';
+    end if;
+
+    if exists (
+        select 1 from public.grades g
+        where g.id = p_grade_id
+          and g.is_brand_exclusive
+          and g.associated_brand_id is distinct from p_brand_id
+    ) then
+        raise exception 'The selected grade is exclusive to another brand.';
+    end if;
+end;
+$$;
+
+-- The return type gained stock_quantity, so recreate instead of replace.
+drop function if exists public.list_products();
+
+create function public.list_products()
+returns table (
+    id text,
+    name text,
+    description text,
+    brand_id text,
+    brand_name text,
+    category_id text,
+    category_name text,
+    grade_id text,
+    grade_name text,
+    price numeric,
+    image_url text,
+    is_active boolean,
+    stock_quantity integer
+)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+    select p.id, p.name, p.description,
+           p.brand_id, b.name,
+           p.category_id, c.name,
+           p.grade_id, g.name,
+           p.price, p.image_url, p.is_active,
+           coalesce(i.stock_quantity, 0)
+    from public.products p
+    join public.brands b on b.id = p.brand_id
+    join public.categories c on c.id = p.category_id
+    join public.grades g on g.id = p.grade_id
+    left join public.inventory i on i.product_id = p.id
+    order by p.is_active desc, lower(p.name);
+$$;
+
+-- The parameter list gained p_stock_quantity, so drop the old signature rather
+-- than leaving two overloads behind.
+drop function if exists public.create_product(text, text, text, text, text, text, numeric, text);
+
+create or replace function public.create_product(
+    p_admin_id text,
+    p_name text,
+    p_description text,
+    p_brand_id text,
+    p_category_id text,
+    p_grade_id text,
+    p_price numeric,
+    p_image_url text,
+    p_stock_quantity integer default 0
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_name text := trim(coalesce(p_name, ''));
+    v_brand_id text := nullif(trim(coalesce(p_brand_id, '')), '');
+    v_category_id text := nullif(trim(coalesce(p_category_id, '')), '');
+    v_grade_id text := nullif(trim(coalesce(p_grade_id, '')), '');
+    v_price numeric := coalesce(p_price, 0);
+    v_stock integer := coalesce(p_stock_quantity, 0);
+    v_product_id text;
+begin
+    perform public.assert_admin(p_admin_id);
+
+    if v_name = '' then
+        raise exception 'Enter a product name.';
+    end if;
+
+    if v_price < 0 then
+        raise exception 'Price cannot be negative.';
+    end if;
+
+    if v_stock < 0 then
+        raise exception 'Stock cannot be negative.';
+    end if;
+
+    perform public.assert_product_relations(v_brand_id, v_category_id, v_grade_id);
+
+    insert into public.products (
+        name, description, brand_id, category_id, grade_id, price, image_url
+    )
+    values (
+        v_name,
+        trim(coalesce(p_description, '')),
+        v_brand_id,
+        v_category_id,
+        v_grade_id,
+        v_price,
+        trim(coalesce(p_image_url, ''))
+    )
+    returning id into v_product_id;
+
+    insert into public.inventory (product_id, stock_quantity, updated_at)
+    values (v_product_id, v_stock, (extract(epoch from now()) * 1000)::bigint);
+end;
+$$;
+
+create or replace function public.update_product(
+    p_admin_id text,
+    p_id text,
+    p_name text,
+    p_description text,
+    p_brand_id text,
+    p_category_id text,
+    p_grade_id text,
+    p_price numeric,
+    p_image_url text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_name text := trim(coalesce(p_name, ''));
+    v_brand_id text := nullif(trim(coalesce(p_brand_id, '')), '');
+    v_category_id text := nullif(trim(coalesce(p_category_id, '')), '');
+    v_grade_id text := nullif(trim(coalesce(p_grade_id, '')), '');
+    v_price numeric := coalesce(p_price, 0);
+begin
+    perform public.assert_admin(p_admin_id);
+
+    if v_name = '' then
+        raise exception 'Enter a product name.';
+    end if;
+
+    if not exists (select 1 from public.products p where p.id = p_id) then
+        raise exception 'Product not found.';
+    end if;
+
+    if v_price < 0 then
+        raise exception 'Price cannot be negative.';
+    end if;
+
+    perform public.assert_product_relations(v_brand_id, v_category_id, v_grade_id);
+
+    update public.products
+    set name = v_name,
+        description = trim(coalesce(p_description, '')),
+        brand_id = v_brand_id,
+        category_id = v_category_id,
+        grade_id = v_grade_id,
+        price = v_price,
+        image_url = trim(coalesce(p_image_url, ''))
+    where id = p_id;
+end;
+$$;
+
+create or replace function public.set_product_active(
+    p_admin_id text,
+    p_id text,
+    p_is_active boolean
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    perform public.assert_admin(p_admin_id);
+
+    update public.products set is_active = coalesce(p_is_active, true) where id = p_id;
+
+    if not found then
+        raise exception 'Product not found.';
+    end if;
+end;
+$$;
+
+create or replace function public.set_stock(
+    p_admin_id text,
+    p_product_id text,
+    p_quantity integer
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    perform public.assert_admin(p_admin_id);
+
+    if not exists (select 1 from public.products p where p.id = p_product_id) then
+        raise exception 'Product not found.';
+    end if;
+
+    if p_quantity is null or p_quantity < 0 then
+        raise exception 'Stock cannot be negative.';
+    end if;
+
+    insert into public.inventory (product_id, stock_quantity, updated_at)
+    values (p_product_id, p_quantity, (extract(epoch from now()) * 1000)::bigint)
+    on conflict (product_id) do update
+        set stock_quantity = excluded.stock_quantity,
+            updated_at = excluded.updated_at;
+end;
+$$;
+
+grant execute on function public.list_products() to anon, authenticated;
+grant execute on function public.create_product(text, text, text, text, text, text, numeric, text, integer) to anon, authenticated;
+grant execute on function public.update_product(text, text, text, text, text, text, text, numeric, text) to anon, authenticated;
+grant execute on function public.set_product_active(text, text, boolean) to anon, authenticated;
+grant execute on function public.set_stock(text, text, integer) to anon, authenticated;
+
+-- 8. Profile picture storage --------------------------------------------
 
 insert into storage.buckets (id, name, public)
 values ('profile_pictures', 'profile_pictures', true)
@@ -234,3 +1035,594 @@ create policy "Profile pictures can be replaced"
     to anon, authenticated
     using (bucket_id = 'profile_pictures')
     with check (bucket_id = 'profile_pictures');
+
+-- 9. Product image storage -----------------------------------------------
+
+insert into storage.buckets (id, name, public)
+values ('product_images', 'product_images', true)
+on conflict (id) do update set public = true;
+
+drop policy if exists "Product images are publicly readable" on storage.objects;
+create policy "Product images are publicly readable"
+    on storage.objects for select
+    to anon, authenticated
+    using (bucket_id = 'product_images');
+
+drop policy if exists "Product images can be uploaded" on storage.objects;
+create policy "Product images can be uploaded"
+    on storage.objects for insert
+    to anon, authenticated
+    with check (bucket_id = 'product_images');
+
+drop policy if exists "Product images can be replaced" on storage.objects;
+create policy "Product images can be replaced"
+    on storage.objects for update
+    to anon, authenticated
+    using (bucket_id = 'product_images')
+    with check (bucket_id = 'product_images');
+
+-- 10. Invoices ------------------------------------------------------------
+--
+-- One row per invoice an admin issues to a customer. Customers read only their
+-- own rows through list_invoices; admins create rows through create_invoice.
+-- The invoice picture itself lives in the public `invoices` bucket.
+
+create table if not exists public.invoices (
+    id text primary key default gen_random_uuid()::text,
+    user_id text not null references public.users (id) on delete cascade,
+    invoice_number text not null default '',
+    title text not null default '',
+    amount numeric(12, 2) not null default 0 check (amount >= 0),
+    image_url text not null default '',
+    issued_at bigint not null default (extract(epoch from now()) * 1000)::bigint,
+    created_at bigint not null default (extract(epoch from now()) * 1000)::bigint
+);
+
+create index if not exists invoices_user_idx
+    on public.invoices (user_id, issued_at desc);
+
+alter table public.invoices enable row level security;
+revoke all on table public.invoices from anon, authenticated;
+
+create or replace function public.list_invoices(p_user_id text)
+returns table (
+    id text,
+    invoice_number text,
+    title text,
+    amount numeric,
+    image_url text,
+    issued_at bigint
+)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+    select i.id, i.invoice_number, i.title, i.amount, i.image_url, i.issued_at
+    from public.invoices i
+    where i.user_id = p_user_id
+    order by i.issued_at desc, i.created_at desc;
+$$;
+
+create or replace function public.create_invoice(
+    p_admin_id text,
+    p_user_id text,
+    p_invoice_number text,
+    p_title text,
+    p_amount numeric,
+    p_image_url text,
+    p_issued_at bigint default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_amount numeric := coalesce(p_amount, 0);
+begin
+    perform public.assert_admin(p_admin_id);
+
+    if not exists (select 1 from public.users u where u.id = p_user_id) then
+        raise exception 'Customer not found.';
+    end if;
+
+    if v_amount < 0 then
+        raise exception 'Invoice amount cannot be negative.';
+    end if;
+
+    insert into public.invoices (
+        user_id, invoice_number, title, amount, image_url, issued_at
+    )
+    values (
+        p_user_id,
+        trim(coalesce(p_invoice_number, '')),
+        trim(coalesce(p_title, '')),
+        v_amount,
+        trim(coalesce(p_image_url, '')),
+        coalesce(nullif(p_issued_at, 0), (extract(epoch from now()) * 1000)::bigint)
+    );
+end;
+$$;
+
+grant execute on function public.list_invoices(text) to anon, authenticated;
+grant execute on function public.create_invoice(text, text, text, text, numeric, text, bigint) to anon, authenticated;
+
+-- 11. Invoice image storage ------------------------------------------------
+
+insert into storage.buckets (id, name, public)
+values ('invoices', 'invoices', true)
+on conflict (id) do update set public = true;
+
+drop policy if exists "Invoice images are publicly readable" on storage.objects;
+create policy "Invoice images are publicly readable"
+    on storage.objects for select
+    to anon, authenticated
+    using (bucket_id = 'invoices');
+
+drop policy if exists "Invoice images can be uploaded" on storage.objects;
+create policy "Invoice images can be uploaded"
+    on storage.objects for insert
+    to anon, authenticated
+    with check (bucket_id = 'invoices');
+
+drop policy if exists "Invoice images can be replaced" on storage.objects;
+create policy "Invoice images can be replaced"
+    on storage.objects for update
+    to anon, authenticated
+    using (bucket_id = 'invoices')
+    with check (bucket_id = 'invoices');
+
+-- 12. Orders --------------------------------------------------------------
+--
+-- One row per customer order. Customers read only their own rows through
+-- list_my_orders. Admins read a day's unfinished orders through
+-- list_orders_for_admin and move them along, or attach the invoice image
+-- (kept in the public `invoices` bucket), through admin-checked RPCs.
+
+create table if not exists public.orders (
+    id text primary key default gen_random_uuid()::text,
+    order_number text not null unique,
+    user_id text not null references public.users (id) on delete cascade,
+    status text not null default 'Processing Payment'
+        check (status in (
+            'Processing Payment',
+            'Received',
+            'Item Not in Stock',
+            'Packing',
+            'Ready for Delivery',
+            'On Route',
+            'Complete'
+        )),
+    total numeric(12, 2) not null default 0 check (total >= 0),
+    summary text not null default '',
+    invoice_url text not null default '',
+    ordered_at bigint not null default (extract(epoch from now()) * 1000)::bigint,
+    completed_at bigint,
+    updated_at bigint not null default (extract(epoch from now()) * 1000)::bigint
+);
+
+create index if not exists orders_user_idx
+    on public.orders (user_id, ordered_at desc);
+
+create index if not exists orders_day_idx
+    on public.orders (ordered_at desc, status);
+
+alter table public.orders enable row level security;
+revoke all on table public.orders from anon, authenticated;
+
+create or replace function public.list_my_orders(p_user_id text)
+returns table (
+    id text,
+    order_number text,
+    status text,
+    total numeric,
+    summary text,
+    invoice_url text,
+    ordered_at bigint,
+    completed_at bigint
+)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+    select o.id, o.order_number, o.status, o.total, o.summary, o.invoice_url,
+           o.ordered_at, o.completed_at
+    from public.orders o
+    where o.user_id = p_user_id
+    order by o.ordered_at desc, o.id desc;
+$$;
+
+create or replace function public.list_orders_for_admin(
+    p_admin_id text,
+    p_from bigint,
+    p_to bigint
+)
+returns table (
+    id text,
+    order_number text,
+    status text,
+    total numeric,
+    summary text,
+    invoice_url text,
+    ordered_at bigint,
+    completed_at bigint
+)
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    perform public.assert_admin(p_admin_id);
+
+    return query
+        select o.id, o.order_number, o.status, o.total, o.summary, o.invoice_url,
+               o.ordered_at, o.completed_at
+        from public.orders o
+        where o.ordered_at >= coalesce(p_from, 0)
+          and o.ordered_at < coalesce(p_to, 0)
+          and o.status <> 'Complete'
+        order by o.ordered_at asc, o.id asc;
+end;
+$$;
+
+create or replace function public.create_order(
+    p_user_id text,
+    p_total numeric,
+    p_summary text default '',
+    p_order_number text default ''
+)
+returns text
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_id text := gen_random_uuid()::text;
+    v_number text := trim(coalesce(p_order_number, ''));
+    v_total numeric := coalesce(p_total, 0);
+begin
+    if not exists (select 1 from public.users u where u.id = p_user_id) then
+        raise exception 'Customer not found.';
+    end if;
+
+    if v_total < 0 then
+        raise exception 'Order total cannot be negative.';
+    end if;
+
+    if v_number = '' then
+        v_number := 'ORD-' || to_char(now(), 'YYYYMMDD') || '-' ||
+                    upper(substr(replace(v_id, '-', ''), 1, 6));
+    end if;
+
+    insert into public.orders (
+        id, order_number, user_id, status, total, summary, ordered_at, updated_at
+    )
+    values (
+        v_id,
+        v_number,
+        p_user_id,
+        'Processing Payment',
+        v_total,
+        trim(coalesce(p_summary, '')),
+        (extract(epoch from now()) * 1000)::bigint,
+        (extract(epoch from now()) * 1000)::bigint
+    );
+
+    return v_id;
+end;
+$$;
+
+create or replace function public.update_order_status(
+    p_admin_id text,
+    p_order_id text,
+    p_status text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+begin
+    perform public.assert_admin(p_admin_id);
+
+    if p_status not in (
+        'Processing Payment',
+        'Received',
+        'Item Not in Stock',
+        'Packing',
+        'Ready for Delivery',
+        'On Route',
+        'Complete'
+    ) then
+        raise exception 'Unknown order status: %', p_status;
+    end if;
+
+    update public.orders
+       set status = p_status,
+           completed_at = case when p_status = 'Complete' then v_now else null end,
+           updated_at = v_now
+     where id = p_order_id;
+
+    if not found then
+        raise exception 'Order not found.';
+    end if;
+end;
+$$;
+
+create or replace function public.set_order_invoice(
+    p_admin_id text,
+    p_order_id text,
+    p_invoice_url text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    perform public.assert_admin(p_admin_id);
+
+    update public.orders
+       set invoice_url = trim(coalesce(p_invoice_url, '')),
+           updated_at = (extract(epoch from now()) * 1000)::bigint
+     where id = p_order_id;
+
+    if not found then
+        raise exception 'Order not found.';
+    end if;
+end;
+$$;
+
+grant execute on function public.list_my_orders(text) to anon, authenticated;
+grant execute on function public.list_orders_for_admin(text, bigint, bigint) to anon, authenticated;
+grant execute on function public.create_order(text, numeric, text, text) to anon, authenticated;
+grant execute on function public.update_order_status(text, text, text) to anon, authenticated;
+grant execute on function public.set_order_invoice(text, text, text) to anon, authenticated;
+
+-- 13. Delivery fees ------------------------------------------------------
+--
+-- Inside Kathmandu Valley the delivery fee is the Haversine distance from the
+-- business headquarters to the customer's saved address, multiplied by the
+-- per-km rate. Outside the valley the company does not collect the fee: the
+-- customer pays the transport company directly, so the quoted fee is 0.
+--
+-- The valley outline is an approximate polygon (pairs of [latitude, longitude]);
+-- edit `delivery_settings.valley_boundary` in SQL if the service area changes.
+
+create table if not exists public.delivery_settings (
+    setting_id text primary key default 'default',
+    business_latitude double precision not null default 27.69017327651295,
+    business_longitude double precision not null default 85.27912908697715,
+    delivery_rate_per_km numeric(10, 2) not null default 50.00
+        check (delivery_rate_per_km >= 0),
+    minimum_delivery_fee numeric(10, 2) not null default 0.00
+        check (minimum_delivery_fee >= 0),
+    valley_boundary jsonb not null default '[
+        [27.813, 85.245],
+        [27.827, 85.330],
+        [27.790, 85.380],
+        [27.775, 85.430],
+        [27.755, 85.470],
+        [27.730, 85.530],
+        [27.680, 85.560],
+        [27.640, 85.560],
+        [27.600, 85.540],
+        [27.570, 85.480],
+        [27.565, 85.400],
+        [27.575, 85.330],
+        [27.600, 85.270],
+        [27.630, 85.225],
+        [27.690, 85.195],
+        [27.740, 85.195],
+        [27.780, 85.215]
+    ]'::jsonb,
+    updated_at bigint not null default (extract(epoch from now()) * 1000)::bigint
+);
+
+insert into public.delivery_settings (setting_id)
+values ('default')
+on conflict (setting_id) do nothing;
+
+alter table public.delivery_settings enable row level security;
+revoke all on table public.delivery_settings from anon, authenticated;
+
+-- Great-circle distance in kilometres between two coordinates.
+create or replace function public.haversine_km(
+    p_lat1 double precision,
+    p_lon1 double precision,
+    p_lat2 double precision,
+    p_lon2 double precision
+)
+returns double precision
+language sql
+immutable
+parallel safe
+as $$
+    select 2 * 6371.0088 * asin(least(1.0, sqrt(
+        power(sin(radians(p_lat2 - p_lat1) / 2), 2)
+        + cos(radians(p_lat1)) * cos(radians(p_lat2))
+          * power(sin(radians(p_lon2 - p_lon1) / 2), 2)
+    )));
+$$;
+
+-- Ray-casting point-in-polygon test against the configured valley outline.
+create or replace function public.is_inside_kathmandu_valley(
+    p_latitude double precision,
+    p_longitude double precision
+)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_points jsonb;
+    v_count integer;
+    v_inside boolean := false;
+    v_i integer;
+    v_j integer;
+    v_lat_i double precision;
+    v_lng_i double precision;
+    v_lat_j double precision;
+    v_lng_j double precision;
+begin
+    if p_latitude is null or p_longitude is null
+       or (p_latitude = 0 and p_longitude = 0) then
+        return false;
+    end if;
+
+    select ds.valley_boundary into v_points
+      from public.delivery_settings ds
+     where ds.setting_id = 'default';
+
+    v_count := coalesce(jsonb_array_length(v_points), 0);
+    if v_count < 3 then
+        return false;
+    end if;
+
+    v_j := v_count - 1;
+    for v_i in 0 .. v_count - 1 loop
+        v_lat_i := (v_points -> v_i ->> 0)::double precision;
+        v_lng_i := (v_points -> v_i ->> 1)::double precision;
+        v_lat_j := (v_points -> v_j ->> 0)::double precision;
+        v_lng_j := (v_points -> v_j ->> 1)::double precision;
+
+        if ((v_lat_i > p_latitude) <> (v_lat_j > p_latitude))
+           and (p_longitude < (v_lng_j - v_lng_i) * (p_latitude - v_lat_i)
+                / nullif(v_lat_j - v_lat_i, 0) + v_lng_i) then
+            v_inside := not v_inside;
+        end if;
+
+        v_j := v_i;
+    end loop;
+
+    return v_inside;
+end;
+$$;
+
+-- Quote for an explicit delivery location.
+--
+-- p_outside_valley is the out-of-valley switch:
+--   null  -> detect from the valley polygon
+--   true  -> outside the valley (transport company collects its fee)
+--   false -> inside the valley (compute the distance-based fee)
+create or replace function public.quote_delivery(
+    p_latitude double precision,
+    p_longitude double precision,
+    p_outside_valley boolean default null
+)
+returns table (
+    inside_valley boolean,
+    distance_km numeric,
+    delivery_rate_per_km numeric,
+    delivery_fee numeric,
+    pay_to_transport_company boolean,
+    message text
+)
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_hq_lat double precision;
+    v_hq_lng double precision;
+    v_rate numeric;
+    v_min_fee numeric;
+    v_distance double precision;
+    v_inside boolean;
+    v_fee numeric;
+begin
+    if p_latitude is null or p_longitude is null
+       or p_latitude < -90 or p_latitude > 90
+       or p_longitude < -180 or p_longitude > 180
+       or (p_latitude = 0 and p_longitude = 0) then
+        raise exception 'Set a valid delivery location first.';
+    end if;
+
+    select ds.business_latitude, ds.business_longitude,
+           ds.delivery_rate_per_km, ds.minimum_delivery_fee
+      into v_hq_lat, v_hq_lng, v_rate, v_min_fee
+      from public.delivery_settings ds
+     where ds.setting_id = 'default';
+
+    if not found then
+        raise exception 'Delivery settings are not configured.';
+    end if;
+
+    v_distance := public.haversine_km(v_hq_lat, v_hq_lng, p_latitude, p_longitude);
+
+    v_inside := case
+        when p_outside_valley is null
+            then public.is_inside_kathmandu_valley(p_latitude, p_longitude)
+        else not p_outside_valley
+    end;
+
+    if v_inside then
+        v_fee := round(greatest(v_min_fee, (v_distance * v_rate)::numeric), 2);
+    else
+        v_fee := 0;
+    end if;
+
+    return query
+    select v_inside,
+           round(v_distance::numeric, 2),
+           v_rate,
+           v_fee,
+           not v_inside,
+           case when v_inside
+                then 'Delivery inside Kathmandu Valley.'
+                else 'Outside Kathmandu Valley: the transportation fee is paid to the transport company.'
+           end;
+end;
+$$;
+
+-- Quote using the address saved on [p_user_id]'s profile.
+create or replace function public.quote_delivery_for_user(
+    p_user_id text,
+    p_outside_valley boolean default null
+)
+returns table (
+    inside_valley boolean,
+    distance_km numeric,
+    delivery_rate_per_km numeric,
+    delivery_fee numeric,
+    pay_to_transport_company boolean,
+    message text
+)
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_lat double precision;
+    v_lng double precision;
+begin
+    select u.location_latitude, u.location_longitude
+      into v_lat, v_lng
+      from public.users u
+     where u.id = p_user_id;
+
+    if not found then
+        raise exception 'Customer not found.';
+    end if;
+
+    if coalesce(v_lat, 0) = 0 and coalesce(v_lng, 0) = 0 then
+        raise exception 'Add your delivery address first.';
+    end if;
+
+    return query select * from public.quote_delivery(v_lat, v_lng, p_outside_valley);
+end;
+$$;
+
+grant execute on function public.haversine_km(double precision, double precision, double precision, double precision) to anon, authenticated;
+grant execute on function public.is_inside_kathmandu_valley(double precision, double precision) to anon, authenticated;
+grant execute on function public.quote_delivery(double precision, double precision, boolean) to anon, authenticated;
+grant execute on function public.quote_delivery_for_user(text, boolean) to anon, authenticated;

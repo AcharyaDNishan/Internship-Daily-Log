@@ -2,10 +2,14 @@ package com.nishan.shubhampowerconnect
 
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.Postgrest
+import io.github.jan.supabase.realtime.Realtime
 import io.github.jan.supabase.storage.Storage
 
 /** Public storage bucket that holds profile pictures. */
 const val PROFILE_PICTURE_BUCKET = "profile_pictures"
+
+/** Public storage bucket that holds product images. */
+const val PRODUCT_IMAGE_BUCKET = "product_images"
 
 /**
  * Supabase project client. The key must be the publishable/anon key,
@@ -17,4 +21,5 @@ val supabase = createSupabaseClient(
 ) {
     install(Postgrest)
     install(Storage)
+    install(Realtime)
 }

@@ -1,6 +1,5 @@
 package com.nishan.shubhampowerconnect
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,26 +13,37 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.ShoppingCart
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+private val Accent = Color(0xFFC62A4E)
+private val ActionPurple = Color(0xFFC62A4E)
+private val DarkText = Color(0xFF111827)
+private val MutedText = Color(0xFF6B7280)
 
 @Composable
 fun CartScreen(
@@ -43,43 +53,316 @@ fun CartScreen(
     homev: () -> Unit = {},
     profilev: () -> Unit = {}
 ) {
+    val items = CartStore.items
+    var showCheckoutNotice by remember { mutableStateOf(false) }
+
     Scaffold(
         modifier = modifier,
         bottomBar = {
             Row(
-                horizontalArrangement = Arrangement.End
+                Modifier
+                    .fillMaxWidth()
+                    .background(Color.White),
+                horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                Box(
-                    Modifier.clickable(onClick = homev)
-                ) {
+                Box(Modifier.clickable(onClick = homev)) {
                     Text(
                         "Home",
-                        Modifier.padding(start = 48.dp, end = 45.dp, bottom = 10.dp, top = 10.dp)
+                        modifier = Modifier.padding(horizontal = 36.dp, vertical = 10.dp)
                     )
                 }
                 Box(
-                    Modifier.background(Color(0xFFC62A4E), RoundedCornerShape(35.dp))
+                    Modifier.background(Accent, RoundedCornerShape(35.dp))
                 ) {
                     Text(
                         "Cart",
-                        Modifier.padding(start = 45.dp, end = 45.dp, bottom = 10.dp, top = 10.dp)
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 36.dp, vertical = 10.dp)
                     )
                 }
-                Box(
-                    Modifier.clickable(onClick = profilev)
-                ) {
+                Box(Modifier.clickable(onClick = profilev)) {
                     Text(
                         "Profile",
-                        Modifier.padding(start = 45.dp, end = 45.dp, bottom = 10.dp, top = 10.dp)
+                        modifier = Modifier.padding(horizontal = 36.dp, vertical = 10.dp)
                     )
                 }
             }
         }
-        ){
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .background(Color.White)
+                .padding(horizontal = 16.dp)
+        ) {
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "My Cart",
+                color = DarkText,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                if (items.isEmpty()) "No items yet" else "${CartStore.itemCount} item(s) in your cart",
+                color = MutedText,
+                fontSize = 14.sp
+            )
+            Spacer(Modifier.height(12.dp))
 
+            if (items.isEmpty()) {
+                EmptyCart(onBrowse = homev, modifier = Modifier.weight(1f))
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(items, key = { it.productId }) { item ->
+                        CartRow(
+                            item = item,
+                            onDecrease = { CartStore.changeQuantity(item.productId, -1) },
+                            onIncrease = { CartStore.changeQuantity(item.productId, 1) },
+                            onRemove = { CartStore.remove(item.productId) }
+                        )
+                    }
+                    item {
+                        Spacer(Modifier.height(4.dp))
+                        OrderSummary(
+                            subtotal = CartStore.subtotal,
+                            itemCount = CartStore.itemCount
+                        )
+                        Spacer(Modifier.height(12.dp))
+                    }
+                }
+
+                Button(
+                    onClick = { showCheckoutNotice = true },
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = ActionPurple),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                ) {
+                    Text(
+                        "Proceed to Checkout · Rs ${formatPrice(CartStore.subtotal)}",
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+            }
         }
+    }
 
+    if (showCheckoutNotice) {
+        AlertDialog(
+            onDismissRequest = { showCheckoutNotice = false },
+            title = { Text("Checkout", fontWeight = FontWeight.Bold) },
+            text = { Text("Placing orders is not available yet. Your cart will stay saved while the app is open.") },
+            confirmButton = {
+                TextButton(onClick = { showCheckoutNotice = false }) {
+                    Text("OK", color = Accent)
+                }
+            }
+        )
+    }
+}
 
+@Composable
+private fun CartRow(
+    item: CartItem,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit,
+    onRemove: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, Color(0xFFE5E7EB), RoundedCornerShape(10.dp))
+            .padding(10.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        RemoteImage(
+            url = item.imageUrl,
+            contentDescription = item.name,
+            modifier = Modifier
+                .size(76.dp)
+                .clip(RoundedCornerShape(8.dp))
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                item.name,
+                color = DarkText,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (item.brandName.isNotBlank()) {
+                Text(item.brandName, color = MutedText, fontSize = 12.sp)
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Rs ${formatPrice(item.unitPrice)} each",
+                color = DarkText,
+                fontSize = 13.sp
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                QuantityStepper(
+                    quantity = item.quantity,
+                    canDecrease = true,
+                    canIncrease = item.quantity < item.maxQuantity,
+                    onDecrease = onDecrease,
+                    onIncrease = onIncrease
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    "Rs ${formatPrice(item.lineTotal)}",
+                    color = DarkText,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+        Text(
+            "Remove",
+            color = Accent,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier
+                .clickable(onClick = onRemove)
+                .padding(start = 6.dp)
+        )
+    }
+}
+
+@Composable
+private fun QuantityStepper(
+    quantity: Int,
+    canDecrease: Boolean,
+    canIncrease: Boolean,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .border(1.dp, Color(0xFFD1D5DB), RoundedCornerShape(20.dp))
+            .padding(horizontal = 4.dp, vertical = 2.dp)
+    ) {
+        StepperButton("−", enabled = canDecrease, onClick = onDecrease)
+        Text(
+            quantity.toString(),
+            color = DarkText,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 10.dp)
+        )
+        StepperButton("+", enabled = canIncrease, onClick = onIncrease)
+    }
+}
+
+@Composable
+private fun StepperButton(text: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(26.dp)
+            .clip(CircleShape)
+            .background(if (enabled) Color(0xFFF3F4F6) else Color(0xFFFAFAFA))
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text,
+            color = if (enabled) DarkText else Color(0xFFC4C4C4),
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun OrderSummary(subtotal: Double, itemCount: Int) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFFF9FAFB), RoundedCornerShape(10.dp))
+            .padding(14.dp)
+    ) {
+        Text("Order Summary", color = DarkText, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(10.dp))
+        SummaryLine("Items ($itemCount)", "Rs ${formatPrice(subtotal)}")
+        Spacer(Modifier.height(6.dp))
+        SummaryLine("Delivery", "Free")
+        Spacer(Modifier.height(10.dp))
+        HorizontalDivider(color = Color(0xFFE5E7EB))
+        Spacer(Modifier.height(10.dp))
+        SummaryLine("Total", "Rs ${formatPrice(subtotal)}", emphasised = true)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "All prices include VAT.",
+            color = MutedText,
+            fontSize = 11.sp
+        )
+    }
+}
+
+@Composable
+private fun SummaryLine(label: String, value: String, emphasised: Boolean = false) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            label,
+            color = if (emphasised) DarkText else MutedText,
+            fontSize = if (emphasised) 16.sp else 14.sp,
+            fontWeight = if (emphasised) FontWeight.Bold else FontWeight.Normal
+        )
+        Text(
+            value,
+            color = DarkText,
+            fontSize = if (emphasised) 16.sp else 14.sp,
+            fontWeight = if (emphasised) FontWeight.Bold else FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+private fun EmptyCart(onBrowse: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            "Your cart is empty",
+            color = DarkText,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Browse products and add what you need.",
+            color = MutedText,
+            fontSize = 14.sp
+        )
+        Spacer(Modifier.height(16.dp))
+        Button(
+            onClick = onBrowse,
+            shape = RoundedCornerShape(8.dp),
+            colors = ButtonDefaults.buttonColors(containerColor =ActionPurple ),
+            modifier = Modifier.height(44.dp)
+        ) {
+            Text("Browse products", color = Color.White, fontSize = 15.sp)
+        }
+    }
 }
 
 @Preview(showBackground = true)

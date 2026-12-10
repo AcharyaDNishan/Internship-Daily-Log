@@ -45,6 +45,16 @@ kotlin {
         }
     }
     sourceSets {
+        // Kexcel publishes no JS artifact, so shared .xlsx handling lives in this
+        // intermediate source set and is compiled only into the supported targets.
+        val excelMain by creating { dependsOn(commonMain.get()) }
+        androidMain.get().dependsOn(excelMain)
+        jvmMain.get().dependsOn(excelMain)
+        iosMain.get().dependsOn(excelMain)
+
+        excelMain.dependencies {
+            implementation(libs.kexcel)
+        }
         androidMain.dependencies {
             implementation(libs.compose.uiToolingPreview)
             implementation(libs.compose.uiTooling)
@@ -64,12 +74,15 @@ kotlin {
             implementation(libs.compose.ui)
             implementation(libs.compose.components.resources)
             implementation(libs.compose.uiToolingPreview)
+            implementation(libs.coil.compose)
+            implementation(libs.coil.network.ktor3)
             implementation(libs.androidx.lifecycle.viewmodelCompose)
             implementation(libs.androidx.lifecycle.runtimeCompose)
             implementation(libs.androidx.navigation.compose)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.supabase.postgrest)
             implementation(libs.supabase.storage)
+            implementation(libs.supabase.realtime)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)

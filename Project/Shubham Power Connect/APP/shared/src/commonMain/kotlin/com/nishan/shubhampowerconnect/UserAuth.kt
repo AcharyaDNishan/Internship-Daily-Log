@@ -179,8 +179,11 @@ suspend fun createAdminAccount(
 }
 
 /** PostgREST returns database errors as JSON; surface the readable `message` field. */
-private fun readableError(error: Throwable): String {
-    val raw = error.message ?: return "Could not reach the account database. Please try again."
+internal fun readableError(
+    error: Throwable,
+    fallback: String = "Could not reach the account database. Please try again.",
+): String {
+    val raw = error.message ?: return fallback
     val dbMessage = Regex("\"message\"\\s*:\\s*\"([^\"]+)\"").find(raw)?.groupValues?.get(1)
     return dbMessage?.replace("\\\"", "\"") ?: raw
 }
