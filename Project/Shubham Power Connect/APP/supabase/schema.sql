@@ -1197,10 +1197,15 @@ create table if not exists public.orders (
     total numeric(12, 2) not null default 0 check (total >= 0),
     summary text not null default '',
     invoice_url text not null default '',
+    -- Transport company's bill, kept only for deliveries outside the valley.
+    bilty_url text not null default '',
     ordered_at bigint not null default (extract(epoch from now()) * 1000)::bigint,
     completed_at bigint,
     updated_at bigint not null default (extract(epoch from now()) * 1000)::bigint
 );
+
+alter table public.orders
+    add column if not exists bilty_url text not null default '';
 
 create index if not exists orders_user_idx
     on public.orders (user_id, ordered_at desc);
@@ -1211,6 +1216,8 @@ create index if not exists orders_day_idx
 alter table public.orders enable row level security;
 revoke all on table public.orders from anon, authenticated;
 
+drop function if exists public.list_my_orders(text);
+
 create or replace function public.list_my_orders(p_user_id text)
 returns table (
     id text,
@@ -1219,6 +1226,7 @@ returns table (
     total numeric,
     summary text,
     invoice_url text,
+    bilty_url text,
     ordered_at bigint,
     completed_at bigint
 )
@@ -1228,11 +1236,13 @@ security definer
 set search_path = public, pg_temp
 as $$
     select o.id, o.order_number, o.status, o.total, o.summary, o.invoice_url,
-           o.ordered_at, o.completed_at
+           o.bilty_url, o.ordered_at, o.completed_at
     from public.orders o
     where o.user_id = p_user_id
     order by o.ordered_at desc, o.id desc;
 $$;
+
+drop function if exists public.list_orders_for_admin(text, bigint, bigint);
 
 create or replace function public.list_orders_for_admin(
     p_admin_id text,
@@ -1246,6 +1256,7 @@ returns table (
     total numeric,
     summary text,
     invoice_url text,
+    bilty_url text,
     ordered_at bigint,
     completed_at bigint
 )
@@ -1259,12 +1270,65 @@ begin
 
     return query
         select o.id, o.order_number, o.status, o.total, o.summary, o.invoice_url,
-               o.ordered_at, o.completed_at
+               o.bilty_url, o.ordered_at, o.completed_at
         from public.orders o
         where o.ordered_at >= coalesce(p_from, 0)
           and o.ordered_at < coalesce(p_to, 0)
           and o.status <> 'Complete'
         order by o.ordered_at asc, o.id asc;
+end;
+$$;
+
+drop function if exists public.list_all_orders_for_admin(text, text);
+
+-- Every order ever placed, newest first, for the admin order history. A blank
+-- p_search returns everything; otherwise order number, summary, customer name
+-- and phone number are matched.
+create or replace function public.list_all_orders_for_admin(
+    p_admin_id text,
+    p_search text default ''
+)
+returns table (
+    id text,
+    order_number text,
+    status text,
+    total numeric,
+    summary text,
+    invoice_url text,
+    bilty_url text,
+    ordered_at bigint,
+    completed_at bigint,
+    customer_name text,
+    customer_phone text
+)
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_search text := '%' || lower(trim(coalesce(p_search, ''))) || '%';
+begin
+    perform public.assert_admin(p_admin_id);
+
+    return query
+        select o.id, o.order_number, o.status, o.total, o.summary, o.invoice_url,
+               o.bilty_url, o.ordered_at, o.completed_at,
+               coalesce(
+                   nullif(trim(coalesce(u.company_name, '')), ''),
+                   nullif(trim(coalesce(u.representative_name, '')), ''),
+                   u.phone_number
+               ) as customer_name,
+               u.phone_number as customer_phone
+        from public.orders o
+        join public.users u on u.id = o.user_id
+        where trim(coalesce(p_search, '')) = ''
+           or lower(o.order_number) like v_search
+           or lower(o.summary) like v_search
+           or lower(coalesce(u.company_name, '')) like v_search
+           or lower(coalesce(u.representative_name, '')) like v_search
+           or lower(u.phone_number) like v_search
+        order by o.ordered_at desc, o.id desc;
 end;
 $$;
 
@@ -1378,11 +1442,37 @@ begin
 end;
 $$;
 
+create or replace function public.set_order_bilty(
+    p_admin_id text,
+    p_order_id text,
+    p_bilty_url text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    perform public.assert_admin(p_admin_id);
+
+    update public.orders
+       set bilty_url = trim(coalesce(p_bilty_url, '')),
+           updated_at = (extract(epoch from now()) * 1000)::bigint
+     where id = p_order_id;
+
+    if not found then
+        raise exception 'Order not found.';
+    end if;
+end;
+$$;
+
 grant execute on function public.list_my_orders(text) to anon, authenticated;
 grant execute on function public.list_orders_for_admin(text, bigint, bigint) to anon, authenticated;
+grant execute on function public.list_all_orders_for_admin(text, text) to anon, authenticated;
 grant execute on function public.create_order(text, numeric, text, text) to anon, authenticated;
 grant execute on function public.update_order_status(text, text, text) to anon, authenticated;
 grant execute on function public.set_order_invoice(text, text, text) to anon, authenticated;
+grant execute on function public.set_order_bilty(text, text, text) to anon, authenticated;
 
 -- 13. Delivery fees ------------------------------------------------------
 --

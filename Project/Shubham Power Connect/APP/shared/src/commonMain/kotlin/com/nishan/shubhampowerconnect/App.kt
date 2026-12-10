@@ -159,7 +159,7 @@ fun App(modifier: Modifier = Modifier) {
                             },
                             proedit = { navController.navigate("proedit") },
                             termsandcon = { navController.navigate("terms") },
-                            invoicehis = { navController.navigate("invoicehis") },
+                            orderhistory = { navController.navigate("orderhistory") },
                             trackorder = { navController.navigate("trackorder") },
                             { navController.navigate("chat") },
                             { navController.navigate("admin") },
@@ -187,10 +187,11 @@ fun App(modifier: Modifier = Modifier) {
                             { navController.popBackStack() }
                         )
                     }
-                    composable("invoicehis") {
-                        InvoiceHis(
+                    composable("orderhistory") {
+                        OrderHistory(
                             modifier = modifier,
                             uid = userUid,
+                            isAdmin = isAdmin,
                             back = { navController.popBackStack() }
                         )
                     }

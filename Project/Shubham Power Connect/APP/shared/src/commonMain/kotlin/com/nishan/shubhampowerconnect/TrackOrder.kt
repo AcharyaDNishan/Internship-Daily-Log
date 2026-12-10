@@ -358,6 +358,33 @@ private fun CustomerOrderDialog(order: Order, onClose: () -> Unit) {
                 }
             }
 
+            if (order.biltyUrl.isNotBlank()) {
+                Spacer(Modifier.height(14.dp))
+                Text("Bilty", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = OrderDark)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "Transport company's bill for this delivery.",
+                    fontSize = 12.sp,
+                    color = OrderMuted
+                )
+                Spacer(Modifier.height(8.dp))
+                AsyncImage(
+                    model = order.biltyUrl,
+                    contentDescription = "Bilty ${order.orderNumber}",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 340.dp)
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { uriHandler.openUri(order.biltyUrl) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Download Bilty", color = OrderAccent)
+                }
+            }
+
             Spacer(Modifier.height(16.dp))
             Button(
                 onClick = onClose,
@@ -383,6 +410,7 @@ private fun AdminOrderDialog(
     var statusMenuOpen by remember { mutableStateOf(false) }
     var savingStatus by remember { mutableStateOf(false) }
     var uploading by remember { mutableStateOf(false) }
+    var uploadingBilty by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
 
     val picker = rememberImagePickerLauncher { bytes ->
@@ -402,7 +430,26 @@ private fun AdminOrderDialog(
         }
     }
 
-    Dialog(onDismissRequest = { if (!savingStatus && !uploading) onClose() }) {
+    val biltyPicker = rememberImagePickerLauncher { bytes ->
+        if (bytes == null) return@rememberImagePickerLauncher
+        scope.launch {
+            uploadingBilty = true
+            actionError = null
+            try {
+                val url = uploader.uploadOrderBilty(order.id, bytes)
+                setOrderBilty(adminUid, order.id, url)
+                onOrderChanged()
+            } catch (e: Exception) {
+                actionError = e.message ?: "Could not attach the bilty."
+            } finally {
+                uploadingBilty = false
+            }
+        }
+    }
+
+    val isBusy = savingStatus || uploading || uploadingBilty
+
+    Dialog(onDismissRequest = { if (!isBusy) onClose() }) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -434,7 +481,7 @@ private fun AdminOrderDialog(
             Box {
                 OutlinedButton(
                     onClick = { statusMenuOpen = true },
-                    enabled = !savingStatus && !uploading
+                    enabled = !isBusy
                 ) {
                     Text(
                         if (savingStatus) "Saving…" else order.status,
@@ -504,7 +551,7 @@ private fun AdminOrderDialog(
 
             Button(
                 onClick = { picker.launch() },
-                enabled = !uploading && !savingStatus,
+                enabled = !isBusy,
                 colors = ButtonDefaults.buttonColors(containerColor = OrderAccent),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -518,12 +565,59 @@ private fun AdminOrderDialog(
                 )
             }
 
+            Spacer(Modifier.height(16.dp))
+            Text("Bilty", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = OrderDark)
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "Transport company's bill, kept for deliveries outside the valley.",
+                fontSize = 12.sp,
+                color = OrderMuted
+            )
+            Spacer(Modifier.height(8.dp))
+
+            if (order.biltyUrl.isBlank()) {
+                Text("No bilty attached.", fontSize = 14.sp, color = OrderMuted)
+            } else {
+                AsyncImage(
+                    model = order.biltyUrl,
+                    contentDescription = "Bilty ${order.orderNumber}",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 300.dp)
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { uriHandler.openUri(order.biltyUrl) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Download Bilty", color = OrderAccent)
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+
+            Button(
+                onClick = { biltyPicker.launch() },
+                enabled = !isBusy,
+                colors = ButtonDefaults.buttonColors(containerColor = OrderAccent),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    when {
+                        uploadingBilty -> "Uploading…"
+                        order.biltyUrl.isBlank() -> "Upload Bilty"
+                        else -> "Replace Bilty"
+                    },
+                    color = Color.White
+                )
+            }
+
             actionError?.let { error ->
                 Spacer(Modifier.height(8.dp))
                 Text(error, color = Color.Red, fontSize = 13.sp)
             }
 
-            if (uploading || savingStatus) {
+            if (isBusy) {
                 Spacer(Modifier.height(8.dp))
                 Box(
                     modifier = Modifier.fillMaxWidth(),
@@ -540,7 +634,7 @@ private fun AdminOrderDialog(
             Spacer(Modifier.height(16.dp))
             Button(
                 onClick = onClose,
-                enabled = !savingStatus && !uploading,
+                enabled = !isBusy,
                 colors = ButtonDefaults.buttonColors(containerColor = OrderAccent),
                 modifier = Modifier.fillMaxWidth()
             ) {

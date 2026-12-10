@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -26,9 +27,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 
 private val Accent = Color(0xFFC62A4E)
 private val ActionPurple = Color(0xFFC62A4E)
@@ -54,7 +58,18 @@ fun CartScreen(
     profilev: () -> Unit = {}
 ) {
     val items = CartStore.items
+    val delivery = CartStore.delivery
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     var showCheckoutNotice by remember { mutableStateOf(false) }
+    var showLocationValidation by remember { mutableStateOf(false) }
+
+    // Stop nagging once the customer has picked a usable location.
+    LaunchedEffect(delivery.isComplete) {
+        if (delivery.isComplete) showLocationValidation = false
+    }
+
+    val total = CartStore.subtotal + delivery.deliveryFee
 
     Scaffold(
         modifier = modifier,
@@ -114,6 +129,7 @@ fun CartScreen(
                 EmptyCart(onBrowse = homev, modifier = Modifier.weight(1f))
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -127,16 +143,30 @@ fun CartScreen(
                     }
                     item {
                         Spacer(Modifier.height(4.dp))
+                        DeliveryLocationCard(
+                            state = delivery,
+                            showValidation = showLocationValidation
+                        )
+                        Spacer(Modifier.height(10.dp))
                         OrderSummary(
                             subtotal = CartStore.subtotal,
-                            itemCount = CartStore.itemCount
+                            itemCount = CartStore.itemCount,
+                            delivery = delivery
                         )
                         Spacer(Modifier.height(12.dp))
                     }
                 }
 
                 Button(
-                    onClick = { showCheckoutNotice = true },
+                    onClick = {
+                        if (delivery.isComplete) {
+                            showCheckoutNotice = true
+                        } else {
+                            showLocationValidation = true
+                            // Bring the location card (last list item) into view.
+                            scope.launch { listState.animateScrollToItem(CartStore.items.size) }
+                        }
+                    },
                     shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = ActionPurple),
                     modifier = Modifier
@@ -144,7 +174,7 @@ fun CartScreen(
                         .height(52.dp)
                 ) {
                     Text(
-                        "Proceed to Checkout · Rs ${formatPrice(CartStore.subtotal)}",
+                        "Proceed to Checkout · Rs ${formatPrice(total)}",
                         color = Color.White,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
@@ -159,7 +189,34 @@ fun CartScreen(
         AlertDialog(
             onDismissRequest = { showCheckoutNotice = false },
             title = { Text("Checkout", fontWeight = FontWeight.Bold) },
-            text = { Text("Placing orders is not available yet. Your cart will stay saved while the app is open.") },
+            text = {
+                Column {
+                    Text(
+                        if (delivery.zone == DeliveryZone.InsideValley) "Deliver inside the valley"
+                        else "Deliver outside the valley",
+                        color = DarkText,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(delivery.summary, color = MutedText, fontSize = 13.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        if (delivery.zone == DeliveryZone.InsideValley)
+                            "Delivery fee: Rs ${formatPrice(delivery.deliveryFee)}"
+                        else
+                            "Transportation fee: paid to the transport company",
+                        color = DarkText,
+                        fontSize = 13.sp
+                    )
+                    Text("Total: Rs ${formatPrice(total)}", color = DarkText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "Placing orders is not available yet. Your cart will stay saved while the app is open.",
+                        color = MutedText,
+                        fontSize = 12.sp
+                    )
+                }
+            },
             confirmButton = {
                 TextButton(onClick = { showCheckoutNotice = false }) {
                     Text("OK", color = Accent)
@@ -288,7 +345,14 @@ private fun StepperButton(text: String, enabled: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun OrderSummary(subtotal: Double, itemCount: Int) {
+private fun OrderSummary(subtotal: Double, itemCount: Int, delivery: DeliveryLocationState) {
+    val deliveryLabel = when {
+        delivery.zone == DeliveryZone.InsideValley && delivery.quoting -> "Calculating…"
+        delivery.zone == DeliveryZone.InsideValley && delivery.quote != null ->
+            "Rs ${formatPrice(delivery.deliveryFee)}"
+        delivery.zone == DeliveryZone.OutsideValley -> "Paid to transport company"
+        else -> "Choose location"
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -299,11 +363,11 @@ private fun OrderSummary(subtotal: Double, itemCount: Int) {
         Spacer(Modifier.height(10.dp))
         SummaryLine("Items ($itemCount)", "Rs ${formatPrice(subtotal)}")
         Spacer(Modifier.height(6.dp))
-        SummaryLine("Delivery", "Free")
+        SummaryLine("Delivery", deliveryLabel)
         Spacer(Modifier.height(10.dp))
         HorizontalDivider(color = Color(0xFFE5E7EB))
         Spacer(Modifier.height(10.dp))
-        SummaryLine("Total", "Rs ${formatPrice(subtotal)}", emphasised = true)
+        SummaryLine("Total", "Rs ${formatPrice(subtotal + delivery.deliveryFee)}", emphasised = true)
         Spacer(Modifier.height(4.dp))
         Text(
             "All prices include VAT.",

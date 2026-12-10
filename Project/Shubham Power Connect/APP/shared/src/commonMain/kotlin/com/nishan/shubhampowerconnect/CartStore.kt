@@ -22,6 +22,9 @@ data class CartItem(
 object CartStore {
     val items = mutableStateListOf<CartItem>()
 
+    /** Delivery choice made at checkout; kept while the customer browses. */
+    val delivery = DeliveryLocationState()
+
     val itemCount: Int get() = items.sumOf { it.quantity }
 
     val subtotal: Double get() = items.sumOf { it.lineTotal }

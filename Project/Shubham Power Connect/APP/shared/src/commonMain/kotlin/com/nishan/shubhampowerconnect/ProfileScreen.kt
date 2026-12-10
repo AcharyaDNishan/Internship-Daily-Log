@@ -72,7 +72,7 @@ fun ProfileScreen(
     logout: () -> Unit = {},
     proedit: () -> Unit = {},
     termsandcon: () -> Unit = {},
-    invoicehis: () -> Unit = {},
+    orderhistory: () -> Unit = {},
     trackorder: () -> Unit = {},
     chat: () -> Unit = {},
     admin: ()->Unit={},
@@ -280,7 +280,7 @@ fun ProfileScreen(
                             .padding(10.dp)
                             .fillMaxWidth()
                             .height(50.dp)
-                            .clickable(onClick = invoicehis),
+                            .clickable(onClick = orderhistory),
                         Alignment.Center
                     )
                     {
@@ -291,7 +291,7 @@ fun ProfileScreen(
                                 modifier = Modifier.size(25.dp)
                             )
                             Spacer(Modifier.size(20.dp))
-                            Text("Invoice History", fontSize = 20.sp)
+                            Text("Order History", fontSize = 20.sp)
                         }
                     }
                 }

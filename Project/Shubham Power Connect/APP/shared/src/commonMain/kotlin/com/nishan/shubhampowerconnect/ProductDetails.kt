@@ -258,7 +258,7 @@ fun ProductDetailScreen(
                     enabled = current.stockQuantity > 0,
                     shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF7C3AED),
+                        containerColor = Color(0xFFC62A4E),
                         disabledContainerColor = Color(0xFFD1D5DB),
                         disabledContentColor = Color(0xFF6B7280)
                     ),
