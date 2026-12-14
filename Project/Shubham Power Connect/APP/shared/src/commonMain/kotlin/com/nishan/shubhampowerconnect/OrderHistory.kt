@@ -328,6 +328,11 @@ private fun OrderHistoryDialog(order: Order, showCustomer: Boolean, onDismiss: (
                 Text(text = order.summary, fontSize = 14.sp, color = HistoryDark)
             }
 
+            if (order.status == PAYMENT_PENDING_STATUS) {
+                Spacer(Modifier.height(14.dp))
+                PaymentQrSection()
+            }
+
             Spacer(Modifier.height(14.dp))
             Text("Invoice", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = HistoryDark)
             Spacer(Modifier.height(8.dp))
@@ -396,6 +401,7 @@ private fun historyStatusColor(status: String): Color = when (status) {
     "DELIVERED" -> Color(0xFF1565C0)
     "ON_DELIVERY_ROUTE" -> Color(0xFF0D47A1)
     "PACKING" -> Color(0xFFE65100)
+    "PAYMENT_PENDING" -> Color(0xFFB45309)
     "ORDER_RECEIVED" -> Color(0xFF6A1B9A)
     else -> Color(0xFF374151)
 }

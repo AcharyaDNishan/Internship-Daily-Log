@@ -296,7 +296,7 @@ fun DeliveryLocationCard(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                "Mention the town, area and a landmark so the carrier can reach you.",
+                "Mention the town. You will have to contact the Courier and fetch it.",
                 color = Color(0xFF6B7280),
                 fontSize = 11.sp,
                 modifier = Modifier.padding(start = 6.dp)

@@ -43,6 +43,20 @@ import kotlinx.coroutines.launch
 
 private val Maroon = Color(0xFF93051B)
 
+/**
+ * Time under a chat line, in Nepal time: "14:05" for today, "5 Dec 14:05" for
+ * older lines.
+ */
+private fun chatTimeLabel(epochMillis: Long): String {
+    if (epochMillis <= 0L) return ""
+    val local = epochMillis + ORDER_TIMEZONE_OFFSET_MS
+    val minutes = (local % DAY_MILLIS) / 60_000L
+    val clock = "${(minutes / 60).toString().padStart(2, '0')}:" +
+        (minutes % 60).toString().padStart(2, '0')
+    val today = (getCurrentTimeMillis() + ORDER_TIMEZONE_OFFSET_MS) / DAY_MILLIS
+    return if (local / DAY_MILLIS == today) clock else "${formatInvoiceDate(local)} $clock"
+}
+
 /** One row of the chat list, for either side of the app. */
 private data class ChatListItem(
     val conversationId: String,
@@ -275,6 +289,20 @@ fun ChatScreen(
         }
     }
 
+    // Supabase Realtime pushes each new line, so it shows without a refresh.
+    // The loop below stays as a fallback for a dropped connection.
+    LaunchedEffect(conversationId) {
+        try {
+            chatMessageFlow(conversationId).collect { line ->
+                if (messages.none { it.id == line.id }) {
+                    messages = messages + line
+                }
+            }
+        } catch (e: Exception) {
+            // The loop below still brings the lines in.
+        }
+    }
+
     LaunchedEffect(conversationId) {
         while (true) {
             try {
@@ -356,18 +384,26 @@ fun ChatScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .background(
-                                color = if (isMine) Maroon else Color(0xFFF0E4E7),
-                                shape = RoundedCornerShape(12.dp)
+                    Column(horizontalAlignment = if (isMine) Alignment.End else Alignment.Start) {
+                        Box(
+                            modifier = Modifier
+                                .background(
+                                    color = if (isMine) Maroon else Color(0xFFF0E4E7),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = message.body,
+                                color = if (isMine) Color.White else Color(0xFF2A0A10),
+                                fontSize = 15.sp
                             )
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
+                        }
                         Text(
-                            text = message.body,
-                            color = if (isMine) Color.White else Color(0xFF2A0A10),
-                            fontSize = 15.sp
+                            text = chatTimeLabel(message.createdAt),
+                            fontSize = 11.sp,
+                            color = Color.Gray,
+                            modifier = Modifier.padding(top = 2.dp, start = 4.dp, end = 4.dp)
                         )
                     }
                 }

@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -175,7 +176,12 @@ fun ProfileScreen(
                             .clip(CircleShape)
                             .border(
                                 width = 5.dp,
-                                color = Color.White,
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color(0xFFC41036),
+                                        Color(0xFFC62A4E)
+                                    )
+                                ),
                                 shape = CircleShape
                             )
                     )
@@ -187,7 +193,13 @@ fun ProfileScreen(
                             .clip(CircleShape)
                             .border(
                                 width = 5.dp,
-                                color = Color.White,
+                                brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color(0xFF93051B),
+                                            Color(0xFFC41036),
+                                            Color(0xFFC62A4E)
+                                        )
+                                    ),
                                 shape = CircleShape
                             )
                     )

@@ -2,6 +2,11 @@ package com.nishan.shubhampowerconnect
 
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.rpc
+import io.github.jan.supabase.realtime.broadcastFlow
+import io.github.jan.supabase.realtime.channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -36,6 +41,8 @@ data class ChatMessage(
     @SerialName("sender_id") val senderId: String = "",
     val body: String = "",
     @SerialName("created_at") val createdAt: Long = 0,
+    /** 0 while the other person has not read this line yet. */
+    @SerialName("read_at") val readAt: Long = 0,
 )
 
 @Serializable
@@ -119,6 +126,24 @@ suspend fun sendChatMessage(uid: String, conversationId: String, body: String) {
             "send_chat_message",
             ChatSendParams(userId = uid, conversationId = conversationId, body = text),
         )
+    }
+}
+
+/**
+ * New lines of one chat, pushed by Supabase Realtime the moment the database
+ * stores them. The database sends each line to the channel named after the
+ * chat, so only open chats are followed. The caller must cancel collection to
+ * leave the channel.
+ */
+fun chatMessageFlow(conversationId: String): Flow<ChatMessage> = flow {
+    if (conversationId.isBlank()) throw IllegalArgumentException("Open the chat first.")
+    val channel = supabase.channel("chat:$conversationId")
+    val lines = channel.broadcastFlow<ChatMessage>("new_message")
+    channel.subscribe()
+    try {
+        emitAll(lines)
+    } finally {
+        channel.unsubscribe()
     }
 }
 

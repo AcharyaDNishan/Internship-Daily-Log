@@ -13,6 +13,7 @@ import kotlinx.serialization.Serializable
  */
 val ORDER_STATUSES = listOf(
     "ORDER_RECEIVED",
+    "PAYMENT_PENDING",
     "PACKING",
     "ON_DELIVERY_ROUTE",
     "DELIVERED",
@@ -20,18 +21,31 @@ val ORDER_STATUSES = listOf(
 )
 
 const val COMPLETED_ORDER_STATUS = "COMPLETED"
+const val PAYMENT_PENDING_STATUS = "PAYMENT_PENDING"
 
 /** The single forward step an admin may apply, or null when only the customer can act. */
 fun nextAdminOrderStatus(status: String): String? = when (status) {
     "ORDER_RECEIVED" -> "PACKING"
+    "PAYMENT_PENDING" -> "PACKING"
     "PACKING" -> "ON_DELIVERY_ROUTE"
     "ON_DELIVERY_ROUTE" -> "DELIVERED"
     else -> null
 }
 
+/**
+ * True while an admin may still ask for payment. The database rejects the
+ * request once the order is delivered or completed.
+ */
+fun canRequestPayment(status: String): Boolean = status in setOf(
+    "ORDER_RECEIVED",
+    "PACKING",
+    "ON_DELIVERY_ROUTE",
+)
+
 /** Human-readable label for a status code. */
 fun orderStatusLabel(status: String): String = when (status) {
     "ORDER_RECEIVED" -> "Order Received"
+    "PAYMENT_PENDING" -> "Payment Pending"
     "PACKING" -> "Packing"
     "ON_DELIVERY_ROUTE" -> "On Delivery Route"
     "DELIVERED" -> "Delivered"
@@ -141,6 +155,16 @@ private data class SetInvoiceParams(
     @SerialName("p_order_id") val orderId: String,
     @SerialName("p_invoice_url") val invoiceUrl: String,
 )
+
+@Serializable
+private data class SetPaymentQrParams(
+    @SerialName("p_admin_id") val adminId: String,
+    @SerialName("p_qr_url") val qrUrl: String,
+)
+
+/** The shop's bank QR picture, read through `get_payment_qr`. */
+@Serializable
+data class PaymentQr(@SerialName("qr_url") val qrUrl: String = "")
 
 @Serializable
 private data class SetBiltyParams(
@@ -258,6 +282,44 @@ suspend fun setOrderBilty(adminUid: String, orderId: String, biltyUrl: String) {
         supabase.postgrest.rpc("set_order_bilty", SetBiltyParams(adminUid, orderId, biltyUrl))
     } catch (e: Exception) {
         throw IllegalStateException(readableError(e, "Could not attach the bilty."))
+    }
+}
+
+/**
+ * The shop's payment QR picture. An empty string means the admin has not
+ * uploaded one yet, which the screens show as a short note.
+ */
+suspend fun loadPaymentQr(): String =
+    try {
+        supabase.postgrest
+            .rpc("get_payment_qr")
+            .decodeList<PaymentQr>()
+            .firstOrNull()
+            ?.qrUrl
+            .orEmpty()
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not load the payment QR code."))
+    }
+
+/** Admin only: stores the bank QR picture shown to customers who must pay. */
+suspend fun setPaymentQr(adminUid: String, qrUrl: String) {
+    try {
+        supabase.postgrest.rpc("set_payment_qr", SetPaymentQrParams(adminUid, qrUrl))
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not save the payment QR code."))
+    }
+}
+
+/** Uploads the shop's payment QR picture into the public `invoices` bucket. */
+class SupabasePaymentQrUploader {
+    suspend fun uploadPaymentQr(imageBytes: ByteArray): String {
+        val path = "shop/payment_qr_${getCurrentTimeMillis()}.jpg"
+        val bucket = supabase.storage.from(INVOICE_IMAGE_BUCKET)
+        bucket.upload(path, imageBytes) {
+            upsert = true
+            contentType = ContentType.Image.JPEG
+        }
+        return bucket.publicUrl(path)
     }
 }
 

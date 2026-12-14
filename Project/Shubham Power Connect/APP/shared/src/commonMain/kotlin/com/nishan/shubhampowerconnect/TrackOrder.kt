@@ -400,6 +400,11 @@ private fun CustomerOrderDialog(
             Spacer(Modifier.height(8.dp))
             OrderProgress(order.status)
 
+            if (order.status == PAYMENT_PENDING_STATUS) {
+                Spacer(Modifier.height(14.dp))
+                PaymentQrSection()
+            }
+
             if (orderItems.isNotEmpty()) {
                 Spacer(Modifier.height(14.dp))
                 Text("Items", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = OrderDark)
@@ -615,6 +620,11 @@ private fun AdminOrderDialog(
             OrderProgress(order.status)
             Spacer(Modifier.height(10.dp))
 
+            if (order.status == PAYMENT_PENDING_STATUS) {
+                PaymentQrSection()
+                Spacer(Modifier.height(10.dp))
+            }
+
             when {
                 order.status == "COMPLETED" -> Text(
                     "This order is completed.",
@@ -655,6 +665,37 @@ private fun AdminOrderDialog(
                                 if (savingStatus) "Saving…" else "Mark as ${orderStatusLabel(next)}",
                                 color = Color.White
                             )
+                        }
+                    }
+
+                    // Asking for payment parks the order and shows the bank QR
+                    // to the customer. It can be undone by moving on to Packing.
+                    if (canRequestPayment(order.status)) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    savingStatus = true
+                                    actionError = null
+                                    try {
+                                        advanceOrderStatus(
+                                            adminUid,
+                                            order.id,
+                                            PAYMENT_PENDING_STATUS
+                                        )
+                                        onOrderChanged()
+                                    } catch (e: Exception) {
+                                        actionError = e.message
+                                            ?: "Could not ask for payment."
+                                    } finally {
+                                        savingStatus = false
+                                    }
+                                }
+                            },
+                            enabled = !isBusy,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Ask for Payment (Show QR)", color = OrderAccent)
                         }
                     }
                 }
@@ -785,6 +826,7 @@ private fun statusColor(status: String): Color = when (status) {
     "DELIVERED" -> Color(0xFF1565C0)
     "ON_DELIVERY_ROUTE" -> Color(0xFF0D47A1)
     "PACKING" -> Color(0xFFE65100)
+    "PAYMENT_PENDING" -> Color(0xFFB45309)
     "ORDER_RECEIVED" -> Color(0xFF6A1B9A)
     else -> Color(0xFF374151)
 }

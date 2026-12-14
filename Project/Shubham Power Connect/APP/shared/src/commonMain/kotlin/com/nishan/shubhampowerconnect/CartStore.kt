@@ -59,26 +59,35 @@ object CartStore {
     /** Sum of every line, rounded once so the total matches the displayed lines. */
     val subtotal: Double get() = roundMoney(items.sumOf { it.lineTotal })
 
-    fun add(product: Product) {
+    /**
+     * Puts [quantity] units of [product] in the cart. The amount is clamped to
+     * the stock limit, so a bulk add can never exceed what is on hand.
+     */
+    fun add(product: Product, quantity: Int = 1) {
+        val want = quantity.coerceAtLeast(1)
         val index = items.indexOfFirst { it.productId == product.id }
         if (index == -1) {
-            items.add(
-                CartItem(
-                    productId = product.id,
-                    name = product.name,
-                    brandName = product.brandName,
-                    imageUrl = product.imageUrl,
-                    unitPrice = roundMoney(product.price),
-                    stockQuantity = product.stockQuantity,
-                )
+            val stock = product.stockQuantity.coerceAtLeast(0)
+            val first = CartItem(
+                productId = product.id,
+                name = product.name,
+                brandName = product.brandName,
+                imageUrl = product.imageUrl,
+                unitPrice = roundMoney(product.price),
+                stockQuantity = stock,
             )
+            items.add(first.copy(quantity = want.coerceIn(1, first.maxQuantity)))
         } else {
             val existing = items[index]
-            if (existing.quantity < existing.maxQuantity) {
-                items[index] = existing.copy(quantity = existing.quantity + 1)
-            }
+            items[index] = existing.copy(
+                quantity = (existing.quantity + want).coerceAtMost(existing.maxQuantity),
+            )
         }
     }
+
+    /** Units of [productId] already in the cart, or 0 when it is not there. */
+    fun quantityOf(productId: String): Int =
+        items.firstOrNull { it.productId == productId }?.quantity ?: 0
 
     fun changeQuantity(productId: String, delta: Int) {
         val index = items.indexOfFirst { it.productId == productId }

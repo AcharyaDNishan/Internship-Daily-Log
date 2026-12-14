@@ -1231,7 +1231,10 @@ create table if not exists public.orders (
     user_id text not null references public.users (id) on delete cascade,
     -- The order moves through this chain only:
     -- ORDER_RECEIVED -> PACKING -> ON_DELIVERY_ROUTE -> DELIVERED -> COMPLETED.
-    -- Admins may advance up to DELIVERED; only the customer may complete it.
+    -- An admin may park it on PAYMENT_PENDING at any point before DELIVERED,
+    -- which shows the shop's bank QR code to the customer. From there it goes
+    -- on to PACKING. Admins may advance up to DELIVERED; only the customer may
+    -- complete it.
     status text not null default 'ORDER_RECEIVED',
     total numeric(12, 2) not null default 0 check (total >= 0),
     summary text not null default '',
@@ -1279,6 +1282,7 @@ alter table public.orders alter column status set default 'ORDER_RECEIVED';
 alter table public.orders add constraint orders_status_check
     check (status in (
         'ORDER_RECEIVED',
+        'PAYMENT_PENDING',
         'PACKING',
         'ON_DELIVERY_ROUTE',
         'DELIVERED',
@@ -1638,8 +1642,26 @@ begin
         raise exception 'Order not found.';
     end if;
 
+    -- Asking for payment is a side step: it may be applied to any order that
+    -- is not delivered yet, and it comes back to the normal chain at PACKING.
+    if p_status = 'PAYMENT_PENDING' then
+        if v_current in ('DELIVERED', 'COMPLETED') then
+            raise exception 'Payment cannot be requested after delivery.';
+        end if;
+        if v_current = 'PAYMENT_PENDING' then
+            raise exception 'This order is already waiting for payment.';
+        end if;
+
+        update public.orders
+           set status = 'PAYMENT_PENDING',
+               updated_at = v_now
+         where id = p_order_id;
+        return;
+    end if;
+
     v_next := case v_current
         when 'ORDER_RECEIVED' then 'PACKING'
+        when 'PAYMENT_PENDING' then 'PACKING'
         when 'PACKING' then 'ON_DELIVERY_ROUTE'
         when 'ON_DELIVERY_ROUTE' then 'DELIVERED'
         else null
@@ -2719,7 +2741,13 @@ create table if not exists public.messages (
 
 create index if not exists conversations_customer_idx on public.conversations (customer_id);
 create index if not exists conversations_admin_idx on public.conversations (admin_id);
+-- read_at is 0 while the other person has not opened the chat yet. It
+-- holds the time the message was read, in milliseconds.
+alter table public.messages
+    add column if not exists read_at bigint not null default 0;
+
 create index if not exists messages_conversation_idx on public.messages (conversation_id, created_at);
+create index if not exists messages_unread_idx on public.messages (conversation_id) where read_at = 0;
 
 alter table public.conversations enable row level security;
 alter table public.messages enable row level security;
@@ -2845,9 +2873,12 @@ begin
 end;
 $$;
 
--- Messages of one chat. Only a participant may read them.
+-- Messages of one chat. Only a participant may read them. read_at is 0
+-- while the other person has not read the line yet.
+drop function if exists public.list_messages(text, uuid);
+drop function if exists public.chat_messages(text, uuid);
 create or replace function public.chat_messages(p_user_id text, p_conversation_id uuid)
-returns table (id uuid, sender_id text, body text, created_at bigint)
+returns table (id uuid, sender_id text, body text, created_at bigint, read_at bigint)
 language plpgsql
 stable
 security definer
@@ -2863,7 +2894,7 @@ begin
     end if;
 
     return query
-    select m.id, m.sender_id, m.body, m.created_at
+    select m.id, m.sender_id, m.body, m.created_at, m.read_at
     from public.messages m
     where m.conversation_id = p_conversation_id
     order by m.created_at;
@@ -2906,8 +2937,198 @@ begin
 end;
 $$;
 
+-- Short names for the same calls. They keep the participant checks above.
+create or replace function public.get_or_create_conversation(p_user_id text, p_partner_id text)
+returns table (conversation_id uuid)
+language sql
+security definer
+set search_path = public, pg_temp
+as $$
+    select * from public.start_conversation(p_user_id, p_partner_id);
+$$;
+
+create or replace function public.list_messages(p_user_id text, p_conversation_id uuid)
+returns table (id uuid, sender_id text, body text, created_at bigint, read_at bigint)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+    select * from public.chat_messages(p_user_id, p_conversation_id);
+$$;
+
+create or replace function public.send_message(
+    p_user_id text,
+    p_conversation_id uuid,
+    p_body text
+)
+returns void
+language sql
+security definer
+set search_path = public, pg_temp
+as $$
+    select public.send_chat_message(p_user_id, p_conversation_id, p_body);
+$$;
+
+-- Marks every message of the other person in this chat as read. Only a
+-- participant may call it. Returns the number of messages it marked.
+create or replace function public.mark_messages_read(p_user_id text, p_conversation_id uuid)
+returns integer
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_count integer;
+begin
+    if not exists (
+        select 1 from public.conversations c
+        where c.id = p_conversation_id
+          and (c.customer_id = p_user_id or c.admin_id = p_user_id)
+    ) then
+        raise exception 'This chat does not belong to you.';
+    end if;
+
+    update public.messages m
+    set read_at = (extract(epoch from now()) * 1000)::bigint
+    where m.conversation_id = p_conversation_id
+      and m.sender_id <> p_user_id
+      and m.read_at = 0;
+
+    get diagnostics v_count = row_count;
+    return v_count;
+end;
+$$;
+
+-- Unread messages for the caller: in one chat when p_conversation_id is
+-- given, otherwise in all of their chats together.
+create or replace function public.unread_count(p_user_id text, p_conversation_id uuid default null)
+returns bigint
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+    select count(*)
+    from public.messages m
+    join public.conversations c on c.id = m.conversation_id
+    where m.read_at = 0
+      and m.sender_id <> p_user_id
+      and (c.customer_id = p_user_id or c.admin_id = p_user_id)
+      and (p_conversation_id is null or m.conversation_id = p_conversation_id);
+$$;
+
 grant execute on function public.chat_admins(text) to anon, authenticated;
 grant execute on function public.start_conversation(text, text) to anon, authenticated;
+grant execute on function public.get_or_create_conversation(text, text) to anon, authenticated;
+grant execute on function public.mark_messages_read(text, uuid) to anon, authenticated;
+grant execute on function public.unread_count(text, uuid) to anon, authenticated;
+grant execute on function public.list_messages(text, uuid) to anon, authenticated;
+grant execute on function public.send_message(text, uuid, text) to anon, authenticated;
+
+-- Live push
+--
+-- The messages table stays closed to clients, so nobody can subscribe to its
+-- rows directly: with no Supabase login there is no way to tell one caller
+-- from another, and a table subscription would hand every chat to every
+-- install of the app. Instead a trigger copies each new line to the Realtime
+-- channel named after its chat, and only the two participants know that id.
+-- The channel carries ids and text only, and the app still reads the chat
+-- through list_messages, which checks the participant.
+
+create or replace function public.broadcast_chat_message()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    -- The realtime schema is part of the Supabase project.
+    perform realtime.send(
+        to_jsonb(new),
+        'new_message',
+        'chat:' || new.conversation_id::text,
+        false
+    );
+    return null;
+end;
+$$;
+
+drop trigger if exists messages_broadcast on public.messages;
+create trigger messages_broadcast
+after insert on public.messages
+for each row execute function public.broadcast_chat_message();
 grant execute on function public.chat_conversations(text) to anon, authenticated;
 grant execute on function public.chat_messages(text, uuid) to anon, authenticated;
 grant execute on function public.send_chat_message(text, uuid, text) to anon, authenticated;
+
+-- 19. Payment QR ---------------------------------------------------------
+--
+-- One row holds the shop's bank QR picture. It is shown to a customer while
+-- their order is PAYMENT_PENDING, so the picture is kept in the public
+-- `invoices` bucket. Only an admin can replace it, through set_payment_qr.
+
+create table if not exists public.payment_settings (
+    -- A single row: the flag can only be true, so no second row fits.
+    setting_id boolean primary key default true check (setting_id),
+    qr_url text not null default '',
+    updated_by text not null default '',
+    updated_at bigint not null default (extract(epoch from now()) * 1000)::bigint
+);
+
+insert into public.payment_settings (setting_id)
+values (true)
+on conflict (setting_id) do nothing;
+
+alter table public.payment_settings enable row level security;
+revoke all on table public.payment_settings from anon, authenticated;
+
+-- Anyone signed in may read the QR, because every customer with a pending
+-- payment needs it. An empty string means the admin has not uploaded one yet.
+create or replace function public.get_payment_qr()
+returns table (qr_url text)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+    select coalesce(
+        (select ps.qr_url from public.payment_settings ps where ps.setting_id),
+        ''
+    ) as qr_url;
+$$;
+
+create or replace function public.set_payment_qr(
+    p_admin_id text,
+    p_qr_url text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_url text := trim(coalesce(p_qr_url, ''));
+begin
+    perform public.assert_admin(p_admin_id);
+
+    if v_url = '' then
+        raise exception 'Upload the payment QR image first.';
+    end if;
+
+    insert into public.payment_settings (setting_id, qr_url, updated_by, updated_at)
+    values (
+        true,
+        v_url,
+        p_admin_id,
+        (extract(epoch from now()) * 1000)::bigint
+    )
+    on conflict (setting_id) do update
+       set qr_url = excluded.qr_url,
+           updated_by = excluded.updated_by,
+           updated_at = excluded.updated_at;
+end;
+$$;
+
+grant execute on function public.get_payment_qr() to anon, authenticated;
+grant execute on function public.set_payment_qr(text, text) to anon, authenticated;

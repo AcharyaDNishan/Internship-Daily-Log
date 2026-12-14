@@ -37,6 +37,7 @@ fun ProductDetailScreen(
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var addedToCart by remember(productId) { mutableStateOf(false) }
+    var quantity by remember(productId) { mutableStateOf(1) }
 
     LaunchedEffect(productId) {
         isLoading = true
@@ -63,6 +64,12 @@ fun ProductDetailScreen(
     }
 
     val current = product
+
+    // Stock can drop while the page is open, so keep the picked units sellable.
+    LaunchedEffect(current?.stockQuantity) {
+        val limit = (current?.stockQuantity ?: 1).coerceAtLeast(1)
+        quantity = quantity.coerceIn(1, limit)
+    }
 
     val sameBrand = remember(current, allProducts) {
         current?.let { p ->
@@ -249,9 +256,30 @@ fun ProductDetailScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                if (current.stockQuantity > 0) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = "Qty",
+                            color = Color(0xFF111827),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(Modifier.size(10.dp))
+                        QuantityStepper(
+                            value = quantity,
+                            onValueChange = { quantity = it },
+                            max = current.stockQuantity
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
                 Button(
                     onClick = {
-                        CartStore.add(current)
+                        CartStore.add(current, quantity)
                         addedToCart = true
                         onAddToCartClick()
                     },
@@ -263,11 +291,15 @@ fun ProductDetailScreen(
                         disabledContentColor = Color(0xFF6B7280)
                     ),
                     modifier = Modifier
-                        .width(180.dp)
+                        .width(200.dp)
                         .height(48.dp)
                 ) {
                     Text(
-                        text = if (current.stockQuantity > 0) "Add to Cart" else "Out of stock",
+                        text = if (current.stockQuantity > 0) {
+                            "Add $quantity to Cart"
+                        } else {
+                            "Out of stock"
+                        },
                         color = if (current.stockQuantity > 0) Color(0xFFFFFFFF) else Color(0xFF6B7280),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold

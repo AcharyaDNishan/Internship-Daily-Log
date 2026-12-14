@@ -309,6 +309,7 @@ fun App(modifier: Modifier = Modifier) {
                                 forgetpassword = { navController.navigate("forgetpasswordprocess") },
                                 viewcompany = { navController.navigate("viewcompany") },
                                 messages = { navController.navigate("chat") },
+                                paymentqr = { navController.navigate("paymentqr") },
                             )
                         } else {
                             AdminAccessDenied(onBack = { navController.popBackStack() })
@@ -339,6 +340,17 @@ fun App(modifier: Modifier = Modifier) {
                     composable("viewcompany") {
                         if (isAdmin) {
                             ViewCompanies(
+                                modifier = modifier,
+                                adminUid = userUid,
+                                back = { navController.popBackStack() }
+                            )
+                        } else {
+                            AdminAccessDenied(onBack = { navController.popBackStack() })
+                        }
+                    }
+                    composable("paymentqr") {
+                        if (isAdmin) {
+                            ManagePaymentQr(
                                 modifier = modifier,
                                 adminUid = userUid,
                                 back = { navController.popBackStack() }

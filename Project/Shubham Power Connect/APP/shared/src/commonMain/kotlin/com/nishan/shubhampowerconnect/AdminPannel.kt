@@ -43,7 +43,8 @@ fun AdminPannel(
     createadmin: () -> Unit = {},
     forgetpassword: () -> Unit = {},
     viewcompany: () -> Unit = {},
-    messages: () -> Unit = {}
+    messages: () -> Unit = {},
+    paymentqr: () -> Unit = {}
 ){
     Column(
         modifier = modifier
@@ -293,6 +294,31 @@ fun AdminPannel(
         ){
             Text(
                 text = "Customer Messages",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color=Color.White
+            )
+        }
+        Spacer(modifier = Modifier.height(35.dp))
+        // No fill of its own: the panel's red gradient shows through, so the
+        // button sits in the background instead of on top of it.
+        Button(
+            onClick = paymentqr,
+            shape = RoundedCornerShape(0.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color.Transparent
+            ),
+            modifier = Modifier
+                .width(275.dp)
+                .height(50.dp)
+                .border(
+                    width = 2.dp,
+                    color = Color.White,
+                    shape = RoundedCornerShape(0.dp)
+                )
+        ){
+            Text(
+                text = "Payment QR Code",
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
                 color=Color.White
