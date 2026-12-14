@@ -1,0 +1,130 @@
+package com.nishan.shubhampowerconnect
+
+import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.rpc
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+/**
+ * Chat between a customer and an admin. A conversation has exactly two
+ * participants, and the server only lets those two read it or post to it.
+ */
+
+/** An admin a customer can start a chat with. */
+@Serializable
+data class ChatAdmin(
+    @SerialName("admin_id") val adminId: String = "",
+    @SerialName("representative_name") val representativeName: String = "",
+    @SerialName("phone_number") val phoneNumber: String = "",
+)
+
+/** One chat of the signed-in user with the other person and its last line. */
+@Serializable
+data class ChatConversation(
+    @SerialName("conversation_id") val conversationId: String = "",
+    @SerialName("partner_id") val partnerId: String = "",
+    @SerialName("partner_name") val partnerName: String = "",
+    @SerialName("partner_phone") val partnerPhone: String = "",
+    @SerialName("last_message") val lastMessage: String = "",
+    @SerialName("last_message_at") val lastMessageAt: Long = 0,
+)
+
+/** One line in a chat. */
+@Serializable
+data class ChatMessage(
+    val id: String = "",
+    @SerialName("sender_id") val senderId: String = "",
+    val body: String = "",
+    @SerialName("created_at") val createdAt: Long = 0,
+)
+
+@Serializable
+private data class ChatUserParams(
+    @SerialName("p_user_id") val userId: String,
+)
+
+@Serializable
+private data class ChatPartnerParams(
+    @SerialName("p_user_id") val userId: String,
+    @SerialName("p_partner_id") val partnerId: String,
+)
+
+@Serializable
+private data class ChatConversationParams(
+    @SerialName("p_user_id") val userId: String,
+    @SerialName("p_conversation_id") val conversationId: String,
+)
+
+@Serializable
+private data class ChatSendParams(
+    @SerialName("p_user_id") val userId: String,
+    @SerialName("p_conversation_id") val conversationId: String,
+    @SerialName("p_body") val body: String,
+)
+
+@Serializable
+private data class ChatConversationId(
+    @SerialName("conversation_id") val conversationId: String = "",
+)
+
+/** The active admins the customer can write to. */
+suspend fun listChatAdmins(uid: String): List<ChatAdmin> =
+    chatCall("Could not load the admins.") {
+        supabase.postgrest
+            .rpc("chat_admins", ChatUserParams(uid))
+            .decodeList<ChatAdmin>()
+    }
+
+/** Every chat of [uid], newest first. */
+suspend fun listChatConversations(uid: String): List<ChatConversation> =
+    chatCall("Could not load your chats.") {
+        supabase.postgrest
+            .rpc("chat_conversations", ChatUserParams(uid))
+            .decodeList<ChatConversation>()
+    }
+
+/** Id of the chat with [partnerId], created on first use. */
+suspend fun startConversation(uid: String, partnerId: String): String {
+    if (partnerId.isBlank()) {
+        throw IllegalArgumentException("Choose who to chat with.")
+    }
+    val rows = chatCall("Could not open the chat.") {
+        supabase.postgrest
+            .rpc("start_conversation", ChatPartnerParams(userId = uid, partnerId = partnerId))
+            .decodeList<ChatConversationId>()
+    }
+    return rows.firstOrNull()?.conversationId
+        ?: throw IllegalStateException("Could not open the chat.")
+}
+
+/** Messages of one chat, oldest first. */
+suspend fun listChatMessages(uid: String, conversationId: String): List<ChatMessage> =
+    chatCall("Could not load the messages.") {
+        supabase.postgrest
+            .rpc(
+                "chat_messages",
+                ChatConversationParams(userId = uid, conversationId = conversationId),
+            )
+            .decodeList<ChatMessage>()
+    }
+
+/** Sends one message to an existing chat. */
+suspend fun sendChatMessage(uid: String, conversationId: String, body: String) {
+    val text = body.trim()
+    if (text.isEmpty()) {
+        throw IllegalArgumentException("Type a message first.")
+    }
+    chatCall("Could not send the message.") {
+        supabase.postgrest.rpc(
+            "send_chat_message",
+            ChatSendParams(userId = uid, conversationId = conversationId, body = text),
+        )
+    }
+}
+
+private suspend fun <T> chatCall(fallback: String, block: suspend () -> T): T =
+    try {
+        block()
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, fallback))
+    }

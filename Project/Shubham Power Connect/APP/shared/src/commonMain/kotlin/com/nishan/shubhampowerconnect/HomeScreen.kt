@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nishan.shubhampowerconnect.ui.HomeScreenBG
 
 @Composable
 fun HomeScreen(
@@ -145,6 +146,8 @@ fun HomeScreen(
             }
         }
     ) { innerPadding ->
+        Box(Modifier.fillMaxSize()) {
+        HomeScreenBG()
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
             modifier = Modifier
@@ -280,6 +283,7 @@ fun HomeScreen(
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Spacer(Modifier.height(12.dp))
             }
+        }
         }
     }
 }

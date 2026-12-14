@@ -25,12 +25,27 @@ class SessionStoreTest {
     }
 
     private val day = 24L * 60L * 60L * 1000L
+    private val hour = 60L * 60L * 1000L
     private val start = 1_700_000_000_000L
 
+    private fun tokenSession(
+        accessExpiresAt: Long = start + hour,
+        refreshExpiresAt: Long = start + 30 * day,
+    ) = SavedSession(
+        uid = "user_9800000000",
+        phoneNumber = "9800000000",
+        role = Roles.ADMIN,
+        savedAtMillis = start,
+        accessToken = "access",
+        refreshToken = "refresh",
+        accessExpiresAtMillis = accessExpiresAt,
+        refreshExpiresAtMillis = refreshExpiresAt,
+    )
+
     @Test
-    fun savedSessionLoadsWithinThirtyDays() {
+    fun tokenSessionLoadsWithinRefreshWindow() {
         val storage = FakeSessionStorage()
-        SessionStore.save(storage, "user_9800000000", "9800000000", Roles.ADMIN, nowMillis = start)
+        SessionStore.save(storage, tokenSession(), nowMillis = start)
 
         val loaded = SessionStore.load(storage, nowMillis = start + 29 * day)
 
@@ -38,26 +53,50 @@ class SessionStoreTest {
         assertEquals("user_9800000000", loaded.uid)
         assertEquals("9800000000", loaded.phoneNumber)
         assertEquals(Roles.ADMIN, loaded.role)
+        assertEquals("access", loaded.accessToken)
+        assertEquals("refresh", loaded.refreshToken)
     }
 
     @Test
-    fun loadingRenewsTheWindow() {
+    fun expiredAccessTokenStillLoadsForRefresh() {
         val storage = FakeSessionStorage()
-        SessionStore.save(storage, "user_1", "9800000001", Roles.CUSTOMER, nowMillis = start)
+        SessionStore.save(
+            storage,
+            tokenSession(accessExpiresAt = start + hour),
+            nowMillis = start,
+        )
 
-        assertNotNull(SessionStore.load(storage, nowMillis = start + 29 * day))
-        // 58 days after the original save, but only 29 days after the last launch.
-        assertNotNull(SessionStore.load(storage, nowMillis = start + 58 * day))
+        // The access token is long gone; the refresh token is what keeps the
+        // session loadable so `resumeSession` can mint a new access token.
+        val loaded = SessionStore.load(storage, nowMillis = start + 10 * day)
+
+        assertNotNull(loaded)
+        assertEquals(start + hour, loaded.accessExpiresAtMillis)
     }
 
     @Test
-    fun expiredSessionIsRejectedAndDeleted() {
+    fun expiredRefreshTokenIsRejectedAndDeleted() {
         val storage = FakeSessionStorage()
-        SessionStore.save(storage, "user_1", "9800000001", Roles.CUSTOMER, nowMillis = start)
+        SessionStore.save(storage, tokenSession(), nowMillis = start)
 
         assertNull(SessionStore.load(storage, nowMillis = start + 30 * day))
         assertEquals(true, storage.cleared)
         assertNull(storage.value)
+    }
+
+    @Test
+    fun tokenlessSessionKeepsThirtyDaySlidingWindow() {
+        val storage = FakeSessionStorage()
+        SessionStore.save(
+            storage,
+            SavedSession("user_1", "9800000001", Roles.CUSTOMER, savedAtMillis = start),
+            nowMillis = start,
+        )
+
+        assertNotNull(SessionStore.load(storage, nowMillis = start + 29 * day))
+        // 58 days after the original save, but only 29 days after the last launch.
+        assertNotNull(SessionStore.load(storage, nowMillis = start + 58 * day))
+        assertNull(SessionStore.load(storage, nowMillis = start + 88 * day))
     }
 
     @Test
@@ -72,7 +111,11 @@ class SessionStoreTest {
     fun blankUidIsNotSaved() {
         val storage = FakeSessionStorage()
 
-        SessionStore.save(storage, "", "9800000001", Roles.CUSTOMER, nowMillis = start)
+        SessionStore.save(
+            storage,
+            SavedSession("", "9800000001", Roles.CUSTOMER, savedAtMillis = start),
+            nowMillis = start,
+        )
 
         assertNull(storage.value)
     }
@@ -80,7 +123,7 @@ class SessionStoreTest {
     @Test
     fun clockRollbackDoesNotExtendTheSession() {
         val storage = FakeSessionStorage()
-        SessionStore.save(storage, "user_1", "9800000001", Roles.CUSTOMER, nowMillis = start)
+        SessionStore.save(storage, tokenSession(), nowMillis = start)
 
         assertNull(SessionStore.load(storage, nowMillis = start - day))
     }

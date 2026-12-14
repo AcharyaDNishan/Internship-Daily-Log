@@ -13,23 +13,48 @@ create table if not exists public.users (
     id text primary key,
     phone_number text not null unique,
     role text not null default 'CUSTOMER',
-    password_hash text,
-    representative_name text,
-    company_name text,
-    vat_number text,
-    location_address text,
+    password_hash text not null default '',
+    representative_name text not null default '',
+    company_name text not null default '',
+    vat_number text not null default '',
+    location_address text not null default '',
     location_latitude double precision not null default 0,
     location_longitude double precision not null default 0,
-    photo_url text,
+    photo_url text not null default '',
     account_status text not null default 'ACTIVE',
     created_at bigint not null default (extract(epoch from now()) * 1000)::bigint
 );
 
 create index if not exists users_phone_number_idx on public.users (phone_number);
+create index if not exists users_vat_number_idx on public.users (vat_number);
 
 -- The table may already exist from an earlier run, so add the location columns here too.
 alter table public.users add column if not exists location_latitude double precision not null default 0;
 alter table public.users add column if not exists location_longitude double precision not null default 0;
+
+-- No column in this table is nullable. Rows written by an earlier version of
+-- this script may still hold NULLs, so fill them with the column default before
+-- the NOT NULL constraints are applied.
+update public.users set password_hash = '' where password_hash is null;
+update public.users set representative_name = '' where representative_name is null;
+update public.users set company_name = '' where company_name is null;
+update public.users set vat_number = '' where vat_number is null;
+update public.users set location_address = '' where location_address is null;
+update public.users set photo_url = '' where photo_url is null;
+
+alter table public.users
+    alter column password_hash set default '',
+    alter column password_hash set not null,
+    alter column representative_name set default '',
+    alter column representative_name set not null,
+    alter column company_name set default '',
+    alter column company_name set not null,
+    alter column vat_number set default '',
+    alter column vat_number set not null,
+    alter column location_address set default '',
+    alter column location_address set not null,
+    alter column photo_url set default '',
+    alter column photo_url set not null;
 
 -- No direct table access for clients: signup/login/profile go through the
 -- SECURITY DEFINER functions below, so password hashes are never exposed.
@@ -102,7 +127,7 @@ begin
     select u.id, u.phone_number, u.role
     from public.users u
     where u.phone_number = trim(coalesce(p_phone, ''))
-      and u.password_hash is not null
+      and u.password_hash <> ''
       and u.password_hash = crypt(coalesce(p_password, ''), u.password_hash);
 end;
 $$;
@@ -132,9 +157,29 @@ set search_path = public, extensions, pg_temp
 as $$
 declare
     v_vat text := trim(coalesce(p_vat, ''));
+    v_company text;
 begin
     if v_vat <> '' and v_vat !~ '^[0-9]{9}$' then
         raise exception 'VAT number must be exactly 9 digits.';
+    end if;
+
+    -- The VAT number and company name the row will have once this save lands.
+    select coalesce(nullif(v_vat, ''), u.vat_number),
+           coalesce(nullif(trim(p_company), ''), u.company_name)
+    into v_vat, v_company
+    from public.users u
+    where u.id = p_id;
+
+    -- A VAT number belongs to one company. Another account may only reuse it
+    -- when it reports that same company name; otherwise the profile is not saved.
+    if coalesce(v_vat, '') <> '' and exists (
+        select 1
+        from public.users o
+        where o.vat_number = v_vat
+          and o.id <> p_id
+          and lower(trim(o.company_name)) <> lower(trim(coalesce(v_company, '')))
+    ) then
+        raise exception 'This VAT number is already registered to a different company.';
     end if;
 
     update public.users u
@@ -2159,8 +2204,710 @@ create policy "Banner images can be replaced"
     using (bucket_id = 'banners')
     with check (bucket_id = 'banners');
 
+
 grant execute on function public.list_active_banners() to anon, authenticated;
 grant execute on function public.list_all_banners(text) to anon, authenticated;
 grant execute on function public.create_banner(text, text, text, text, integer, boolean) to anon, authenticated;
 grant execute on function public.set_banner_active(text, text, boolean) to anon, authenticated;
 grant execute on function public.delete_banner(text, text) to anon, authenticated;
+
+-- 15. Password resets ---------------------------------------------------
+--
+-- There is no SMS/OTP provider, so an admin generates a 6-digit code in the
+-- admin panel and reads it to the customer over the phone. Only a bcrypt hash
+-- of the code is stored, it expires after 15 minutes, and it can be used once.
+
+create table if not exists public.password_resets (
+    id text primary key default gen_random_uuid()::text,
+    user_id text not null references public.users (id) on delete cascade,
+    code_hash text not null,
+    created_at bigint not null default (extract(epoch from now()) * 1000)::bigint,
+    expires_at bigint not null,
+    used_at bigint
+);
+
+create index if not exists password_resets_user_id_idx on public.password_resets (user_id);
+
+alter table public.password_resets enable row level security;
+revoke all on table public.password_resets from anon, authenticated;
+
+-- Admin side: stores the code the admin generated in the app.
+drop function if exists public.create_password_reset(text, text, text);
+
+create or replace function public.create_password_reset(
+    p_admin_id text,
+    p_phone text,
+    p_code text
+)
+returns table (phone_number text, expires_at bigint)
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+    v_phone text := trim(coalesce(p_phone, ''));
+    v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+    v_user_id text;
+    v_expires bigint := v_now + 15 * 60 * 1000;
+begin
+    if not exists (
+        select 1 from public.users u
+        where u.id = p_admin_id and u.role = 'ADMIN' and u.account_status = 'ACTIVE'
+    ) then
+        raise exception 'Only an admin can start a password reset.';
+    end if;
+
+    if coalesce(trim(p_code), '') !~ '^[0-9]{6}$' then
+        raise exception 'Reset code must be exactly 6 digits.';
+    end if;
+
+    select u.id into v_user_id from public.users u where u.phone_number = v_phone;
+    if v_user_id is null then
+        raise exception 'No account found for this phone number.';
+    end if;
+
+    -- A new code replaces any earlier unused one for this account.
+    update public.password_resets r
+    set used_at = v_now
+    where r.user_id = v_user_id and r.used_at is null;
+
+    insert into public.password_resets (user_id, code_hash, created_at, expires_at)
+    values (v_user_id, crypt(trim(p_code), gen_salt('bf')), v_now, v_expires);
+
+    return query select v_phone, v_expires;
+end;
+$$;
+
+-- Customer side: checks the code and sets the new password.
+drop function if exists public.reset_password_with_code(text, text, text);
+
+create or replace function public.reset_password_with_code(
+    p_phone text,
+    p_code text,
+    p_new_password text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+    v_phone text := trim(coalesce(p_phone, ''));
+    v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+    v_user_id text;
+    v_reset_id text;
+begin
+    if coalesce(trim(p_new_password), '') = '' then
+        raise exception 'Please set a new password';
+    end if;
+
+    select u.id into v_user_id from public.users u where u.phone_number = v_phone;
+    if v_user_id is null then
+        raise exception 'No account found for this phone number.';
+    end if;
+
+    select r.id into v_reset_id
+    from public.password_resets r
+    where r.user_id = v_user_id
+      and r.used_at is null
+      and r.expires_at > v_now
+      and r.code_hash = crypt(trim(coalesce(p_code, '')), r.code_hash)
+    order by r.created_at desc
+    limit 1;
+
+    if v_reset_id is null then
+        raise exception 'That reset code is invalid or has expired. Ask Shubham Power for a new code.';
+    end if;
+
+    -- Claim the code atomically so two simultaneous submits cannot both use it.
+    update public.password_resets r
+    set used_at = v_now
+    where r.id = v_reset_id and r.used_at is null;
+
+    if not found then
+        raise exception 'That reset code is invalid or has expired. Ask Shubham Power for a new code.';
+    end if;
+
+    update public.users u
+    set password_hash = crypt(trim(p_new_password), gen_salt('bf'))
+    where u.id = v_user_id;
+end;
+$$;
+
+grant execute on function public.create_password_reset(text, text, text) to anon, authenticated;
+grant execute on function public.reset_password_with_code(text, text, text) to anon, authenticated;
+
+-- 16. Session tokens -----------------------------------------------------
+--
+-- Login issues an opaque access token (1 hour) and a refresh token (30 days).
+-- Only their sha256 hashes are stored, so the table cannot be replayed if it
+-- leaks. `resume_session` runs on every launch: it accepts a live access token
+-- and mints a new one from the refresh token once the old one has expired.
+
+create table if not exists public.user_sessions (
+    id text primary key default gen_random_uuid()::text,
+    user_id text not null references public.users (id) on delete cascade,
+    access_token_hash text not null,
+    refresh_token_hash text not null,
+    created_at bigint not null default (extract(epoch from now()) * 1000)::bigint,
+    access_expires_at bigint not null,
+    refresh_expires_at bigint not null,
+    last_refreshed_at bigint,
+    revoked_at bigint
+);
+
+create index if not exists user_sessions_user_id_idx on public.user_sessions (user_id);
+create unique index if not exists user_sessions_refresh_key on public.user_sessions (refresh_token_hash);
+
+alter table public.user_sessions enable row level security;
+revoke all on table public.user_sessions from anon, authenticated;
+
+-- Login: verifies the password and starts a new session.
+drop function if exists public.issue_session(text, text);
+
+create or replace function public.issue_session(
+    p_phone text,
+    p_password text
+)
+returns table (
+    user_id text,
+    phone_number text,
+    role text,
+    access_token text,
+    refresh_token text,
+    access_expires_at bigint,
+    refresh_expires_at bigint
+)
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+    v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+    v_user public.users%rowtype;
+    v_access text := encode(gen_random_bytes(32), 'hex');
+    v_refresh text := encode(gen_random_bytes(32), 'hex');
+begin
+    select * into v_user
+    from public.users u
+    where u.phone_number = trim(coalesce(p_phone, ''))
+      and u.password_hash <> ''
+      and u.password_hash = crypt(coalesce(p_password, ''), u.password_hash);
+
+    if v_user.id is null then
+        raise exception 'Incorrect phone number or password.';
+    end if;
+
+    if coalesce(v_user.account_status, 'ACTIVE') <> 'ACTIVE' then
+        raise exception 'This account is not active. Contact Shubham Power.';
+    end if;
+
+    insert into public.user_sessions (
+        user_id, access_token_hash, refresh_token_hash, created_at,
+        access_expires_at, refresh_expires_at
+    ) values (
+        v_user.id,
+        encode(digest(v_access, 'sha256'), 'hex'),
+        encode(digest(v_refresh, 'sha256'), 'hex'),
+        v_now,
+        v_now + 60::bigint * 60 * 1000,
+        v_now + 30::bigint * 24 * 60 * 60 * 1000
+    );
+
+    return query select
+        v_user.id,
+        v_user.phone_number,
+        v_user.role,
+        v_access,
+        v_refresh,
+        v_now + 60::bigint * 60 * 1000,
+        v_now + 30::bigint * 24 * 60 * 60 * 1000;
+end;
+$$;
+
+-- Launch: validates the stored pair and refreshes an expired access token.
+drop function if exists public.resume_session(text, text);
+
+create or replace function public.resume_session(
+    p_access_token text,
+    p_refresh_token text
+)
+returns table (
+    user_id text,
+    phone_number text,
+    role text,
+    access_token text,
+    access_expires_at bigint,
+    refresh_expires_at bigint
+)
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+    v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+    v_session public.user_sessions%rowtype;
+    v_user public.users%rowtype;
+    v_new_access text := encode(gen_random_bytes(32), 'hex');
+    v_access text := nullif(trim(coalesce(p_access_token, '')), '');
+    v_access_hash text := encode(digest(trim(coalesce(p_access_token, '')), 'sha256'), 'hex');
+    v_access_expires bigint;
+begin
+    select * into v_session
+    from public.user_sessions s
+    where s.revoked_at is null
+      and (
+        (coalesce(p_access_token, '') <> ''
+            and s.access_token_hash = encode(digest(p_access_token, 'sha256'), 'hex')
+            and s.access_expires_at > v_now)
+        or
+        (coalesce(p_refresh_token, '') <> ''
+            and s.refresh_token_hash = encode(digest(p_refresh_token, 'sha256'), 'hex')
+            and s.refresh_expires_at > v_now)
+      )
+    limit 1;
+
+    if v_session.id is null then
+        raise exception 'Your session has expired. Please log in again.';
+    end if;
+
+    select * into v_user from public.users u where u.id = v_session.user_id;
+    if v_user.id is null or coalesce(v_user.account_status, 'ACTIVE') <> 'ACTIVE' then
+        update public.user_sessions s set revoked_at = v_now where s.id = v_session.id;
+        raise exception 'Your session has expired. Please log in again.';
+    end if;
+
+    v_access_expires := v_session.access_expires_at;
+
+    -- The access token ran out (the row was matched through the refresh token),
+    -- or the caller sent a different one, so mint a new one and keep the same
+    -- refresh window.
+    if v_session.access_expires_at <= v_now or v_session.access_token_hash <> v_access_hash then
+        v_access := v_new_access;
+        v_access_expires := v_now + 60::bigint * 60 * 1000;
+        update public.user_sessions s
+        set access_token_hash = encode(digest(v_new_access, 'sha256'), 'hex'),
+            access_expires_at = v_access_expires,
+            last_refreshed_at = v_now
+        where s.id = v_session.id;
+    end if;
+
+    return query select
+        v_user.id,
+        v_user.phone_number,
+        v_user.role,
+        v_access,
+        v_access_expires,
+        v_session.refresh_expires_at;
+end;
+$$;
+
+-- Logout: the session stops working immediately.
+drop function if exists public.revoke_session(text);
+
+create or replace function public.revoke_session(p_refresh_token text)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+begin
+    update public.user_sessions s
+    set revoked_at = (extract(epoch from now()) * 1000)::bigint
+    where s.revoked_at is null
+      and s.refresh_token_hash = encode(digest(coalesce(p_refresh_token, ''), 'sha256'), 'hex');
+end;
+$$;
+
+grant execute on function public.issue_session(text, text) to anon, authenticated;
+grant execute on function public.resume_session(text, text) to anon, authenticated;
+grant execute on function public.revoke_session(text) to anon, authenticated;
+
+-- 17. Company blacklist --------------------------------------------------
+--
+-- A company that does not pay tax (or breaks another rule) is blacklisted with
+-- a written reason. The app matches on the trimmed, lowercased company name, so
+-- every account of that company is affected: signing in shows the reason
+-- instead of the home screen. Renaming the company in the profile does not lift
+-- the blacklist; only an admin can remove it here.
+
+create table if not exists public.company_blacklist (
+    company_key text primary key,
+    company_name text not null default '',
+    reason text not null default '',
+    blacklisted_by text not null default '',
+    blacklisted_at bigint not null default (extract(epoch from now()) * 1000)::bigint
+);
+
+alter table public.company_blacklist enable row level security;
+revoke all on table public.company_blacklist from anon, authenticated;
+
+-- Profile: the people representing this company, shown when the company name is
+-- tapped. Only the representative name and phone number are exposed.
+create or replace function public.list_company_members(p_company text)
+returns table (representative_name text, phone_number text)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+    select u.representative_name, u.phone_number
+    from public.users u
+    where coalesce(trim(p_company), '') <> ''
+      and lower(trim(u.company_name)) = lower(trim(p_company))
+    order by nullif(trim(u.representative_name), ''), u.phone_number;
+$$;
+
+-- Home screen gate: is this user's company blacklisted, and why?
+create or replace function public.company_blacklist_for_user(p_id text)
+returns table (company_name text, is_blacklisted boolean, reason text)
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_company text;
+    v_reason text;
+begin
+    select u.company_name into v_company
+    from public.users u
+    where u.id = p_id;
+
+    if coalesce(trim(v_company), '') = '' then
+        return query select coalesce(v_company, ''), false, '';
+        return;
+    end if;
+
+    select b.reason into v_reason
+    from public.company_blacklist b
+    where b.company_key = lower(trim(v_company));
+
+    return query select v_company, v_reason is not null, coalesce(v_reason, '');
+end;
+$$;
+
+-- Admin panel: every company with its head count and blacklist state.
+create or replace function public.list_companies(p_admin_id text)
+returns table (
+    company_name text,
+    member_count bigint,
+    is_blacklisted boolean,
+    reason text,
+    blacklisted_at bigint
+)
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    perform public.assert_admin(p_admin_id);
+
+    return query
+    select coalesce(min(b.company_name), min(u.company_name)),
+           count(u.id),
+           bool_or(b.company_key is not null),
+           coalesce(max(b.reason), ''),
+           max(b.blacklisted_at)
+    from public.users u
+    left join public.company_blacklist b on b.company_key = lower(trim(u.company_name))
+    where trim(u.company_name) <> ''
+    group by lower(trim(u.company_name))
+    order by lower(trim(u.company_name));
+end;
+$$;
+
+-- Blacklist a company. The reason is required because it is what the company's
+-- users are shown instead of the home screen.
+create or replace function public.blacklist_company(
+    p_admin_id text,
+    p_company text,
+    p_reason text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_company text := trim(coalesce(p_company, ''));
+    v_reason text := trim(coalesce(p_reason, ''));
+begin
+    perform public.assert_admin(p_admin_id);
+
+    if v_company = '' then
+        raise exception 'Choose the company to blacklist.';
+    end if;
+
+    if v_reason = '' then
+        raise exception 'Enter a reason for blacklisting this company.';
+    end if;
+
+    if not exists (
+        select 1 from public.users u
+        where lower(trim(u.company_name)) = lower(v_company)
+    ) then
+        raise exception 'No account is registered under that company name.';
+    end if;
+
+    insert into public.company_blacklist (
+        company_key, company_name, reason, blacklisted_by, blacklisted_at
+    ) values (
+        lower(v_company),
+        v_company,
+        v_reason,
+        p_admin_id,
+        (extract(epoch from now()) * 1000)::bigint
+    )
+    on conflict (company_key) do update
+    set company_name = excluded.company_name,
+        reason = excluded.reason,
+        blacklisted_by = excluded.blacklisted_by,
+        blacklisted_at = excluded.blacklisted_at;
+end;
+$$;
+
+-- Remove a blacklist, e.g. after the company settles its dues.
+create or replace function public.lift_company_blacklist(
+    p_admin_id text,
+    p_company text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    perform public.assert_admin(p_admin_id);
+
+    delete from public.company_blacklist b
+    where b.company_key = lower(trim(coalesce(p_company, '')));
+end;
+$$;
+
+grant execute on function public.list_company_members(text) to anon, authenticated;
+grant execute on function public.company_blacklist_for_user(text) to anon, authenticated;
+grant execute on function public.list_companies(text) to anon, authenticated;
+grant execute on function public.blacklist_company(text, text, text) to anon, authenticated;
+grant execute on function public.lift_company_blacklist(text, text) to anon, authenticated;
+
+-- 18. Chat ----------------------------------------------------------------
+--
+-- A customer chats with one admin. A conversation has exactly two
+-- participants (the customer and the admin). The tables are closed to
+-- clients and every read or write goes through the functions below, which
+-- check that the caller is one of the two participants, so nobody else can
+-- read or post to a chat.
+
+create table if not exists public.conversations (
+    id uuid primary key default gen_random_uuid(),
+    customer_id text not null,
+    admin_id text not null,
+    created_at bigint not null default (extract(epoch from now()) * 1000)::bigint,
+    last_message_at bigint not null default (extract(epoch from now()) * 1000)::bigint,
+    unique (customer_id, admin_id)
+);
+
+create table if not exists public.messages (
+    id uuid primary key default gen_random_uuid(),
+    conversation_id uuid not null references public.conversations (id) on delete cascade,
+    sender_id text not null,
+    body text not null default '',
+    created_at bigint not null default (extract(epoch from now()) * 1000)::bigint
+);
+
+create index if not exists conversations_customer_idx on public.conversations (customer_id);
+create index if not exists conversations_admin_idx on public.conversations (admin_id);
+create index if not exists messages_conversation_idx on public.messages (conversation_id, created_at);
+
+alter table public.conversations enable row level security;
+alter table public.messages enable row level security;
+revoke all on table public.conversations from anon, authenticated;
+revoke all on table public.messages from anon, authenticated;
+
+-- Customer side: the admins a customer may start a chat with.
+create or replace function public.chat_admins(p_user_id text)
+returns table (admin_id text, representative_name text, phone_number text)
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    if not exists (select 1 from public.users u where u.id = p_user_id) then
+        raise exception 'Sign in again to open your chats.';
+    end if;
+
+    return query
+    select u.id, u.representative_name, u.phone_number
+    from public.users u
+    where u.role = 'ADMIN'
+      and u.account_status = 'ACTIVE'
+      and u.id <> p_user_id
+    order by nullif(trim(u.representative_name), '') nulls last, u.phone_number;
+end;
+$$;
+
+-- Opens the chat between the caller and the other person, or returns the
+-- existing one. Only two participants can ever share a conversation.
+create or replace function public.start_conversation(p_user_id text, p_partner_id text)
+returns table (conversation_id uuid)
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_caller_role text;
+    v_partner_role text;
+    v_customer text;
+    v_admin text;
+    v_id uuid;
+begin
+    if p_user_id = p_partner_id then
+        raise exception 'You cannot chat with yourself.';
+    end if;
+
+    select u.role into v_caller_role
+    from public.users u
+    where u.id = p_user_id and u.account_status = 'ACTIVE';
+
+    if v_caller_role is null then
+        raise exception 'Sign in again to open your chats.';
+    end if;
+
+    select u.role into v_partner_role
+    from public.users u
+    where u.id = p_partner_id and u.account_status = 'ACTIVE';
+
+    if v_partner_role is null then
+        raise exception 'That account is not available for chat.';
+    end if;
+
+    if v_caller_role = 'ADMIN' then
+        v_admin := p_user_id;
+        v_customer := p_partner_id;
+    else
+        if v_partner_role <> 'ADMIN' then
+            raise exception 'You can only message an admin.';
+        end if;
+        v_admin := p_partner_id;
+        v_customer := p_user_id;
+    end if;
+
+    insert into public.conversations (customer_id, admin_id)
+    values (v_customer, v_admin)
+    on conflict (customer_id, admin_id) do nothing;
+
+    select c.id into v_id
+    from public.conversations c
+    where c.customer_id = v_customer and c.admin_id = v_admin;
+
+    return query select v_id;
+end;
+$$;
+
+-- Every chat of the caller with the other person's name and the last line.
+create or replace function public.chat_conversations(p_user_id text)
+returns table (
+    conversation_id uuid,
+    partner_id text,
+    partner_name text,
+    partner_phone text,
+    last_message text,
+    last_message_at bigint
+)
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    return query
+    select c.id,
+           p.id,
+           p.representative_name,
+           p.phone_number,
+           coalesce(m.body, ''),
+           c.last_message_at
+    from public.conversations c
+    join public.users p
+      on p.id = case when c.customer_id = p_user_id then c.admin_id else c.customer_id end
+    left join lateral (
+        select ms.body
+        from public.messages ms
+        where ms.conversation_id = c.id
+        order by ms.created_at desc
+        limit 1
+    ) m on true
+    where c.customer_id = p_user_id or c.admin_id = p_user_id
+    order by c.last_message_at desc;
+end;
+$$;
+
+-- Messages of one chat. Only a participant may read them.
+create or replace function public.chat_messages(p_user_id text, p_conversation_id uuid)
+returns table (id uuid, sender_id text, body text, created_at bigint)
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    if not exists (
+        select 1 from public.conversations c
+        where c.id = p_conversation_id
+          and (c.customer_id = p_user_id or c.admin_id = p_user_id)
+    ) then
+        raise exception 'This chat does not belong to you.';
+    end if;
+
+    return query
+    select m.id, m.sender_id, m.body, m.created_at
+    from public.messages m
+    where m.conversation_id = p_conversation_id
+    order by m.created_at;
+end;
+$$;
+
+-- Posts a message. Only a participant of the chat may write to it.
+create or replace function public.send_chat_message(
+    p_user_id text,
+    p_conversation_id uuid,
+    p_body text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_body text := trim(coalesce(p_body, ''));
+    v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+begin
+    if not exists (
+        select 1 from public.conversations c
+        where c.id = p_conversation_id
+          and (c.customer_id = p_user_id or c.admin_id = p_user_id)
+    ) then
+        raise exception 'This chat does not belong to you.';
+    end if;
+
+    if v_body = '' then
+        raise exception 'Type a message first.';
+    end if;
+
+    insert into public.messages (conversation_id, sender_id, body, created_at)
+    values (p_conversation_id, p_user_id, v_body, v_now);
+
+    update public.conversations c
+    set last_message_at = v_now
+    where c.id = p_conversation_id;
+end;
+$$;
+
+grant execute on function public.chat_admins(text) to anon, authenticated;
+grant execute on function public.start_conversation(text, text) to anon, authenticated;
+grant execute on function public.chat_conversations(text) to anon, authenticated;
+grant execute on function public.chat_messages(text, uuid) to anon, authenticated;
+grant execute on function public.send_chat_message(text, uuid, text) to anon, authenticated;

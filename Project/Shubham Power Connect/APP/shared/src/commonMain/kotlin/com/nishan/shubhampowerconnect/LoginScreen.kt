@@ -46,7 +46,8 @@ import kotlinx.coroutines.launch
 fun LoginScreen(
     modifier: Modifier = Modifier,
     onSecondButtonClick: () -> Unit = {},
-    onLoggedIn: (uid: String, phoneNumber: String, role: String) -> Unit = { _, _, _ -> },
+    onForgotPassword: () -> Unit = {},
+    onLoggedIn: (SavedSession) -> Unit = {},
     ) {
     var phoneno by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -68,7 +69,7 @@ fun LoginScreen(
                 .fillMaxSize()
                 .padding(horizontal = 40.dp)
         ) {
-            Spacer(Modifier.size(25.dp))
+            Spacer(Modifier.size(100.dp))
             Text(
                 text = "Log In",
                 fontSize = 28.sp,
@@ -119,7 +120,7 @@ fun LoginScreen(
                         }
                     }
                 )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(1.dp))
                 BasicTextField(
                     value = password,
                     onValueChange = {
@@ -187,7 +188,7 @@ fun LoginScreen(
                         fontSize = 12.sp
                     )
                 }
-                Spacer(Modifier.height(32.dp))
+                Spacer(Modifier.height(35.dp))
                 Button(
                     onClick = {
                         if (phoneno.isBlank()) {
@@ -202,7 +203,7 @@ fun LoginScreen(
                             isLoading = true
                             errorMessage = null
                             when (val result = loginWithPassword(phoneno, password)) {
-                                is LoginResult.Success -> onLoggedIn(result.uid, result.phoneNumber, result.role)
+                                is LoginResult.Success -> onLoggedIn(result.session)
                                 is LoginResult.Failure -> errorMessage = result.message
                             }
                             isLoading = false
@@ -231,6 +232,14 @@ fun LoginScreen(
                     }
                 }
                 Spacer(Modifier.height(16.dp))
+                Text(
+                    "Forgot Password?",
+                    Modifier.clickable(onClick = onForgotPassword),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF93051B)
+                )
+                Spacer(Modifier.height(12.dp))
                 Text(
                     "Don't have an Account?",
                     Modifier.clickable(onClick = onSecondButtonClick)

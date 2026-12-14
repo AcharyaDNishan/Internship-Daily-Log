@@ -46,7 +46,7 @@ fun PassSet(
     modifier: Modifier = Modifier,
     uid: String = "",
     phoneNumber: String = "",
-    profileset: () -> Unit = {}
+    profileset: (SavedSession) -> Unit = {}
 ) {
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
@@ -158,7 +158,18 @@ fun PassSet(
                                 val finalUid = uid.ifBlank { userIdForPhone(finalPhone) }
 
                                 savePasswordCredentials(finalUid, finalPhone, password)
-                                profileset()
+                                // The account exists now, so log it in without asking for
+                                // the password again. A failed handshake still lets the
+                                // user in locally and retries on the next login.
+                                val session = runCatching { issueSession(finalPhone, password) }
+                                    .getOrNull()
+                                    ?: SavedSession(
+                                        uid = finalUid,
+                                        phoneNumber = finalPhone,
+                                        role = Roles.CUSTOMER,
+                                        savedAtMillis = getCurrentTimeMillis(),
+                                    )
+                                profileset(session)
                             } catch (e: Exception) {
                                 errorMessage = e.message ?: "Failed to save user data"
                             } finally {

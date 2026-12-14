@@ -41,8 +41,9 @@ fun SplashSc(
     val sessionStorage = rememberSessionStorage()
     LaunchedEffect(sessionStorage) {
         delay(1000L)
-        // Restore a still-valid sign-in while the splash is on screen.
-        onTimeout(SessionStore.load(sessionStorage))
+        // Restore the saved sign-in while the splash is on screen. The server is
+        // asked to resume the session, which refreshes an expired access token.
+        onTimeout(resumeSession(sessionStorage))
     }
     val spokeCount = 12
     val transition = rememberInfiniteTransition(label = "spinner")

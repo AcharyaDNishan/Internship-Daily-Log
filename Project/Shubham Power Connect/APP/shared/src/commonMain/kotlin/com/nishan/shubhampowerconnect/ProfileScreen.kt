@@ -46,9 +46,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nishan.shubhampowerconnect.ui.ProfilePageBG
 import coil3.compose.AsyncImage
 import com.nishan.shubhampowerconnect.ui.WaveBG
 import org.jetbrains.compose.resources.painterResource
@@ -81,6 +83,7 @@ fun ProfileScreen(
     var profile by remember(uid) { mutableStateOf<UserProfile?>(null) }
     var isLoading by remember(uid) { mutableStateOf(uid.isNotBlank()) }
     var errorMessage by remember(uid) { mutableStateOf<String?>(null) }
+    var showCompanyMembers by remember(uid) { mutableStateOf(false) }
 
     LaunchedEffect(uid) {
         if (uid.isBlank()) {
@@ -132,6 +135,8 @@ fun ProfileScreen(
             }
         }
     ) { innerpadding ->
+        Box(Modifier.fillMaxSize()) {
+        ProfilePageBG()
         Column() {
             Spacer(Modifier.size(30.dp))
             Row() {
@@ -139,6 +144,7 @@ fun ProfileScreen(
                     text = "Profile",
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 30.sp,
+                    color=Color.White,
                     modifier = Modifier.padding(5.dp)
                 )
                 Box(
@@ -148,7 +154,7 @@ fun ProfileScreen(
                     Text(
                         text = "Logout",
                         fontSize = 15.sp,
-                        color = Color.Red,
+                        color = Color.White,
                         modifier = Modifier.padding(top = 10.dp, end = 5.dp)
                             .clickable(onClick = logout)
                     )
@@ -169,7 +175,7 @@ fun ProfileScreen(
                             .clip(CircleShape)
                             .border(
                                 width = 5.dp,
-                                color = Color(0xFF93051B),
+                                color = Color.White,
                                 shape = CircleShape
                             )
                     )
@@ -181,7 +187,7 @@ fun ProfileScreen(
                             .clip(CircleShape)
                             .border(
                                 width = 5.dp,
-                                color = Color(0xFF93051B),
+                                color = Color.White,
                                 shape = CircleShape
                             )
                     )
@@ -202,11 +208,23 @@ fun ProfileScreen(
                 fontSize = 15.sp
             )
             Spacer(Modifier.size(5.dp))
+            // Tapping the company name lists everyone registered under it.
+            val companyName = profile?.companyName.orEmpty()
             Text(
-                text = profile?.companyName?.takeIf { it.isNotBlank() } ?: "Company Name",
+                text = companyName.takeIf { it.isNotBlank() } ?: "Company Name",
                 textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-                fontSize = 15.sp
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (companyName.isNotBlank()) {
+                            Modifier.clickable { showCompanyMembers = true }
+                        } else {
+                            Modifier
+                        }
+                    ),
+                fontSize = 15.sp,
+                color = if (companyName.isNotBlank()) Color(0xFF93051B) else Color.Unspecified,
+                textDecoration = if (companyName.isNotBlank()) TextDecoration.Underline else null,
             )
             Spacer(Modifier.size(5.dp))
             Text(
@@ -425,6 +443,14 @@ fun ProfileScreen(
                 }
             }
         }
+        }
+    }
+
+    if (showCompanyMembers) {
+        CompanyMembersDialog(
+            companyName = profile?.companyName.orEmpty(),
+            onDismiss = { showCompanyMembers = false },
+        )
     }
 }
 

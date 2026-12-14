@@ -6,13 +6,23 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-/** Sign-in details kept on the device so a returning user can skip login. */
+/**
+ * Sign-in details kept on the device so a returning user can skip login.
+ *
+ * [accessToken] is short lived and [refreshToken] is the long-lived secret that
+ * buys a new access token. Both are opaque strings issued by `issue_session`;
+ * an older install may still have neither, which is why they default to blank.
+ */
 @Serializable
 data class SavedSession(
     val uid: String,
     val phoneNumber: String,
     val role: String = Roles.CUSTOMER,
     val savedAtMillis: Long,
+    val accessToken: String = "",
+    val refreshToken: String = "",
+    val accessExpiresAtMillis: Long = 0L,
+    val refreshExpiresAtMillis: Long = 0L,
 )
 
 /**
@@ -30,9 +40,9 @@ interface SessionStorage {
 expect fun rememberSessionStorage(): SessionStorage
 
 /**
- * Reads and writes the session snapshot. A session stays usable for
- * [LIFETIME_MILLIS] since it was last saved or restored, so an active user is
- * never asked to log in again while they keep using the app.
+ * Reads and writes the session snapshot. A token session lasts as long as its
+ * refresh token; a tokenless one (signup on an older build) keeps the previous
+ * 30-day sliding window.
  */
 object SessionStore {
     const val LIFETIME_DAYS: Int = 30
@@ -46,25 +56,17 @@ object SessionStore {
     /** Saves a successful login/signup. Blank ids are ignored. */
     fun save(
         storage: SessionStorage,
-        uid: String,
-        phoneNumber: String,
-        role: String,
+        session: SavedSession,
         nowMillis: Long = getCurrentTimeMillis(),
     ) {
-        if (uid.isBlank()) return
-        val session = SavedSession(
-            uid = uid,
-            phoneNumber = phoneNumber,
-            role = role,
-            savedAtMillis = nowMillis,
-        )
-        runCatching { storage.write(json.encodeToString(session)) }
+        if (session.uid.isBlank()) return
+        runCatching { storage.write(json.encodeToString(session.copy(savedAtMillis = nowMillis))) }
     }
 
     /**
-     * Returns the saved session when it is still within its 30-day window and
-     * renews the window, so every launch extends the sign-in. Missing, corrupt
-     * or expired sessions are deleted and reported as `null`.
+     * Returns the saved session while its refresh window is open. Missing,
+     * corrupt, expired or clock-rolled-back sessions are deleted and reported as
+     * `null`. Tokenless sessions renew their window on every launch.
      */
     fun load(
         storage: SessionStorage,
@@ -76,6 +78,8 @@ object SessionStore {
             clear(storage)
             return null
         }
+        if (saved.refreshToken.isNotBlank()) return saved
+
         val renewed = saved.copy(savedAtMillis = nowMillis)
         runCatching { storage.write(json.encodeToString(renewed)) }
         return renewed
@@ -85,6 +89,10 @@ object SessionStore {
         runCatching { storage.clear() }
     }
 
-    fun isFresh(session: SavedSession, nowMillis: Long): Boolean =
-        nowMillis - session.savedAtMillis in 0 until LIFETIME_MILLIS
+    fun isFresh(session: SavedSession, nowMillis: Long): Boolean {
+        if (session.refreshToken.isNotBlank() && session.refreshExpiresAtMillis > 0L) {
+            return nowMillis >= session.savedAtMillis && nowMillis < session.refreshExpiresAtMillis
+        }
+        return nowMillis - session.savedAtMillis in 0 until LIFETIME_MILLIS
+    }
 }

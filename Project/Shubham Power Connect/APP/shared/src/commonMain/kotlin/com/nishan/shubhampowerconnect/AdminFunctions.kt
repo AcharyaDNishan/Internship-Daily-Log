@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
+import kotlin.random.Random
 @Composable
 fun AddCategory(
     modifier: Modifier= Modifier,
@@ -2373,6 +2374,236 @@ fun AddAdmin(
             )
         }
 
+    }
+}
+
+/**
+ * Random 6-digit code the admin reads to the customer over the phone. There is no
+ * SMS provider, so this code is the whole reset handshake.
+ */
+fun generateResetCode(): String = Random.nextInt(100_000, 1_000_000).toString()
+
+/**
+ * Admin side of the forget-password flow: pick the customer's phone number,
+ * generate a 6-digit code, and read it out. The code is stored server-side
+ * (hashed, 15-minute expiry) so the customer's reset screen can verify it.
+ */
+@Composable
+fun ForgetPasswordProcess(
+    modifier: Modifier = Modifier,
+    adminUid: String = "",
+    back: () -> Unit = {}
+) {
+    var number by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var isLoading by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf("") }
+    var successMessage by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF93051B),
+                        Color(0xFFC41036),
+                        Color(0xFFC62A4E)
+                    )
+                )
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = "Forget Password",
+            fontSize = 35.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = "Generate a 6-digit code and read it to the customer.",
+            fontSize = 14.sp,
+            color = Color.White
+        )
+        Spacer(modifier = Modifier.height(30.dp))
+        Row() {
+            Spacer(Modifier.size(10.dp))
+            Column() {
+                Spacer(Modifier.size(10.dp))
+                Text(
+                    "Customer",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                Text(
+                    "Number:",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+            }
+            BasicTextField(
+                value = number,
+                onValueChange = {
+                    number = it.filter(Char::isDigit).take(10)
+                    errorMessage = ""
+                    successMessage = ""
+                    code = ""
+                },
+                singleLine = true,
+                textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
+                cursorBrush = SolidColor(Color(0xFFEC5F5F)),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .drawBehind {
+                        val stroke = 1.5.dp.toPx()
+                        val y = size.height - stroke / 2f
+                        drawLine(
+                            color = Color.White,
+                            start = Offset(0f, y),
+                            end = Offset(size.width, y),
+                            strokeWidth = stroke
+                        )
+                    }
+                    .padding(horizontal = 8.dp),
+                decorationBox = { innerTextField ->
+                    Box(
+                        contentAlignment = Alignment.CenterStart,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        if (number.isEmpty()) {
+                            Text(
+                                text = "Number",
+                                fontSize = 14.sp,
+                                color = Color.White
+                            )
+                        }
+                        innerTextField()
+                    }
+                }
+            )
+        }
+        if (code.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(30.dp))
+            Text(
+                text = "Reset code",
+                fontSize = 14.sp,
+                color = Color.White
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = code,
+                fontSize = 40.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 8.sp,
+                color = Color.White,
+                modifier = Modifier
+                    .border(
+                        width = 2.dp,
+                        color = Color.White,
+                        shape = RoundedCornerShape(0.dp)
+                    )
+                    .padding(horizontal = 24.dp, vertical = 12.dp)
+            )
+        }
+        if (errorMessage.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = errorMessage,
+                fontSize = 14.sp,
+                color = Color.White
+            )
+        }
+        if (successMessage.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = successMessage,
+                fontSize = 14.sp,
+                color = Color.White
+            )
+        }
+        Spacer(modifier = Modifier.height(20.dp))
+        Button(
+            onClick = {
+                if (number.length != 10) {
+                    errorMessage = "Enter the customer's 10-digit phone number"
+                    return@Button
+                }
+                scope.launch {
+                    isLoading = true
+                    errorMessage = ""
+                    successMessage = ""
+                    code = ""
+                    val generated = generateResetCode()
+                    try {
+                        createPasswordReset(adminUid, number, generated)
+                        code = generated
+                        successMessage = "Valid for 15 minutes. Read this code to the customer."
+                    } catch (e: Exception) {
+                        errorMessage = e.message ?: "Could not create the reset code."
+                    } finally {
+                        isLoading = false
+                    }
+                }
+            },
+            enabled = !isLoading,
+            shape = RoundedCornerShape(0.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFFC41036)
+            ),
+            modifier = Modifier
+                .width(200.dp)
+                .height(50.dp)
+                .border(
+                    width = 2.dp,
+                    color = Color.White,
+                    shape = RoundedCornerShape(0.dp)
+                )
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    color = Color.White,
+                    modifier = Modifier.size(24.dp),
+                    strokeWidth = 2.dp
+                )
+            } else {
+                Text(
+                    text = "Generate Code",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(35.dp))
+        Button(
+            onClick = back,
+            shape = RoundedCornerShape(0.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFFC41036)
+            ),
+            modifier = Modifier
+                .width(150.dp)
+                .height(50.dp)
+                .border(
+                    width = 2.dp,
+                    color = Color.White,
+                    shape = RoundedCornerShape(0.dp)
+                )
+        ) {
+            Text(
+                text = "Back",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White
+            )
+        }
     }
 }
 

@@ -8,6 +8,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -21,6 +22,7 @@ import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import coil3.request.crossfade
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 
 @Composable
 fun App(modifier: Modifier = Modifier) {
@@ -41,6 +43,7 @@ fun App(modifier: Modifier = Modifier) {
 
     val navController = rememberNavController()
     val sessionStorage = rememberSessionStorage()
+    val appScope = rememberCoroutineScope()
     var showSplash by remember { mutableStateOf(true) }
     // Session lives in memory for the running app; signing in sets these values.
     var userPhone by remember { mutableStateOf("") }
@@ -48,6 +51,19 @@ fun App(modifier: Modifier = Modifier) {
     var userRole by remember { mutableStateOf(Roles.CUSTOMER) }
     var isNewAccount by remember { mutableStateOf(false) }
     val isAdmin = userRole == Roles.ADMIN
+    // Used by the profile screen and by the blacklist notice shown instead of home.
+    val signOut: () -> Unit = {
+        // Deleting the file is enough for this device; the
+        // launch also revokes the tokens server-side.
+        appScope.launch { revokeSession(sessionStorage) }
+        userUid = ""
+        userPhone = ""
+        userRole = Roles.CUSTOMER
+        navController.navigate("start") {
+            popUpTo("start") { inclusive = true }
+            launchSingleTop = true
+        }
+    }
     // Re-evaluated when the splash ends: a saved session sends the user straight
     // to home. It then stays fixed so later changes cannot reset the back stack.
     val startDestination = remember(showSplash) {
@@ -87,16 +103,23 @@ fun App(modifier: Modifier = Modifier) {
                         LoginScreen(
                             modifier = modifier,
                             onSecondButtonClick = { navController.navigate("signin") },
-                            onLoggedIn = { uid, phone, role ->
+                            onForgotPassword = { navController.navigate("forgotpassword") },
+                            onLoggedIn = { session ->
                                 isNewAccount = false
-                                userUid = uid
-                                userPhone = phone
-                                userRole = role
-                                SessionStore.save(sessionStorage, uid, phone, role)
+                                userUid = session.uid
+                                userPhone = session.phoneNumber
+                                userRole = session.role
+                                SessionStore.save(sessionStorage, session)
                                 navController.navigate("home") {
                                     popUpTo("start") { inclusive = true }
                                 }
                             },
+                        )
+                    }
+                    composable("forgotpassword") {
+                        ForgetPasswordScreen(
+                            modifier = modifier,
+                            onBackToLogin = { navController.popBackStack() }
                         )
                     }
                     composable("signin") {
@@ -118,9 +141,12 @@ fun App(modifier: Modifier = Modifier) {
                             modifier = modifier,
                             uid = userUid,
                             phoneNumber = userPhone,
-                            profileset = {
+                            profileset = { session ->
                                 // Credentials are stored in the database at this point.
-                                SessionStore.save(sessionStorage, userUid, userPhone, userRole)
+                                userUid = session.uid
+                                userPhone = session.phoneNumber
+                                userRole = session.role
+                                SessionStore.save(sessionStorage, session)
                                 if (isNewAccount) {
                                     navController.navigate("profileset")
                                 } else {
@@ -144,18 +170,25 @@ fun App(modifier: Modifier = Modifier) {
                         )
                     }
                     composable("home") {
-                        HomeScreen(
-                            modifier = modifier,
+                        // A blacklisted company sees the reason instead of the shop.
+                        CompanyBlacklistGate(
                             uid = userUid,
-                            phoneNumber = userPhone,
-                            cartv = { navController.navigate("cartview") },
-                            profilev = { navController.navigate("profileview") },
-                            productdt = { productId ->
-                                navController.navigate("productdet/$productId") {
-                                    launchSingleTop = true
+                            modifier = modifier,
+                            onLogout = signOut,
+                        ) {
+                            HomeScreen(
+                                modifier = modifier,
+                                uid = userUid,
+                                phoneNumber = userPhone,
+                                cartv = { navController.navigate("cartview") },
+                                profilev = { navController.navigate("profileview") },
+                                productdt = { productId ->
+                                    navController.navigate("productdet/$productId") {
+                                        launchSingleTop = true
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
                     }
                     composable("cartview") {
                         CartScreen(
@@ -174,16 +207,7 @@ fun App(modifier: Modifier = Modifier) {
                             phoneNumber = userPhone,
                             cartv = { navController.navigate("cartview") },
                             homev = { navController.navigate("home") },
-                            logout = {
-                                SessionStore.clear(sessionStorage)
-                                userUid = ""
-                                userPhone = ""
-                                userRole = Roles.CUSTOMER
-                                navController.navigate("start") {
-                                    popUpTo("start") { inclusive = true }
-                                    launchSingleTop = true
-                                }
-                            },
+                            logout = signOut,
                             proedit = { navController.navigate("proedit") },
                             termsandcon = { navController.navigate("terms") },
                             orderhistory = { navController.navigate("orderhistory") },
@@ -231,9 +255,28 @@ fun App(modifier: Modifier = Modifier) {
                         )
                     }
                     composable("chat") {
-                        AdminListScreen(
+                        ChatHomeScreen(
                             modifier = modifier,
-                            { navController.popBackStack() }
+                            uid = userUid,
+                            isAdmin = isAdmin,
+                            back = { navController.popBackStack() },
+                            onOpenChat = { conversationId ->
+                                navController.navigate("chatroom/$conversationId") {
+                                    launchSingleTop = true
+                                }
+                            }
+                        )
+                    }
+                    composable(
+                        route = "chatroom/{conversationId}",
+                        arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
+                    ) { backStackEntry ->
+                        ChatScreen(
+                            modifier = modifier,
+                            uid = userUid,
+                            conversationId = backStackEntry.arguments
+                                ?.getString("conversationId").orEmpty(),
+                            back = { navController.popBackStack() }
                         )
                     }
                     composable(
@@ -256,13 +299,16 @@ fun App(modifier: Modifier = Modifier) {
                         if (isAdmin) {
                             AdminPannel(
                                 modifier = modifier,
-                                { navController.navigate("addcategory") },
-                                { navController.navigate("addproduct") },
-                                { navController.navigate("addgrade") },
-                                { navController.navigate("addbrand") },
-                                { navController.navigate("viewall") },
-                                { navController.navigate("addbanners") },
-                                { navController.navigate("createadmin") }
+                                addcategory = { navController.navigate("addcategory") },
+                                addproduct = { navController.navigate("addproduct") },
+                                addgrade = { navController.navigate("addgrade") },
+                                addbrand = { navController.navigate("addbrand") },
+                                viewall = { navController.navigate("viewall") },
+                                addbanners = { navController.navigate("addbanners") },
+                                createadmin = { navController.navigate("createadmin") },
+                                forgetpassword = { navController.navigate("forgetpasswordprocess") },
+                                viewcompany = { navController.navigate("viewcompany") },
+                                messages = { navController.navigate("chat") },
                             )
                         } else {
                             AdminAccessDenied(onBack = { navController.popBackStack() })
@@ -271,6 +317,28 @@ fun App(modifier: Modifier = Modifier) {
                     composable("createadmin") {
                         if (isAdmin) {
                             AddAdmin(
+                                modifier = modifier,
+                                adminUid = userUid,
+                                back = { navController.popBackStack() }
+                            )
+                        } else {
+                            AdminAccessDenied(onBack = { navController.popBackStack() })
+                        }
+                    }
+                    composable("forgetpasswordprocess") {
+                        if (isAdmin) {
+                            ForgetPasswordProcess(
+                                modifier = modifier,
+                                adminUid = userUid,
+                                back = { navController.popBackStack() }
+                            )
+                        } else {
+                            AdminAccessDenied(onBack = { navController.popBackStack() })
+                        }
+                    }
+                    composable("viewcompany") {
+                        if (isAdmin) {
+                            ViewCompanies(
                                 modifier = modifier,
                                 adminUid = userUid,
                                 back = { navController.popBackStack() }

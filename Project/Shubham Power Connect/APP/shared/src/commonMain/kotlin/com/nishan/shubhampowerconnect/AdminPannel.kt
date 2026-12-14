@@ -9,8 +9,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -37,7 +40,10 @@ fun AdminPannel(
     addbrand: () -> Unit = {},
     viewall: () -> Unit = {},
     addbanners: () -> Unit = {},
-    createadmin: () -> Unit = {}
+    createadmin: () -> Unit = {},
+    forgetpassword: () -> Unit = {},
+    viewcompany: () -> Unit = {},
+    messages: () -> Unit = {}
 ){
     Column(
         modifier = modifier
@@ -50,7 +56,9 @@ fun AdminPannel(
                         Color(0xFFC62A4E)
                     )
                 )
-            ),
+            )
+            .verticalScroll(rememberScrollState())
+            .padding(vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ){
@@ -200,6 +208,29 @@ fun AdminPannel(
         }
         Spacer(modifier = Modifier.height(35.dp))
         Button(
+            onClick = forgetpassword,
+            shape = RoundedCornerShape(0.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFFC62A4E)
+            ),
+            modifier = Modifier
+                .width(275.dp)
+                .height(50.dp)
+                .border(
+                    width = 2.dp,
+                    color = Color.White,
+                    shape = RoundedCornerShape(0.dp)
+                )
+        ){
+            Text(
+                text = "Forget Password Process",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color=Color.White
+            )
+        }
+        Spacer(modifier = Modifier.height(35.dp))
+        Button(
             onClick = viewall,
             shape = RoundedCornerShape(0.dp),
             colors = ButtonDefaults.buttonColors(
@@ -216,6 +247,52 @@ fun AdminPannel(
         ){
             Text(
                 text = "View Users and Admins",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color=Color.White
+            )
+        }
+        Spacer(modifier = Modifier.height(35.dp))
+        Button(
+            onClick = viewcompany,
+            shape = RoundedCornerShape(0.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFFC62A4E)
+            ),
+            modifier = Modifier
+                .width(275.dp)
+                .height(50.dp)
+                .border(
+                    width = 2.dp,
+                    color = Color.White,
+                    shape = RoundedCornerShape(0.dp)
+                )
+        ){
+            Text(
+                text = "View Companies",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color=Color.White
+            )
+        }
+        Spacer(modifier = Modifier.height(35.dp))
+        Button(
+            onClick = messages,
+            shape = RoundedCornerShape(0.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFF93051B)
+            ),
+            modifier = Modifier
+                .width(275.dp)
+                .height(50.dp)
+                .border(
+                    width = 2.dp,
+                    color = Color.White,
+                    shape = RoundedCornerShape(0.dp)
+                )
+        ){
+            Text(
+                text = "Customer Messages",
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
                 color=Color.White
