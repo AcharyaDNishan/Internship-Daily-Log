@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -41,6 +42,8 @@ fun App(modifier: Modifier = Modifier) {
         snapshotFlow { CartStore.snapshot() }.collect { cartStorage.write(it) }
     }
 
+    // Keep screen content clear of the status bar, cutout and gesture bar.
+    val screenModifier = modifier.safeDrawingPadding()
     val navController = rememberNavController()
     val sessionStorage = rememberSessionStorage()
     val appScope = rememberCoroutineScope()
@@ -70,6 +73,24 @@ fun App(modifier: Modifier = Modifier) {
         if (userUid.isNotBlank()) "home" else "start"
     }
 
+    // Keep the unread badge in step: read it on sign-in and again each time
+    // the database pushes a new notification for this user.
+    LaunchedEffect(userUid) {
+        if (userUid.isBlank()) {
+            NotificationStore.clear()
+            return@LaunchedEffect
+        }
+        NotificationStore.refresh(userUid)
+        syncPushToken(userUid)
+        try {
+            notificationFlow(userUid).collect {
+                NotificationStore.refresh(userUid)
+            }
+        } catch (_: Exception) {
+            // The badge keeps the last count; screens refresh it on open.
+        }
+    }
+
     MaterialTheme {
         Crossfade(
             targetState = showSplash,
@@ -88,6 +109,26 @@ fun App(modifier: Modifier = Modifier) {
                     }
                 )
             } else {
+                // Open the order or chat asked for by a notification tap once
+                // the user is signed in and the navigation graph is ready.
+                LaunchedEffect(NotificationNavigation.pending, userUid) {
+                    if (userUid.isBlank()) return@LaunchedEffect
+                    val target = NotificationNavigation.pending ?: return@LaunchedEffect
+                    when (target.kind) {
+                        "ORDER" -> {
+                            NotificationNavigation.consume()
+                            navController.navigate("trackorder?orderId=${target.orderId}") {
+                                launchSingleTop = true
+                            }
+                        }
+                        "CHAT" -> {
+                            NotificationNavigation.consume()
+                            navController.navigate("chatroom/${target.conversationId}") {
+                                launchSingleTop = true
+                            }
+                        }
+                    }
+                }
                 NavHost(
                     navController = navController,
                     startDestination = startDestination
@@ -110,6 +151,7 @@ fun App(modifier: Modifier = Modifier) {
                                 userPhone = session.phoneNumber
                                 userRole = session.role
                                 SessionStore.save(sessionStorage, session)
+                                syncPushToken(session.uid)
                                 navController.navigate("home") {
                                     popUpTo("start") { inclusive = true }
                                 }
@@ -147,6 +189,7 @@ fun App(modifier: Modifier = Modifier) {
                                 userPhone = session.phoneNumber
                                 userRole = session.role
                                 SessionStore.save(sessionStorage, session)
+                                syncPushToken(session.uid)
                                 if (isNewAccount) {
                                     navController.navigate("profileset")
                                 } else {
@@ -182,8 +225,14 @@ fun App(modifier: Modifier = Modifier) {
                                 phoneNumber = userPhone,
                                 cartv = { navController.navigate("cartview") },
                                 profilev = { navController.navigate("profileview") },
+                                notifications = { navController.navigate("notifications") { launchSingleTop = true } },
                                 productdt = { productId ->
                                     navController.navigate("productdet/$productId") {
+                                        launchSingleTop = true
+                                    }
+                                },
+                                dealv = { dealId ->
+                                    navController.navigate("deal/$dealId") {
                                         launchSingleTop = true
                                     }
                                 }
@@ -197,7 +246,8 @@ fun App(modifier: Modifier = Modifier) {
                             phoneNumber = userPhone,
                             homev = { navController.navigate("home") },
                             profilev = { navController.navigate("profileview") },
-                            trackorderv = { navController.navigate("trackorder") }
+                            notifications = { navController.navigate("notifications") { launchSingleTop = true } },
+                            trackorderv = { navController.navigate("trackorder?orderId=") }
                         )
                     }
                     composable("profileview") {
@@ -211,10 +261,30 @@ fun App(modifier: Modifier = Modifier) {
                             proedit = { navController.navigate("proedit") },
                             termsandcon = { navController.navigate("terms") },
                             orderhistory = { navController.navigate("orderhistory") },
-                            trackorder = { navController.navigate("trackorder") },
+                            trackorder = { navController.navigate("trackorder?orderId=") },
                             { navController.navigate("chat") },
                             { navController.navigate("admin") },
-                            isAdmin = isAdmin
+                            isAdmin = isAdmin,
+                            onOpenChat = { conversationId ->
+                                navController.navigate("chatroom/$conversationId") {
+                                    launchSingleTop = true
+                                }
+                            },
+                            notifications = { navController.navigate("notifications") { launchSingleTop = true } }
+                        )
+                    }
+                    composable("notifications") {
+                        NotificationsScreen(
+                            modifier = screenModifier,
+                            uid = userUid,
+                            back = { navController.popBackStack() },
+                            onOpen = { item ->
+                                NotificationNavigation.onTap(
+                                    kind = item.kind,
+                                    orderId = item.orderId,
+                                    conversationId = item.conversationId,
+                                )
+                            }
                         )
                     }
                     composable("proedit") {
@@ -234,29 +304,36 @@ fun App(modifier: Modifier = Modifier) {
                     }
                     composable("terms") {
                         TermsandCondition(
-                            modifier = modifier,
+                            modifier = screenModifier,
                             { navController.popBackStack() }
                         )
                     }
                     composable("orderhistory") {
                         OrderHistory(
-                            modifier = modifier,
+                            modifier = screenModifier,
                             uid = userUid,
                             isAdmin = isAdmin,
                             back = { navController.popBackStack() }
                         )
                     }
-                    composable("trackorder") {
+                    composable(
+                        route = "trackorder?orderId={orderId}",
+                        arguments = listOf(navArgument("orderId") {
+                            type = NavType.StringType
+                            defaultValue = ""
+                        })
+                    ) { backStackEntry ->
                         TrackOrder(
-                            modifier = modifier,
+                            modifier = screenModifier,
                             uid = userUid,
                             isAdmin = isAdmin,
+                            initialOrderId = backStackEntry.arguments?.getString("orderId").orEmpty(),
                             back = { navController.popBackStack() }
                         )
                     }
                     composable("chat") {
                         ChatHomeScreen(
-                            modifier = modifier,
+                            modifier = screenModifier,
                             uid = userUid,
                             isAdmin = isAdmin,
                             back = { navController.popBackStack() },
@@ -272,11 +349,27 @@ fun App(modifier: Modifier = Modifier) {
                         arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
                     ) { backStackEntry ->
                         ChatScreen(
-                            modifier = modifier,
+                            modifier = screenModifier,
                             uid = userUid,
                             conversationId = backStackEntry.arguments
                                 ?.getString("conversationId").orEmpty(),
                             back = { navController.popBackStack() }
+                        )
+                    }
+                    composable(
+                        route = "deal/{dealId}",
+                        arguments = listOf(navArgument("dealId") { type = NavType.StringType })
+                    ) { backStackEntry ->
+                        val dealId = backStackEntry.arguments?.getString("dealId").orEmpty()
+                        DealScreen(
+                            dealId = dealId,
+                            modifier = screenModifier,
+                            onBack = { navController.popBackStack() },
+                            productdt = { productId ->
+                                navController.navigate("productdet/$productId") {
+                                    launchSingleTop = true
+                                }
+                            },
                         )
                     }
                     composable(
@@ -285,7 +378,7 @@ fun App(modifier: Modifier = Modifier) {
                     ) { backStackEntry ->
                         val productId = backStackEntry.arguments?.getString("productId").orEmpty()
                         ProductDetailScreen(
-                            modifier = modifier,
+                            modifier = screenModifier,
                             productId = productId,
                             onBackClick = { navController.popBackStack() },
                             onProductClick = { id ->
@@ -305,6 +398,7 @@ fun App(modifier: Modifier = Modifier) {
                                 addbrand = { navController.navigate("addbrand") },
                                 viewall = { navController.navigate("viewall") },
                                 addbanners = { navController.navigate("addbanners") },
+                                managedeals = { navController.navigate("managedeals") },
                                 createadmin = { navController.navigate("createadmin") },
                                 forgetpassword = { navController.navigate("forgetpasswordprocess") },
                                 viewcompany = { navController.navigate("viewcompany") },
@@ -340,7 +434,7 @@ fun App(modifier: Modifier = Modifier) {
                     composable("viewcompany") {
                         if (isAdmin) {
                             ViewCompanies(
-                                modifier = modifier,
+                                modifier = screenModifier,
                                 adminUid = userUid,
                                 back = { navController.popBackStack() }
                             )
@@ -351,7 +445,7 @@ fun App(modifier: Modifier = Modifier) {
                     composable("paymentqr") {
                         if (isAdmin) {
                             ManagePaymentQr(
-                                modifier = modifier,
+                                modifier = screenModifier,
                                 adminUid = userUid,
                                 back = { navController.popBackStack() }
                             )
@@ -362,7 +456,18 @@ fun App(modifier: Modifier = Modifier) {
                     composable("addbanners") {
                         if (isAdmin) {
                             ManageBanners(
-                                modifier = modifier,
+                                modifier = screenModifier,
+                                adminUid = userUid,
+                                back = { navController.popBackStack() }
+                            )
+                        } else {
+                            AdminAccessDenied(onBack = { navController.popBackStack() })
+                        }
+                    }
+                    composable("managedeals") {
+                        if (isAdmin) {
+                            ManageDeals(
+                                modifier = screenModifier,
                                 adminUid = userUid,
                                 back = { navController.popBackStack() }
                             )
@@ -404,28 +509,28 @@ fun App(modifier: Modifier = Modifier) {
                     }
                     composable("viewallcat") {
                         ViewAllCategory(
-                            modifier = modifier,
+                            modifier = screenModifier,
                             adminUid = userUid,
                             backed = { navController.popBackStack() },
                         )
                     }
                     composable("viewallpro") {
                         ViewAllProducts(
-                            modifier = modifier,
+                            modifier = screenModifier,
                             adminUid = userUid,
                             backed = { navController.popBackStack() },
                         )
                     }
                     composable("viewallgrade") {
                         ViewAllGrade(
-                            modifier = modifier,
+                            modifier = screenModifier,
                             adminUid = userUid,
                             backed = { navController.popBackStack() },
                         )
                     }
                     composable("viewallbra") {
                         ViewAllBrands(
-                            modifier = modifier,
+                            modifier = screenModifier,
                             adminUid = userUid,
                             backed = { navController.popBackStack() },
                         )

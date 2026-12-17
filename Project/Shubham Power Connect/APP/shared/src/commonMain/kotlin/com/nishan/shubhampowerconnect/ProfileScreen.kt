@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -38,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nishan.shubhampowerconnect.ui.ProfilePageBG
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.launch
 import com.nishan.shubhampowerconnect.ui.WaveBG
 import org.jetbrains.compose.resources.painterResource
 import shubhampowerconnect.shared.generated.resources.Res
@@ -79,12 +83,20 @@ fun ProfileScreen(
     trackorder: () -> Unit = {},
     chat: () -> Unit = {},
     admin: ()->Unit={},
-    isAdmin: Boolean = false
+    isAdmin: Boolean = false,
+    onOpenChat: (String) -> Unit = {},
+    notifications: () -> Unit = {}
 ) {
+    val scope = rememberCoroutineScope()
     var profile by remember(uid) { mutableStateOf<UserProfile?>(null) }
     var isLoading by remember(uid) { mutableStateOf(uid.isNotBlank()) }
     var errorMessage by remember(uid) { mutableStateOf<String?>(null) }
     var showCompanyMembers by remember(uid) { mutableStateOf(false) }
+    val unreadNotifications = NotificationStore.unread
+
+    LaunchedEffect(uid) {
+        NotificationStore.refresh(uid)
+    }
 
     LaunchedEffect(uid) {
         if (uid.isBlank()) {
@@ -105,40 +117,22 @@ fun ProfileScreen(
     Scaffold(
         modifier = modifier,
         bottomBar = {
-            HorizontalDivider(thickness = 5.dp, color = Color.Black)
-            Row(
-                Modifier.background(color = Color.White)
-            ) {
-                Box(
-                    Modifier.clickable(onClick = homev)
-                ) {
-                    Text(
-                        "Home",
-                        Modifier.padding(start = 48.dp, end = 48.dp, bottom = 10.dp, top = 10.dp)
-                    )
-                }
-                Box(
-                    Modifier.clickable(onClick = cartv)
-                ) {
-                    Text(
-                        "Cart",
-                        Modifier.padding(start = 48.dp, end = 48.dp, bottom = 10.dp, top = 10.dp)
-                    )
-                }
-                Box(
-                    Modifier.background(Color(0xFFC62A4E), RoundedCornerShape(35.dp))
-                ) {
-                    Text(
-                        "Profile",
-                        Modifier.padding(start = 48.dp, end = 45.dp, bottom = 10.dp, top = 10.dp)
-                    )
-                }
-            }
+            AppBottomBar(
+                selected = BottomTab.PROFILE,
+                onHome = homev,
+                onCart = cartv,
+                onProfile = {},
+            )
         }
     ) { innerpadding ->
         Box(Modifier.fillMaxSize()) {
         ProfilePageBG()
-        Column() {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(innerpadding)
+                .verticalScroll(rememberScrollState())
+        ) {
             Spacer(Modifier.size(30.dp))
             Row() {
                 Text(
@@ -152,13 +146,22 @@ fun ProfileScreen(
                     contentAlignment = Alignment.CenterEnd,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = "Logout",
-                        fontSize = 15.sp,
-                        color = Color.White,
-                        modifier = Modifier.padding(top = 10.dp, end = 5.dp)
-                            .clickable(onClick = logout)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        NotificationBell(
+                            unread = unreadNotifications,
+                            tint = Color.White,
+                            onClick = notifications
+                        )
+                        Text(
+                            text = "Logout",
+                            fontSize = 15.sp,
+                            color = Color.White,
+                            modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                                .clickable(onClick = logout)
+                        )
+                    }
                 }
             }
             Spacer(Modifier.size(20.dp))
@@ -270,14 +273,15 @@ fun ProfileScreen(
                 fontSize = 25.sp
             )
             Spacer(Modifier.size(10.dp))
-            LazyColumn(
-                Modifier.background(
-                    Color(0xFF000000)
-                ),
-                contentPadding = PaddingValues(5.dp),
+            Column(
+                Modifier
+                    .background(
+                        Color(0xFF000000)
+                    )
+                    .padding(5.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                item {
+                run {
                     Box(
                         Modifier
                             .background(
@@ -301,7 +305,7 @@ fun ProfileScreen(
                         }
                     }
                 }
-                item {
+                run {
                     Box(
                         Modifier
                             .background(
@@ -325,7 +329,7 @@ fun ProfileScreen(
                         }
                     }
                 }
-                item {
+                run {
                     Box(
                         Modifier
                             .background(
@@ -353,7 +357,7 @@ fun ProfileScreen(
                     }
                 }
                 if (isAdmin) {
-                    item {
+                    run {
                         Box(
                             Modifier
                                 .background(
@@ -378,7 +382,7 @@ fun ProfileScreen(
                         }
                     }
                 }else{
-                    item {
+                    run {
                         Box(
                             Modifier
                                 .background(
@@ -386,7 +390,19 @@ fun ProfileScreen(
                                 )
                                 .padding(10.dp)
                                 .fillMaxWidth()
-                                .height(50.dp),
+                                .height(50.dp)
+                                // Open the customer's own chat. With no chat yet,
+                                // show the list of admins to pick from.
+                                .clickable {
+                                    scope.launch {
+                                        val id = try {
+                                            latestChatId(uid)
+                                        } catch (e: Exception) {
+                                            null
+                                        }
+                                        if (id != null) onOpenChat(id) else chat()
+                                    }
+                                },
                             Alignment.Center
                         )
                         {
@@ -402,7 +418,7 @@ fun ProfileScreen(
                         }
                     }
                 }
-                item {
+                run {
                     Box(
                         Modifier
                             .background(
@@ -427,7 +443,7 @@ fun ProfileScreen(
                     }
                 }
                 if (isAdmin) {
-                    item {
+                    run {
                         Box(
                             Modifier
                                 .background(

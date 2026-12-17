@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -43,7 +44,9 @@ fun HomeScreen(
     phoneNumber: String = "",
     cartv: () -> Unit = {},
     profilev: () -> Unit = {},
-    productdt: (String) -> Unit = {}
+    notifications: () -> Unit = {},
+    productdt: (String) -> Unit = {},
+    dealv: (String) -> Unit = {}
 ) {
     var products by remember { mutableStateOf<List<Product>>(emptyList()) }
     var brands by remember { mutableStateOf<List<Brand>>(emptyList()) }
@@ -58,6 +61,11 @@ fun HomeScreen(
 
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    val unreadNotifications = NotificationStore.unread
+
+    LaunchedEffect(uid) {
+        NotificationStore.refresh(uid)
+    }
 
     LaunchedEffect(Unit) {
         try {
@@ -112,38 +120,12 @@ fun HomeScreen(
     Scaffold(
         modifier = modifier,
         bottomBar = {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .background(Color.White),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                Box(
-                    Modifier.background(Color(0xFFC62A4E), RoundedCornerShape(35.dp))
-                ) {
-                    Text(
-                        "Home",
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 36.dp, vertical = 10.dp)
-                    )
-                }
-                Box(
-                    Modifier.clickable(onClick = cartv)
-                ) {
-                    Text(
-                        "Cart",
-                        modifier = Modifier.padding(horizontal = 36.dp, vertical = 10.dp)
-                    )
-                }
-                Box(
-                    Modifier.clickable(onClick = profilev)
-                ) {
-                    Text(
-                        "Profile",
-                        modifier = Modifier.padding(horizontal = 36.dp, vertical = 10.dp)
-                    )
-                }
-            }
+            AppBottomBar(
+                selected = BottomTab.HOME,
+                onHome = {},
+                onCart = cartv,
+                onProfile = profilev,
+            )
         }
     ) { innerPadding ->
         Box(Modifier.fillMaxSize()) {
@@ -159,14 +141,23 @@ fun HomeScreen(
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = searching,
-                    onValueChange = { searching = it },
-                    placeholder = { Text("Search products...") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = searching,
+                        onValueChange = { searching = it },
+                        placeholder = { Text("Search products...") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    NotificationBell(
+                        unread = unreadNotifications,
+                        onClick = notifications
+                    )
+                }
             }
 
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -216,7 +207,12 @@ fun HomeScreen(
                 selectedGradeId != null
             if (banners.isNotEmpty() && !isFiltering) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    PromotionalBannerSlider(banners)
+                    PromotionalBannerSlider(
+                        banners = banners,
+                        onBannerClick = { banner ->
+                            if (banner.dealId.isNotBlank()) dealv(banner.dealId)
+                        },
+                    )
                 }
             }
 

@@ -1,6 +1,7 @@
 package com.nishan.shubhampowerconnect
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +41,7 @@ private const val BANNER_ROTATION_MILLIS = 4_000L
 fun PromotionalBannerSlider(
     banners: List<Banner>,
     modifier: Modifier = Modifier,
+    onBannerClick: (Banner) -> Unit = {},
 ) {
     if (banners.isEmpty()) return
 
@@ -68,7 +70,7 @@ fun PromotionalBannerSlider(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
             ) { page ->
-                BannerSlide(banners[page])
+                BannerSlide(banners[page], onClick = { onBannerClick(banners[page]) })
             }
         }
 
@@ -97,8 +99,12 @@ fun PromotionalBannerSlider(
 }
 
 @Composable
-private fun BannerSlide(banner: Banner) {
-    Box(modifier = Modifier.fillMaxSize()) {
+private fun BannerSlide(banner: Banner, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(onClick = onClick)
+    ) {
         if (banner.imageUrl.isNotBlank()) {
             AsyncImage(
                 model = banner.imageUrl,

@@ -1,0 +1,7 @@
+project_id = "iikqpwbshgseoyrjeogb"
+
+# The Database Webhook sends the service key in the Authorization header and
+# the function checks it itself, so the gateway must not require a user JWT.
+[functions.send-push]
+enabled = true
+verify_jwt = false

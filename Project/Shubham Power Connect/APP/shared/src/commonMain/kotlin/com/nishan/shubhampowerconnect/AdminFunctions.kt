@@ -1,6 +1,7 @@
 package com.nishan.shubhampowerconnect
 
 
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -75,7 +76,8 @@ fun AddCategory(
                         Color(0xFFC62A4E)
                     )
                 )
-            ),
+            )
+            .safeDrawingPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ){
@@ -277,7 +279,8 @@ fun AddBrand(
                         Color(0xFFC62A4E)
                     )
                 )
-            ),
+            )
+            .safeDrawingPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ){
@@ -532,7 +535,8 @@ fun AddGrade(
                         Color(0xFFC62A4E)
                     )
                 )
-            ),
+            )
+            .safeDrawingPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ){
@@ -767,6 +771,7 @@ fun AddProduct(
                     )
                 )
             )
+            .safeDrawingPadding()
             .verticalScroll(rememberScrollState())
         ,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1794,6 +1799,8 @@ fun ManageBanners(
     back: () -> Unit = {}
 ) {
     var banners by remember { mutableStateOf<List<Banner>>(emptyList()) }
+    var deals by remember { mutableStateOf<List<Deal>>(emptyList()) }
+    var dealId by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
     var subtitle by remember { mutableStateOf("") }
     var sortOrder by remember { mutableStateOf("0") }
@@ -1818,9 +1825,13 @@ fun ManageBanners(
             banners = listAllBanners(adminUid)
         } catch (e: Exception) {
             errorMessage = e.message ?: "Could not load the banners."
-        } finally {
-            isLoading = false
         }
+        deals = try {
+            listAllDeals(adminUid)
+        } catch (e: Exception) {
+            emptyList()
+        }
+        isLoading = false
     }
 
     Column(
@@ -1913,6 +1924,15 @@ fun ManageBanners(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
+                SearchableDropdown(
+                    label = "Deal (optional)",
+                    options = listOf(DropdownOption("", "No deal")) +
+                        deals.map { DropdownOption(it.id, it.title.ifBlank { "Untitled deal" }) },
+                    selectedId = dealId,
+                    onSelect = { dealId = it.id },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1961,10 +1981,12 @@ fun ManageBanners(
                                         imageUrl = imageUrl,
                                         sortOrder = sortOrder.toIntOrNull() ?: 0,
                                         isActive = isActive,
+                                        dealId = dealId,
                                     )
                                     title = ""
                                     subtitle = ""
                                     sortOrder = "0"
+                                    dealId = ""
                                     isActive = true
                                     photoBytes = null
                                     successMessage = "Banner added."
@@ -2025,6 +2047,7 @@ fun ManageBanners(
                 BannerAdminRow(
                     banner = banner,
                     adminUid = adminUid,
+                    deals = deals,
                     onChanged = { reloadKey++ },
                 )
                 Spacer(Modifier.height(8.dp))
@@ -2037,11 +2060,14 @@ fun ManageBanners(
 private fun BannerAdminRow(
     banner: Banner,
     adminUid: String,
+    deals: List<Deal>,
     onChanged: () -> Unit,
 ) {
     var isBusy by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showDealPicker by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val linkedDeal = deals.firstOrNull { it.id == banner.dealId }
 
     Box(
         modifier = Modifier
@@ -2082,11 +2108,28 @@ private fun BannerAdminRow(
                     fontSize = 12.sp,
                     color = if (banner.isActive) Color(0xFF15803D) else Color(0xFF6B7280)
                 )
+                Text(
+                    text = if (linkedDeal != null) {
+                        "Deal: ${linkedDeal.title.ifBlank { "Untitled deal" }}"
+                    } else {
+                        "No deal linked"
+                    },
+                    fontSize = 12.sp,
+                    color = Color(0xFF374151),
+                )
                 errorMessage?.let {
                     Text(text = it, fontSize = 11.sp, color = Color(0xFFB91C1C))
                 }
             }
             Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = "Link deal",
+                    fontSize = 13.sp,
+                    color = Color(0xFFC41036),
+                    modifier = Modifier
+                        .clickable(enabled = !isBusy) { showDealPicker = true }
+                        .padding(vertical = 6.dp)
+                )
                 Text(
                     text = if (banner.isActive) "Hide" else "Show",
                     fontSize = 13.sp,
@@ -2132,6 +2175,69 @@ private fun BannerAdminRow(
             }
         }
     }
+
+    if (showDealPicker) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showDealPicker = false },
+            title = { Text("Link a deal") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(280.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    val options = listOf(DropdownOption("", "No deal")) +
+                        deals.map { DropdownOption(it.id, it.title.ifBlank { "Untitled deal" }) }
+                    options.forEach { option ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !isBusy) {
+                                    scope.launch {
+                                        isBusy = true
+                                        errorMessage = null
+                                        try {
+                                            setBannerDeal(adminUid, banner.id, option.id)
+                                            showDealPicker = false
+                                            onChanged()
+                                        } catch (e: Exception) {
+                                            errorMessage = e.message ?: "Could not link the deal."
+                                        } finally {
+                                            isBusy = false
+                                        }
+                                    }
+                                }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (option.id == banner.dealId) "● " else "○ ",
+                                fontSize = 13.sp,
+                                color = Color(0xFFC41036)
+                            )
+                            Text(
+                                text = option.name,
+                                fontSize = 14.sp,
+                                color = Color(0xFF111827)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Text(
+                    text = "Close",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFFC41036),
+                    modifier = Modifier
+                        .clickable { showDealPicker = false }
+                        .padding(8.dp)
+                )
+            },
+        )
+    }
 }
 
 @Composable
@@ -2157,7 +2263,8 @@ fun AddAdmin(
                         Color(0xFFC62A4E)
                     )
                 )
-            ),
+            )
+            .safeDrawingPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ){
@@ -2412,7 +2519,8 @@ fun ForgetPasswordProcess(
                         Color(0xFFC62A4E)
                     )
                 )
-            ),
+            )
+            .safeDrawingPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {

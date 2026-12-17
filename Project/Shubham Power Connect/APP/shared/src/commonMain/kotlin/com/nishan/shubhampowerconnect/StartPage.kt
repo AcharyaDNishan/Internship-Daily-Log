@@ -1,5 +1,6 @@
 package com.nishan.shubhampowerconnect
 
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -37,7 +38,9 @@ fun StartPage(
         StartPageBG()
 
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ){

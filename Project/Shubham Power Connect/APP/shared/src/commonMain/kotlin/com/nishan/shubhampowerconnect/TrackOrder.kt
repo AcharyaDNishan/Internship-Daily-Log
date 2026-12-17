@@ -54,6 +54,7 @@ fun TrackOrder(
     modifier: Modifier = Modifier,
     uid: String = "",
     isAdmin: Boolean = false,
+    initialOrderId: String = "",
     back: () -> Unit = {}
 ) {
     var orders by remember(uid, isAdmin) { mutableStateOf<List<Order>>(emptyList()) }
@@ -80,6 +81,13 @@ fun TrackOrder(
             errorMessage = e.message ?: "Could not load orders."
         } finally {
             isLoading = false
+        }
+    }
+
+    // A notification tap asks for one order: open its dialog once it is loaded.
+    LaunchedEffect(orders, initialOrderId) {
+        if (initialOrderId.isNotBlank() && selectedOrder == null) {
+            selectedOrder = orders.firstOrNull { it.id == initialOrderId }
         }
     }
 

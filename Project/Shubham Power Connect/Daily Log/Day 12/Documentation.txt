@@ -1,0 +1,5 @@
+Added a `notifications` table with per-user RLS.
+Added triggers on order status change and low stock to insert notifications.
+Added `list_notifications`, `mark_notification_read` RPCs.
+Added a notification bell + list UI in the app shell.
+Added unread counts and realtime updates for the badge.

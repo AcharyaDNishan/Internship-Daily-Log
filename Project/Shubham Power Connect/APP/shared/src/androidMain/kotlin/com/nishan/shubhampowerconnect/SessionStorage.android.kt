@@ -32,3 +32,8 @@ actual fun rememberSessionStorage(): SessionStorage {
         AndroidSessionStorage(File(context.filesDir, SESSION_FILE))
     }
 }
+
+/** Saved user id for background code such as the push service. Null when signed out. */
+internal fun savedSessionUid(context: Context): String? = runCatching {
+    SessionStore.load(AndroidSessionStorage(File(context.filesDir, SESSION_FILE)))?.uid
+}.getOrNull()

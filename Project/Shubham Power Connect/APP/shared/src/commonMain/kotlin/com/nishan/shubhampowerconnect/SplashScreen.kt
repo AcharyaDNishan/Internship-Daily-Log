@@ -1,5 +1,6 @@
 package com.nishan.shubhampowerconnect
 
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -67,7 +68,8 @@ fun SplashSc(
                         Color(0xFFC62A4E)
                     )
                 )
-            ),
+            )
+            .safeDrawingPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {

@@ -1,5 +1,6 @@
 package com.nishan.shubhampowerconnect
 
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -80,6 +81,7 @@ fun ProfileSet(
                     )
                 )
             )
+            .safeDrawingPadding()
     ) {
         Spacer(Modifier.height(100.dp))
         Box(

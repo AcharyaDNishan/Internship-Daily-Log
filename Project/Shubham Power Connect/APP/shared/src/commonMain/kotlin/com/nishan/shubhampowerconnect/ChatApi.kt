@@ -21,6 +21,8 @@ data class ChatAdmin(
     @SerialName("admin_id") val adminId: String = "",
     @SerialName("representative_name") val representativeName: String = "",
     @SerialName("phone_number") val phoneNumber: String = "",
+    /** Lines of this admin the customer has not read yet. */
+    val unread: Long = 0,
 )
 
 /** One chat of the signed-in user with the other person and its last line. */
@@ -32,6 +34,8 @@ data class ChatConversation(
     @SerialName("partner_phone") val partnerPhone: String = "",
     @SerialName("last_message") val lastMessage: String = "",
     @SerialName("last_message_at") val lastMessageAt: Long = 0,
+    /** Lines of the other person this user has not read yet. */
+    val unread: Long = 0,
 )
 
 /** One line in a chat. */
@@ -125,6 +129,21 @@ suspend fun sendChatMessage(uid: String, conversationId: String, body: String) {
         supabase.postgrest.rpc(
             "send_chat_message",
             ChatSendParams(userId = uid, conversationId = conversationId, body = text),
+        )
+    }
+}
+
+/** Id of the newest chat of [uid], or null when there is none yet. */
+suspend fun latestChatId(uid: String): String? =
+    listChatConversations(uid).firstOrNull()?.conversationId
+
+/** Marks the other person's lines in this chat as read. */
+suspend fun markChatRead(uid: String, conversationId: String) {
+    if (conversationId.isBlank()) return
+    chatCall("Could not update the read marks.") {
+        supabase.postgrest.rpc(
+            "mark_messages_read",
+            ChatConversationParams(userId = uid, conversationId = conversationId),
         )
     }
 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -57,6 +58,7 @@ fun CartScreen(
     phoneNumber: String = "",
     homev: () -> Unit = {},
     profilev: () -> Unit = {},
+    notifications: () -> Unit = {},
     trackorderv: () -> Unit = {}
 ) {
     val items = CartStore.items
@@ -64,10 +66,15 @@ fun CartScreen(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var showCheckoutNotice by remember { mutableStateOf(false) }
+    val unreadNotifications = NotificationStore.unread
     var showLocationValidation by remember { mutableStateOf(false) }
     var placingOrder by remember { mutableStateOf(false) }
     var checkoutError by remember { mutableStateOf<String?>(null) }
     var placedOrder by remember { mutableStateOf<PlacedOrder?>(null) }
+
+    LaunchedEffect(uid) {
+        NotificationStore.refresh(uid)
+    }
 
     // Stop nagging once the customer has picked a usable location.
     LaunchedEffect(delivery.isComplete) {
@@ -79,34 +86,12 @@ fun CartScreen(
     Scaffold(
         modifier = modifier,
         bottomBar = {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .background(Color.White),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                Box(Modifier.clickable(onClick = homev)) {
-                    Text(
-                        "Home",
-                        modifier = Modifier.padding(horizontal = 36.dp, vertical = 10.dp)
-                    )
-                }
-                Box(
-                    Modifier.background(Accent, RoundedCornerShape(35.dp))
-                ) {
-                    Text(
-                        "Cart",
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 36.dp, vertical = 10.dp)
-                    )
-                }
-                Box(Modifier.clickable(onClick = profilev)) {
-                    Text(
-                        "Profile",
-                        modifier = Modifier.padding(horizontal = 36.dp, vertical = 10.dp)
-                    )
-                }
-            }
+            AppBottomBar(
+                selected = BottomTab.CART,
+                onHome = homev,
+                onCart = {},
+                onProfile = profilev,
+            )
         }
     ) { innerPadding ->
         Column(
@@ -117,18 +102,29 @@ fun CartScreen(
                 .padding(horizontal = 16.dp)
         ) {
             Spacer(Modifier.height(16.dp))
-            Text(
-                "My Cart",
-                color = DarkText,
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                if (items.isEmpty()) "No items yet"
-                else "${CartStore.itemCount} item(s) · Rs ${formatPrice(CartStore.subtotal)}",
-                color = MutedText,
-                fontSize = 14.sp
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "My Cart",
+                        color = DarkText,
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        if (items.isEmpty()) "No items yet"
+                        else "${CartStore.itemCount} item(s) · Rs ${formatPrice(CartStore.subtotal)}",
+                        color = MutedText,
+                        fontSize = 14.sp
+                    )
+                }
+                NotificationBell(
+                    unread = unreadNotifications,
+                    onClick = notifications
+                )
+            }
             Spacer(Modifier.height(12.dp))
 
             if (items.isEmpty()) {

@@ -46,3 +46,8 @@ private class IosSessionStorage : SessionStorage {
 
 @Composable
 actual fun rememberSessionStorage(): SessionStorage = remember { IosSessionStorage() }
+
+/** Saved user id for the APNs delegate. Null when signed out. */
+internal fun savedIosSessionUid(): String? = runCatching {
+    SessionStore.load(IosSessionStorage())?.uid
+}.getOrNull()

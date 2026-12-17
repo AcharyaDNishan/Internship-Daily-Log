@@ -1,5 +1,6 @@
 package com.nishan.shubhampowerconnect
 
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,6 +41,7 @@ fun AdminPannel(
     addbrand: () -> Unit = {},
     viewall: () -> Unit = {},
     addbanners: () -> Unit = {},
+    managedeals: () -> Unit = {},
     createadmin: () -> Unit = {},
     forgetpassword: () -> Unit = {},
     viewcompany: () -> Unit = {},
@@ -58,6 +60,7 @@ fun AdminPannel(
                     )
                 )
             )
+            .safeDrawingPadding()
             .verticalScroll(rememberScrollState())
             .padding(vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -186,6 +189,29 @@ fun AdminPannel(
         }
         Spacer(modifier = Modifier.height(35.dp))
         Button(
+            onClick = managedeals,
+            shape = RoundedCornerShape(0.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFFC41036)
+            ),
+            modifier = Modifier
+                .width(275.dp)
+                .height(50.dp)
+                .border(
+                    width = 2.dp,
+                    color = Color.White,
+                    shape = RoundedCornerShape(0.dp)
+                )
+        ){
+            Text(
+                text = "Manage Deals",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color=Color.White
+            )
+        }
+        Spacer(modifier = Modifier.height(35.dp))
+        Button(
             onClick = createadmin,
             shape = RoundedCornerShape(0.dp),
             colors = ButtonDefaults.buttonColors(
@@ -281,7 +307,7 @@ fun AdminPannel(
             onClick = messages,
             shape = RoundedCornerShape(0.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = Color(0xFF93051B)
+                containerColor = Color(0xFFC62A4E)
             ),
             modifier = Modifier
                 .width(275.dp)
@@ -337,7 +363,8 @@ fun AdminAccessDenied(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.White),
+            .background(Color.White)
+            .safeDrawingPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {

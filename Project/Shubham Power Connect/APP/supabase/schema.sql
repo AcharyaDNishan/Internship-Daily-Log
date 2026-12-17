@@ -2060,22 +2060,401 @@ grant execute on function public.is_inside_kathmandu_valley(double precision, do
 grant execute on function public.quote_delivery(double precision, double precision, boolean) to anon, authenticated;
 grant execute on function public.quote_delivery_for_user(text, boolean) to anon, authenticated;
 
--- 14. Promotional banners ------------------------------------------------
+-- 14. Deals and promotional banners ---------------------------------------
 --
--- Banner slides shown on the home screen, each promoting a deal. Only rows
--- with is_active = true are read by customers through list_active_banners;
--- admins manage every row through the checked RPCs below. Images live in the
--- public `banners` bucket.
+-- A deal discounts a set of products (scope PRODUCT) or every product in a
+-- set of categories (scope CATEGORY). The discount is a percent (0-100) or a
+-- flat rupee amount, and it runs between starts_at and ends_at (epoch ms).
+-- Each banner can point to one deal; tapping the banner shows the deal items.
+-- Only rows with is_active = true are read by customers. Admins manage every
+-- row through the checked RPCs below. Banner images live in the public
+-- `banners` bucket.
+
+create table if not exists public.deals (
+    id text primary key default gen_random_uuid()::text,
+    title text not null default '',
+    scope text not null default 'PRODUCT' check (scope in ('PRODUCT', 'CATEGORY')),
+    discount_type text not null default 'PERCENT' check (discount_type in ('PERCENT', 'FLAT')),
+    discount_value numeric not null default 0,
+    starts_at bigint not null default 0,
+    ends_at bigint not null default 0,
+    is_active boolean not null default true,
+    created_at bigint not null default (extract(epoch from now()) * 1000)::bigint
+);
+
+create index if not exists deals_active_idx
+    on public.deals (is_active, starts_at, ends_at);
+
+alter table public.deals enable row level security;
+revoke all on table public.deals from anon, authenticated;
+
+create table if not exists public.deal_products (
+    deal_id text not null references public.deals (id) on delete cascade,
+    product_id text not null references public.products (id) on delete cascade,
+    primary key (deal_id, product_id)
+);
+
+create index if not exists deal_products_product_idx on public.deal_products (product_id);
+
+alter table public.deal_products enable row level security;
+revoke all on table public.deal_products from anon, authenticated;
+
+create table if not exists public.deal_categories (
+    deal_id text not null references public.deals (id) on delete cascade,
+    category_id text not null references public.categories (id) on delete cascade,
+    primary key (deal_id, category_id)
+);
+
+create index if not exists deal_categories_category_idx on public.deal_categories (category_id);
+
+alter table public.deal_categories enable row level security;
+revoke all on table public.deal_categories from anon, authenticated;
+
+-- Deals that are switched on and running right now. The view is owned by the
+-- table owner, so it can read the revoked `deals` table; only the running
+-- rows are exposed.
+create or replace view public.active_deals as
+select d.id, d.title, d.scope, d.discount_type, d.discount_value,
+       d.starts_at, d.ends_at, d.is_active, d.created_at
+from public.deals d
+where d.is_active
+  and d.starts_at <= (extract(epoch from now()) * 1000)::bigint
+  and d.ends_at >= (extract(epoch from now()) * 1000)::bigint;
+
+grant select on table public.active_deals to anon, authenticated;
+
+create or replace function public.list_active_deals()
+returns table (
+    id text,
+    title text,
+    scope text,
+    discount_type text,
+    discount_value numeric,
+    starts_at bigint,
+    ends_at bigint,
+    is_active boolean,
+    created_at bigint
+)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+    select d.id, d.title, d.scope, d.discount_type, d.discount_value,
+           d.starts_at, d.ends_at, d.is_active, d.created_at
+    from public.active_deals d
+    order by d.created_at desc;
+$$;
+
+-- Price of one product after the best running deal is applied. The best deal
+-- is the one that gives the lowest final price. When no deal covers the
+-- product, the final price equals the base price and the deal fields are
+-- blank.
+create or replace function public.get_product_price(p_product_id text)
+returns table (
+    product_id text,
+    base_price numeric,
+    final_price numeric,
+    deal_id text,
+    deal_title text,
+    discount_type text,
+    discount_value numeric
+)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+    select p.id,
+           p.price,
+           coalesce(b.best_price, p.price),
+           coalesce(b.deal_id, ''),
+           coalesce(b.deal_title, ''),
+           coalesce(b.discount_type, ''),
+           coalesce(b.discount_value, 0)
+    from public.products p
+    left join lateral (
+        select d.id as deal_id,
+               d.title as deal_title,
+               d.discount_type,
+               d.discount_value,
+               greatest(
+                   0,
+                   round(
+                       case
+                           when d.discount_type = 'PERCENT'
+                               then p.price * (1 - d.discount_value / 100)
+                           else p.price - d.discount_value
+                       end,
+                       2
+                   )
+               ) as best_price
+        from public.active_deals d
+        where (d.scope = 'PRODUCT' and exists (
+                   select 1 from public.deal_products dp
+                   where dp.deal_id = d.id and dp.product_id = p.id
+               ))
+           or (d.scope = 'CATEGORY' and exists (
+                   select 1 from public.deal_categories dc
+                   where dc.deal_id = d.id and dc.category_id = p.category_id
+               ))
+        order by best_price asc, d.created_at desc
+        limit 1
+    ) b on true
+    where p.id = p_product_id;
+$$;
+
+create or replace function public.get_deal(p_deal_id text)
+returns table (
+    id text,
+    title text,
+    scope text,
+    discount_type text,
+    discount_value numeric,
+    starts_at bigint,
+    ends_at bigint,
+    is_active boolean,
+    created_at bigint
+)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+    select d.id, d.title, d.scope, d.discount_type, d.discount_value,
+           d.starts_at, d.ends_at, d.is_active, d.created_at
+    from public.deals d
+    where d.id = p_deal_id;
+$$;
+
+create or replace function public.list_all_deals(p_admin_id text)
+returns table (
+    id text,
+    title text,
+    scope text,
+    discount_type text,
+    discount_value numeric,
+    starts_at bigint,
+    ends_at bigint,
+    is_active boolean,
+    created_at bigint
+)
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    perform public.assert_admin(p_admin_id);
+
+    return query
+        select d.id, d.title, d.scope, d.discount_type, d.discount_value,
+               d.starts_at, d.ends_at, d.is_active, d.created_at
+        from public.deals d
+        order by d.created_at desc;
+end;
+$$;
+
+-- Products that belong to a deal. Same shape as list_products so the client
+-- can reuse the Product model.
+create or replace function public.list_deal_products(p_deal_id text)
+returns table (
+    id text,
+    name text,
+    description text,
+    brand_id text,
+    brand_name text,
+    category_id text,
+    category_name text,
+    grade_id text,
+    grade_name text,
+    price numeric,
+    image_url text,
+    is_active boolean,
+    stock_quantity integer
+)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+    select p.id, p.name, p.description,
+           p.brand_id, b.name,
+           p.category_id, c.name,
+           p.grade_id, g.name,
+           p.price, p.image_url, p.is_active,
+           coalesce(i.stock_quantity, 0)
+    from public.deals d
+    join public.products p
+      on p.is_active
+     and (
+           (d.scope = 'PRODUCT' and exists (
+               select 1 from public.deal_products dp
+               where dp.deal_id = d.id and dp.product_id = p.id
+           ))
+        or (d.scope = 'CATEGORY' and exists (
+               select 1 from public.deal_categories dc
+               where dc.deal_id = d.id and dc.category_id = p.category_id
+           ))
+     )
+    join public.brands b on b.id = p.brand_id
+    join public.categories c on c.id = p.category_id
+    join public.grades g on g.id = p.grade_id
+    left join public.inventory i on i.product_id = p.id
+    where d.id = p_deal_id
+    order by lower(p.name);
+$$;
+
+create or replace function public.create_deal(
+    p_admin_id text,
+    p_title text,
+    p_scope text,
+    p_discount_type text,
+    p_discount_value numeric,
+    p_starts_at bigint,
+    p_ends_at bigint,
+    p_product_ids text[] default array[]::text[],
+    p_category_ids text[] default array[]::text[]
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_title text := trim(coalesce(p_title, ''));
+    v_scope text := upper(trim(coalesce(p_scope, '')));
+    v_type text := upper(trim(coalesce(p_discount_type, '')));
+    v_value numeric := coalesce(p_discount_value, 0);
+    v_starts bigint := coalesce(p_starts_at, 0);
+    v_ends bigint := coalesce(p_ends_at, 0);
+    v_deal_id text;
+begin
+    perform public.assert_admin(p_admin_id);
+
+    if v_title = '' then
+        raise exception 'Enter a deal title.';
+    end if;
+
+    if v_scope not in ('PRODUCT', 'CATEGORY') then
+        raise exception 'Deal scope must be PRODUCT or CATEGORY.';
+    end if;
+
+    if v_type not in ('PERCENT', 'FLAT') then
+        raise exception 'Discount type must be PERCENT or FLAT.';
+    end if;
+
+    if v_value <= 0 then
+        raise exception 'Discount value must be greater than zero.';
+    end if;
+
+    if v_type = 'PERCENT' and v_value > 100 then
+        raise exception 'Percent discount cannot be more than 100.';
+    end if;
+
+    if v_starts <= 0 or v_ends <= 0 then
+        raise exception 'Choose a start date and an end date for the deal.';
+    end if;
+
+    if v_ends <= v_starts then
+        raise exception 'The end date must be after the start date.';
+    end if;
+
+    if v_scope = 'PRODUCT' and coalesce(array_length(p_product_ids, 1), 0) = 0 then
+        raise exception 'Choose at least one product for the deal.';
+    end if;
+
+    if v_scope = 'CATEGORY' and coalesce(array_length(p_category_ids, 1), 0) = 0 then
+        raise exception 'Choose at least one category for the deal.';
+    end if;
+
+    insert into public.deals (
+        title, scope, discount_type, discount_value, starts_at, ends_at
+    )
+    values (
+        v_title, v_scope, v_type, v_value, v_starts, v_ends
+    )
+    returning id into v_deal_id;
+
+    if v_scope = 'PRODUCT' then
+        insert into public.deal_products (deal_id, product_id)
+        select distinct v_deal_id, trim(pid)
+        from unnest(p_product_ids) as pid
+        where coalesce(trim(pid), '') <> ''
+          and exists (select 1 from public.products p where p.id = trim(pid))
+        on conflict do nothing;
+    else
+        insert into public.deal_categories (deal_id, category_id)
+        select distinct v_deal_id, trim(cid)
+        from unnest(p_category_ids) as cid
+        where coalesce(trim(cid), '') <> ''
+          and exists (select 1 from public.categories c where c.id = trim(cid))
+        on conflict do nothing;
+    end if;
+end;
+$$;
+
+create or replace function public.set_deal_active(
+    p_admin_id text,
+    p_id text,
+    p_is_active boolean
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    perform public.assert_admin(p_admin_id);
+
+    update public.deals
+       set is_active = coalesce(p_is_active, false)
+     where id = p_id;
+
+    if not found then
+        raise exception 'Deal not found.';
+    end if;
+end;
+$$;
+
+create or replace function public.delete_deal(
+    p_admin_id text,
+    p_id text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    perform public.assert_admin(p_admin_id);
+
+    -- Banners keep working after their deal is gone, just without a link.
+    update public.promotional_banners
+       set deal_id = ''
+     where deal_id = p_id;
+
+    delete from public.deals where id = p_id;
+
+    if not found then
+        raise exception 'Deal not found.';
+    end if;
+end;
+$$;
 
 create table if not exists public.promotional_banners (
     id text primary key default gen_random_uuid()::text,
     title text not null default '',
     subtitle text not null default '',
     image_url text not null default '',
+    deal_id text not null default '',
     is_active boolean not null default true,
     sort_order integer not null default 0,
     created_at bigint not null default (extract(epoch from now()) * 1000)::bigint
 );
+
+-- The table may already exist from an earlier run, so add deal_id here too.
+alter table public.promotional_banners add column if not exists deal_id text not null default '';
 
 create index if not exists promotional_banners_active_idx
     on public.promotional_banners (is_active, sort_order, created_at desc);
@@ -2083,12 +2462,19 @@ create index if not exists promotional_banners_active_idx
 alter table public.promotional_banners enable row level security;
 revoke all on table public.promotional_banners from anon, authenticated;
 
-create or replace function public.list_active_banners()
+-- Return shapes gained deal_id, so drop the old signatures before recreating.
+drop function if exists public.list_active_banners();
+drop function if exists public.list_all_banners(text);
+drop function if exists public.create_banner(text, text, text, text, integer, boolean);
+drop function if exists public.create_banner(text, text, text, text, integer, boolean, text);
+
+create function public.list_active_banners()
 returns table (
     id text,
     title text,
     subtitle text,
     image_url text,
+    deal_id text,
     sort_order integer
 )
 language sql
@@ -2096,18 +2482,19 @@ stable
 security definer
 set search_path = public, pg_temp
 as $$
-    select b.id, b.title, b.subtitle, b.image_url, b.sort_order
+    select b.id, b.title, b.subtitle, b.image_url, b.deal_id, b.sort_order
     from public.promotional_banners b
     where b.is_active
     order by b.sort_order asc, b.created_at desc;
 $$;
 
-create or replace function public.list_all_banners(p_admin_id text)
+create function public.list_all_banners(p_admin_id text)
 returns table (
     id text,
     title text,
     subtitle text,
     image_url text,
+    deal_id text,
     is_active boolean,
     sort_order integer,
     created_at bigint
@@ -2121,25 +2508,29 @@ begin
     perform public.assert_admin(p_admin_id);
 
     return query
-        select b.id, b.title, b.subtitle, b.image_url, b.is_active, b.sort_order, b.created_at
+        select b.id, b.title, b.subtitle, b.image_url, b.deal_id,
+               b.is_active, b.sort_order, b.created_at
         from public.promotional_banners b
         order by b.sort_order asc, b.created_at desc;
 end;
 $$;
 
-create or replace function public.create_banner(
+create function public.create_banner(
     p_admin_id text,
     p_title text,
     p_subtitle text,
     p_image_url text,
     p_sort_order integer default 0,
-    p_is_active boolean default true
+    p_is_active boolean default true,
+    p_deal_id text default ''
 )
 returns void
 language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+    v_deal_id text := trim(coalesce(p_deal_id, ''));
 begin
     perform public.assert_admin(p_admin_id);
 
@@ -2147,16 +2538,50 @@ begin
         raise exception 'Add a banner image.';
     end if;
 
+    if v_deal_id <> '' and not exists (select 1 from public.deals d where d.id = v_deal_id) then
+        raise exception 'Deal not found.';
+    end if;
+
     insert into public.promotional_banners (
-        title, subtitle, image_url, is_active, sort_order
+        title, subtitle, image_url, deal_id, is_active, sort_order
     )
     values (
         trim(coalesce(p_title, '')),
         trim(coalesce(p_subtitle, '')),
         trim(p_image_url),
+        v_deal_id,
         coalesce(p_is_active, true),
         coalesce(p_sort_order, 0)
     );
+end;
+$$;
+
+create or replace function public.set_banner_deal(
+    p_admin_id text,
+    p_id text,
+    p_deal_id text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_deal_id text := trim(coalesce(p_deal_id, ''));
+begin
+    perform public.assert_admin(p_admin_id);
+
+    if v_deal_id <> '' and not exists (select 1 from public.deals d where d.id = v_deal_id) then
+        raise exception 'Deal not found.';
+    end if;
+
+    update public.promotional_banners
+       set deal_id = v_deal_id
+     where id = p_id;
+
+    if not found then
+        raise exception 'Banner not found.';
+    end if;
 end;
 $$;
 
@@ -2227,9 +2652,18 @@ create policy "Banner images can be replaced"
     with check (bucket_id = 'banners');
 
 
+grant execute on function public.list_active_deals() to anon, authenticated;
+grant execute on function public.get_product_price(text) to anon, authenticated;
+grant execute on function public.get_deal(text) to anon, authenticated;
+grant execute on function public.list_all_deals(text) to anon, authenticated;
+grant execute on function public.list_deal_products(text) to anon, authenticated;
+grant execute on function public.create_deal(text, text, text, text, numeric, bigint, bigint, text[], text[]) to anon, authenticated;
+grant execute on function public.set_deal_active(text, text, boolean) to anon, authenticated;
+grant execute on function public.delete_deal(text, text) to anon, authenticated;
 grant execute on function public.list_active_banners() to anon, authenticated;
 grant execute on function public.list_all_banners(text) to anon, authenticated;
-grant execute on function public.create_banner(text, text, text, text, integer, boolean) to anon, authenticated;
+grant execute on function public.create_banner(text, text, text, text, integer, boolean, text) to anon, authenticated;
+grant execute on function public.set_banner_deal(text, text, text) to anon, authenticated;
 grant execute on function public.set_banner_active(text, text, boolean) to anon, authenticated;
 grant execute on function public.delete_banner(text, text) to anon, authenticated;
 
@@ -2754,9 +3188,11 @@ alter table public.messages enable row level security;
 revoke all on table public.conversations from anon, authenticated;
 revoke all on table public.messages from anon, authenticated;
 
--- Customer side: the admins a customer may start a chat with.
+-- Customer side: the admins a customer may start a chat with, with the
+-- number of lines of that admin the customer has not read yet.
+drop function if exists public.chat_admins(text);
 create or replace function public.chat_admins(p_user_id text)
-returns table (admin_id text, representative_name text, phone_number text)
+returns table (admin_id text, representative_name text, phone_number text, unread bigint)
 language plpgsql
 stable
 security definer
@@ -2768,7 +3204,16 @@ begin
     end if;
 
     return query
-    select u.id, u.representative_name, u.phone_number
+    select u.id,
+           u.representative_name,
+           u.phone_number,
+           (select count(*)
+            from public.messages m
+            join public.conversations c on c.id = m.conversation_id
+            where c.customer_id = p_user_id
+              and c.admin_id = u.id
+              and m.sender_id <> p_user_id
+              and m.read_at = 0)
     from public.users u
     where u.role = 'ADMIN'
       and u.account_status = 'ACTIVE'
@@ -2836,6 +3281,7 @@ end;
 $$;
 
 -- Every chat of the caller with the other person's name and the last line.
+drop function if exists public.chat_conversations(text);
 create or replace function public.chat_conversations(p_user_id text)
 returns table (
     conversation_id uuid,
@@ -2843,7 +3289,8 @@ returns table (
     partner_name text,
     partner_phone text,
     last_message text,
-    last_message_at bigint
+    last_message_at bigint,
+    unread bigint
 )
 language plpgsql
 stable
@@ -2857,7 +3304,8 @@ begin
            p.representative_name,
            p.phone_number,
            coalesce(m.body, ''),
-           c.last_message_at
+           c.last_message_at,
+           coalesce(u.n, 0)
     from public.conversations c
     join public.users p
       on p.id = case when c.customer_id = p_user_id then c.admin_id else c.customer_id end
@@ -2868,6 +3316,13 @@ begin
         order by ms.created_at desc
         limit 1
     ) m on true
+    left join lateral (
+        select count(*) as n
+        from public.messages ms
+        where ms.conversation_id = c.id
+          and ms.sender_id <> p_user_id
+          and ms.read_at = 0
+    ) u on true
     where c.customer_id = p_user_id or c.admin_id = p_user_id
     order by c.last_message_at desc;
 end;
@@ -3132,3 +3587,465 @@ $$;
 
 grant execute on function public.get_payment_qr() to anon, authenticated;
 grant execute on function public.set_payment_qr(text, text) to anon, authenticated;
+
+-- 19. Notifications -------------------------------------------------------
+--
+-- One row is one message for one user. The table is closed to clients (RLS
+-- on, no policy, no direct grants), so a client can only reach its own rows
+-- through the functions below, which take the user id and filter on it.
+-- There is no Supabase Auth in this app, so there is no auth.uid() to build
+-- a row policy on; the per-user check is done inside each function.
+
+create table if not exists public.notifications (
+    id uuid primary key default gen_random_uuid(),
+    user_id text not null references public.users (id) on delete cascade,
+    title text not null default '',
+    body text not null default '',
+    kind text not null default 'GENERAL',
+    order_id text not null default '',
+    conversation_id text not null default '',
+    is_read boolean not null default false,
+    created_at bigint not null default (extract(epoch from now()) * 1000)::bigint
+);
+
+alter table public.notifications
+    add column if not exists conversation_id text not null default '';
+
+create index if not exists notifications_user_idx
+    on public.notifications (user_id, created_at desc);
+create index if not exists notifications_unread_idx
+    on public.notifications (user_id) where is_read = false;
+
+alter table public.notifications enable row level security;
+revoke all on table public.notifications from anon, authenticated;
+
+-- One user's notifications, newest first. Only rows of p_user_id come back.
+drop function if exists public.list_notifications(text);
+create or replace function public.list_notifications(p_user_id text)
+returns table (
+    id uuid,
+    title text,
+    body text,
+    kind text,
+    order_id text,
+    conversation_id text,
+    is_read boolean,
+    created_at bigint
+)
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    if not exists (select 1 from public.users u where u.id = p_user_id) then
+        raise exception 'Sign in again to see your notifications.';
+    end if;
+
+    return query
+    select n.id, n.title, n.body, n.kind, n.order_id, n.conversation_id, n.is_read, n.created_at
+    from public.notifications n
+    where n.user_id = p_user_id
+    order by n.created_at desc
+    limit 100;
+end;
+$$;
+
+-- Marks one notification as read, or all of them when p_notification_id is
+-- null. Returns the number of rows changed.
+create or replace function public.mark_notifications_read(
+    p_user_id text,
+    p_notification_id uuid default null
+)
+returns integer
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_count integer;
+begin
+    update public.notifications n
+    set is_read = true
+    where n.user_id = p_user_id
+      and n.is_read = false
+      and (p_notification_id is null or n.id = p_notification_id);
+
+    get diagnostics v_count = row_count;
+    return v_count;
+end;
+$$;
+
+create or replace function public.unread_notification_count(p_user_id text)
+returns bigint
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+    select count(*)
+    from public.notifications n
+    where n.user_id = p_user_id
+      and n.is_read = false;
+$$;
+
+-- Admin side: send one notification to one user.
+create or replace function public.send_notification(
+    p_admin_id text,
+    p_user_id text,
+    p_title text,
+    p_body text,
+    p_kind text default 'GENERAL',
+    p_order_id text default ''
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_id uuid;
+begin
+    perform public.assert_admin(p_admin_id);
+
+    if not exists (select 1 from public.users u where u.id = p_user_id) then
+        raise exception 'That user does not exist.';
+    end if;
+
+    if trim(coalesce(p_title, '')) = '' and trim(coalesce(p_body, '')) = '' then
+        raise exception 'Write a title or a message.';
+    end if;
+
+    insert into public.notifications (user_id, title, body, kind, order_id)
+    values (
+        p_user_id,
+        trim(coalesce(p_title, '')),
+        trim(coalesce(p_body, '')),
+        upper(trim(coalesce(p_kind, 'GENERAL'))),
+        trim(coalesce(p_order_id, ''))
+    )
+    returning id into v_id;
+
+    return v_id;
+end;
+$$;
+
+grant execute on function public.list_notifications(text) to anon, authenticated;
+grant execute on function public.mark_notifications_read(text, uuid) to anon, authenticated;
+grant execute on function public.unread_notification_count(text) to anon, authenticated;
+grant execute on function public.send_notification(text, text, text, text, text, text) to anon, authenticated;
+
+-- Marks one notification as read. Returns true when the row belongs to this
+-- user and is read now, and false when this user has no such notification.
+create or replace function public.mark_notification_read(
+    p_user_id text,
+    p_notification_id uuid
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_changed integer;
+begin
+    update public.notifications n
+       set is_read = true
+     where n.user_id = p_user_id
+       and n.id = p_notification_id;
+
+    get diagnostics v_changed = row_count;
+    return v_changed > 0;
+end;
+$$;
+
+grant execute on function public.mark_notification_read(text, uuid) to anon, authenticated;
+
+-- 20. Notification triggers -----------------------------------------------
+-- Rows are added by the database itself, so the admin and the customer get
+-- news without the app calling send_notification. Both functions are security
+-- definer because clients cannot insert into public.notifications.
+
+-- One notification for the owner each time an order changes status.
+create or replace function public.notify_order_status_change()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_body text;
+begin
+    if new.status is not distinct from old.status then
+        return new;
+    end if;
+
+    v_body := case new.status
+        when 'ORDER_RECEIVED' then 'Your order was received.'
+        when 'PAYMENT_PENDING' then 'Payment is pending. Open the order to see the QR code.'
+        when 'PACKING' then 'Your order is being packed.'
+        when 'ON_DELIVERY_ROUTE' then 'Your order is on the way.'
+        when 'DELIVERED' then 'Your order was delivered. Please confirm it.'
+        when 'COMPLETED' then 'Your order is complete. Thank you.'
+        else 'Your order status is now ' || new.status || '.'
+    end;
+
+    insert into public.notifications (user_id, title, body, kind, order_id)
+    values (
+        new.user_id,
+        'Order ' || new.order_number,
+        v_body,
+        'ORDER',
+        new.id
+    );
+
+    return new;
+end;
+$$;
+
+drop trigger if exists orders_notify_status on public.orders;
+create trigger orders_notify_status
+    after update of status on public.orders
+    for each row
+    execute function public.notify_order_status_change();
+
+-- One notification for the other person each time a chat message arrives.
+create or replace function public.notify_chat_message()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_recipient text;
+    v_sender_name text;
+    v_body text;
+begin
+    select case when c.customer_id = new.sender_id then c.admin_id else c.customer_id end
+      into v_recipient
+      from public.conversations c
+     where c.id = new.conversation_id;
+
+    if v_recipient is null or v_recipient = new.sender_id then
+        return new;
+    end if;
+
+    select coalesce(
+        nullif(trim(u.representative_name), ''),
+        nullif(trim(u.phone_number), ''),
+        'User'
+    )
+      into v_sender_name
+      from public.users u
+     where u.id = new.sender_id;
+
+    v_body := left(trim(coalesce(new.body, '')), 200);
+    if v_body = '' then
+        v_body := 'You have a new message.';
+    end if;
+
+    insert into public.notifications (user_id, title, body, kind, conversation_id)
+    values (
+        v_recipient,
+        'New message from ' || coalesce(v_sender_name, 'User'),
+        v_body,
+        'CHAT',
+        new.conversation_id::text
+    );
+
+    return new;
+end;
+$$;
+
+drop trigger if exists messages_notify_recipient on public.messages;
+create trigger messages_notify_recipient
+    after insert on public.messages
+    for each row
+    execute function public.notify_chat_message();
+
+-- Low stock: tell every active admin when a product first drops to 5 or less.
+-- The trigger fires on the crossing only, so the same low amount does not send
+-- a new message on every change.
+create or replace function public.notify_low_stock()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_name text;
+    v_admin record;
+begin
+    if new.stock_quantity > 5 then
+        return new;
+    end if;
+    if tg_op = 'UPDATE' and old.stock_quantity <= 5 then
+        return new;
+    end if;
+
+    select p.name into v_name
+      from public.products p
+     where p.id = new.product_id;
+
+    for v_admin in
+        select u.id
+          from public.users u
+         where u.role = 'ADMIN'
+           and u.account_status = 'ACTIVE'
+    loop
+        insert into public.notifications (user_id, title, body, kind)
+        values (
+            v_admin.id,
+            'Low stock',
+            coalesce(v_name, new.product_id) || ' has ' || new.stock_quantity || ' left in stock.',
+            'STOCK'
+        );
+    end loop;
+
+    return new;
+end;
+$$;
+
+drop trigger if exists inventory_notify_low_stock on public.inventory;
+create trigger inventory_notify_low_stock
+    after insert or update of stock_quantity on public.inventory
+    for each row
+    execute function public.notify_low_stock();
+
+-- Live badge push
+--
+-- The notifications table stays closed to clients, so a trigger sends each new
+-- row to the Realtime channel named after its user. Only that user knows the
+-- user id, so only that user follows the channel. The app still reads the
+-- count through unread_notification_count.
+create or replace function public.broadcast_notification()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    perform realtime.send(
+        jsonb_build_object(
+            'id', new.id,
+            'title', new.title,
+            'body', new.body,
+            'kind', new.kind,
+            'order_id', new.order_id,
+            'conversation_id', new.conversation_id,
+            'is_read', new.is_read,
+            'created_at', new.created_at
+        ),
+        'new_notification',
+        'notify:' || new.user_id,
+        false
+    );
+    return null;
+end;
+$$;
+
+drop trigger if exists notifications_broadcast on public.notifications;
+create trigger notifications_broadcast
+after insert on public.notifications
+for each row execute function public.broadcast_notification();
+
+-- 21. Push tokens ---------------------------------------------------------
+--
+-- One row is one platform for one user. Android devices register a Firebase
+-- Cloud Messaging (FCM) token, iOS devices register an Apple Push
+-- Notification service (APNs) token. The key is (user_id, platform). The
+-- table stays closed to clients, so the app writes and removes its own tokens
+-- only through the functions below, which take the user id and filter on it.
+
+create table if not exists public.device_tokens (
+    user_id text not null references public.users (id) on delete cascade,
+    platform text not null check (platform in ('ANDROID', 'IOS')),
+    token text not null,
+    updated_at bigint not null default (extract(epoch from now()) * 1000)::bigint,
+    primary key (user_id, platform)
+);
+
+-- Move a table from the earlier shape (id primary key) to the key
+-- (user_id, platform).
+do $$
+begin
+    if exists (
+        select 1 from information_schema.columns
+        where table_schema = 'public'
+          and table_name = 'device_tokens'
+          and column_name = 'id'
+    ) then
+        alter table public.device_tokens drop constraint if exists device_tokens_pkey;
+        alter table public.device_tokens drop column if exists id;
+        alter table public.device_tokens add primary key (user_id, platform);
+    end if;
+end;
+$$;
+
+create unique index if not exists device_tokens_platform_token_key
+    on public.device_tokens (platform, token);
+
+alter table public.device_tokens enable row level security;
+revoke all on table public.device_tokens from anon, authenticated;
+
+-- Saves a device token for one user and platform. A token that belongs to an
+-- earlier user moves to the new user, because one device has only one
+-- signed-in user at a time.
+create or replace function public.register_device_token(
+    p_user_id text,
+    p_platform text,
+    p_token text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_platform text := upper(trim(coalesce(p_platform, '')));
+    v_token text := trim(coalesce(p_token, ''));
+begin
+    if not exists (select 1 from public.users u where u.id = p_user_id) then
+        raise exception 'Sign in again to register this device.';
+    end if;
+
+    if v_platform not in ('ANDROID', 'IOS') then
+        raise exception 'Unknown device platform.';
+    end if;
+
+    if v_token = '' then
+        raise exception 'Missing device token.';
+    end if;
+
+    delete from public.device_tokens d
+    where d.platform = v_platform
+      and d.token = v_token
+      and d.user_id <> p_user_id;
+
+    insert into public.device_tokens (user_id, platform, token, updated_at)
+    values (p_user_id, v_platform, v_token, (extract(epoch from now()) * 1000)::bigint)
+    on conflict (user_id, platform) do update
+        set token = excluded.token,
+            updated_at = excluded.updated_at;
+end;
+$$;
+
+-- Removes a device token of p_user_id, e.g. when the user turns push off.
+create or replace function public.unregister_device_token(
+    p_user_id text,
+    p_token text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    delete from public.device_tokens d
+    where d.user_id = p_user_id
+      and d.token = trim(coalesce(p_token, ''));
+end;
+$$;
+
+grant execute on function public.register_device_token(text, text, text) to anon, authenticated;
+grant execute on function public.unregister_device_token(text, text) to anon, authenticated;

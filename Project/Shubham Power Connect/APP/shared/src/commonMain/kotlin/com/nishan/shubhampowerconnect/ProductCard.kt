@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -143,52 +144,71 @@ fun ProductCard(
         modifier = modifier,
     ) {
         Column {
-            RemoteImage(
-                url = product.imageUrl,
-                contentDescription = product.name,
+            // Image with a translucent glass panel over it for name and price.
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(120.dp)
+                    .height(140.dp)
                     .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)),
-            )
-            Column(Modifier.padding(8.dp)) {
-                Text(
-                    text = product.name,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF111827),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+            ) {
+                RemoteImage(
+                    url = product.imageUrl,
+                    contentDescription = product.name,
+                    modifier = Modifier.fillMaxSize(),
                 )
-                if (product.brandName.isNotBlank()) {
-                    Spacer(Modifier.height(2.dp))
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(8.dp),
+                ) {
                     Text(
-                        text = product.brandName,
-                        fontSize = 11.sp,
-                        color = Color.Gray,
-                        maxLines = 1,
+                        text = product.name,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF111827),
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (product.brandName.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = product.brandName,
+                            fontSize = 10.sp,
+                            color = Color(0xFF374151),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Rs ${formatPrice(product.price)}",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF93051B),
+                        )
+                        Text(
+                            text = if (inStock) {
+                                "In stock: ${product.stockQuantity}"
+                            } else {
+                                "Out of stock"
+                            },
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (inStock) Color(0xFF1B5E20) else Color(0xFFC01C28),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "Rs ${formatPrice(product.price)}",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF93051B),
-                )
-                Text(
-                    text = if (inStock) {
-                        "In stock: ${product.stockQuantity}"
-                    } else {
-                        "Out of stock"
-                    },
-                    fontSize = 11.sp,
-                    color = if (inStock) Color(0xFF2E7D32) else Color(0xFFC01C28),
-                )
-                Spacer(Modifier.height(6.dp))
-
-                // Buy straight from the tile: pick the units, then add once.
+            }
+            Column(Modifier.padding(8.dp)) {
+                // Qty and Add sit below the image.
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,

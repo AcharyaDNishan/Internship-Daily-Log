@@ -17,6 +17,7 @@ data class Banner(
     val title: String = "",
     val subtitle: String = "",
     @SerialName("image_url") val imageUrl: String = "",
+    @SerialName("deal_id") val dealId: String = "",
     @SerialName("is_active") val isActive: Boolean = true,
     @SerialName("sort_order") val sortOrder: Int = 0,
     @SerialName("created_at") val createdAt: Long = 0L,
@@ -39,6 +40,14 @@ private data class CreateBannerParams(
     @SerialName("p_image_url") val imageUrl: String,
     @SerialName("p_sort_order") val sortOrder: Int,
     @SerialName("p_is_active") val isActive: Boolean,
+    @SerialName("p_deal_id") val dealId: String,
+)
+
+@Serializable
+private data class SetBannerDealParams(
+    @SerialName("p_admin_id") val adminId: String,
+    @SerialName("p_id") val id: String,
+    @SerialName("p_deal_id") val dealId: String,
 )
 
 @Serializable
@@ -79,6 +88,7 @@ suspend fun createBanner(
     imageUrl: String,
     sortOrder: Int = 0,
     isActive: Boolean = true,
+    dealId: String = "",
 ) {
     try {
         supabase.postgrest.rpc(
@@ -90,10 +100,22 @@ suspend fun createBanner(
                 imageUrl = imageUrl,
                 sortOrder = sortOrder,
                 isActive = isActive,
+                dealId = dealId,
             ),
         )
     } catch (e: Exception) {
         throw IllegalStateException(readableError(e, "Could not save the banner."))
+    }
+}
+
+suspend fun setBannerDeal(adminUid: String, id: String, dealId: String) {
+    try {
+        supabase.postgrest.rpc(
+            "set_banner_deal",
+            SetBannerDealParams(adminId = adminUid, id = id, dealId = dealId),
+        )
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not link the banner to the deal."))
     }
 }
 

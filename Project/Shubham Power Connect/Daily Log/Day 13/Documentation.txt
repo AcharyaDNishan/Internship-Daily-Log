@@ -1,0 +1,5 @@
+Configured a Push.
+Added a `device_tokens` table keyed by user and platform.
+Register/refresh tokens on login and app start.
+Added an edge function (or Supabase webhook) that sends push on notification insert.
+Handle tap-to-navigate for order and chat notifications.

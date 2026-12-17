@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -36,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -47,7 +49,7 @@ private val Maroon = Color(0xFF93051B)
  * Time under a chat line, in Nepal time: "14:05" for today, "5 Dec 14:05" for
  * older lines.
  */
-private fun chatTimeLabel(epochMillis: Long): String {
+internal fun chatTimeLabel(epochMillis: Long): String {
     if (epochMillis <= 0L) return ""
     val local = epochMillis + ORDER_TIMEZONE_OFFSET_MS
     val minutes = (local % DAY_MILLIS) / 60_000L
@@ -57,11 +59,19 @@ private fun chatTimeLabel(epochMillis: Long): String {
     return if (local / DAY_MILLIS == today) clock else "${formatInvoiceDate(local)} $clock"
 }
 
+/** Read mark after the time: none for a received line, one tick for sent, two for read. */
+private fun readSuffix(isMine: Boolean, readAt: Long): String = when {
+    !isMine -> ""
+    readAt > 0L -> "  \u2713\u2713 read"
+    else -> "  \u2713 sent"
+}
+
 /** One row of the chat list, for either side of the app. */
 private data class ChatListItem(
     val conversationId: String,
     val title: String,
     val subtitle: String,
+    val unread: Long = 0,
 )
 
 /**
@@ -94,6 +104,7 @@ fun ChatHomeScreen(
                         conversationId = chat.conversationId,
                         title = chat.partnerName.takeIf { it.isNotBlank() } ?: chat.partnerPhone,
                         subtitle = chat.lastMessage.ifBlank { "No messages yet." },
+                        unread = chat.unread,
                     )
                 }
             } else {
@@ -102,6 +113,7 @@ fun ChatHomeScreen(
                         conversationId = admin.adminId,
                         title = admin.representativeName.takeIf { it.isNotBlank() } ?: "Admin",
                         subtitle = admin.phoneNumber,
+                        unread = admin.unread,
                     )
                 }
             }
@@ -241,6 +253,20 @@ fun ChatHomeScreen(
                                     strokeWidth = 2.dp,
                                     modifier = Modifier.size(18.dp)
                                 )
+                            } else if (item.unread > 0) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .background(Maroon, CircleShape)
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = if (item.unread > 99) "99+" else item.unread.toString(),
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp
+                                    )
+                                }
                             } else {
                                 Text(
                                     text = if (isAdmin) "Open" else "Chat",
@@ -273,6 +299,8 @@ fun ChatScreen(
     var input by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isSending by remember { mutableStateOf(false) }
+    var isLoading by remember { mutableStateOf(true) }
+    var retryKey by remember { mutableStateOf(0) }
 
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -303,15 +331,26 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(conversationId) {
+    LaunchedEffect(conversationId, retryKey) {
+        isLoading = true
         while (true) {
             try {
-                messages = listChatMessages(uid, conversationId)
+                val fresh = listChatMessages(uid, conversationId)
+                // Tell the server the other person's lines are now on screen,
+                // then reload once so the ticks on my own lines are current.
+                if (fresh.any { it.senderId != uid && it.readAt == 0L }) {
+                    markChatRead(uid, conversationId)
+                    messages = listChatMessages(uid, conversationId)
+                } else {
+                    messages = fresh
+                }
                 errorMessage = null
             } catch (e: Exception) {
                 if (messages.isEmpty()) {
                     errorMessage = e.message ?: "Could not load the messages."
                 }
+            } finally {
+                isLoading = false
             }
             delay(3000)
         }
@@ -351,7 +390,8 @@ fun ChatScreen(
         }
 
         val error = errorMessage
-        if (error != null) {
+        // With lines already on screen, a failed refresh only adds a small note.
+        if (error != null && messages.isNotEmpty()) {
             Text(
                 text = error,
                 color = Color.Red,
@@ -360,6 +400,43 @@ fun ChatScreen(
             )
         }
 
+        if (messages.isEmpty() && isLoading) {
+            // First load: nothing is known yet, so show a spinner.
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = Maroon)
+            }
+            Spacer(Modifier.height(16.dp))
+        } else if (messages.isEmpty() && error != null) {
+            // First load failed: say why, and let the user ask again.
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = error,
+                    color = Color.Red,
+                    fontSize = 14.sp,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Retry",
+                    color = Maroon,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    modifier = Modifier.clickable { retryKey++ }
+                )
+            }
+        } else
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -400,7 +477,7 @@ fun ChatScreen(
                             )
                         }
                         Text(
-                            text = chatTimeLabel(message.createdAt),
+                            text = chatTimeLabel(message.createdAt) + readSuffix(isMine, message.readAt),
                             fontSize = 11.sp,
                             color = Color.Gray,
                             modifier = Modifier.padding(top = 2.dp, start = 4.dp, end = 4.dp)
