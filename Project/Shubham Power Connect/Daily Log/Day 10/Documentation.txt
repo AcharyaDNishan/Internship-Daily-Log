@@ -1,0 +1,6 @@
+Create Admin
+Forget Password Page. Since there is no OTP, I made it so that it is randomly generated 6 digit code that is shown to Admin. I made a Button in Admin Pannel.kt with Forget PAssword Process and make a function in AdminFunction.kt with the function that generates Random and shows it to the Admin. In the forget password window, write “Contact Shubham Power for Password Reset before Proceeding."
+The OTP will only be accepted for 15 mins and will be truly one time.
+Persist tokens in `SessionStorage` (replace the bare session JSON) with refresh on expiry.
+Every Element in Table, no nullable.If the VAT number entered is already used, then the Company name has to be checked to see if it is the same as the Company name of the VAT number or it is not created.
+Company name clickbale in the profile and when clicked shows the user that are representing the company. It should show name and number.Also make it so there is a View Company Button in Admin Panel and then in Admin Function makeit so it lists and there is a button to Black list a Company because they don’t pay tax and such things(we can write reason and instead of the homescreen, it is shown)

@@ -1,5 +1,6 @@
 package com.nishan.shubhampowerconnect
 
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,9 +40,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nishan.shubhampowerconnect.ui.WaveBG
-import dev.gitlive.firebase.Firebase
-import dev.gitlive.firebase.auth.auth
-import dev.gitlive.firebase.firestore.firestore
 import kotlinx.coroutines.launch
 
 @Composable
@@ -49,7 +47,7 @@ fun PassSet(
     modifier: Modifier = Modifier,
     uid: String = "",
     phoneNumber: String = "",
-    profileset: () -> Unit = {}
+    profileset: (SavedSession) -> Unit = {}
 ) {
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
@@ -67,6 +65,7 @@ fun PassSet(
             verticalArrangement = Arrangement.Center,
             modifier = Modifier
                 .fillMaxSize()
+                .safeDrawingPadding()
                 .padding(horizontal = 40.dp)
         ) {
             Spacer(Modifier.size(25.dp))
@@ -157,19 +156,22 @@ fun PassSet(
                             isLoading = true
                             errorMessage = null
                             try {
-                                val auth = Firebase.auth
-                                val finalUid = if (uid.isNotBlank()) uid else (auth.currentUser?.uid ?: "user_default")
-                                val finalPhone = if (phoneNumber.isNotBlank()) phoneNumber else (auth.currentUser?.phoneNumber ?: "")
+                                val finalPhone = phoneNumber
+                                val finalUid = uid.ifBlank { userIdForPhone(finalPhone) }
 
-                                val db = Firebase.firestore
-                                val userMap = mapOf(
-                                    "phoneNumber" to finalPhone,
-                                    "role" to "CUSTOMER",
-                                    "createdAt" to getCurrentTimeMillis(),
-                                    "password" to password
-                                )
-                                db.collection("users").document(finalUid).set(userMap)
-                                profileset()
+                                savePasswordCredentials(finalUid, finalPhone, password)
+                                // The account exists now, so log it in without asking for
+                                // the password again. A failed handshake still lets the
+                                // user in locally and retries on the next login.
+                                val session = runCatching { issueSession(finalPhone, password) }
+                                    .getOrNull()
+                                    ?: SavedSession(
+                                        uid = finalUid,
+                                        phoneNumber = finalPhone,
+                                        role = Roles.CUSTOMER,
+                                        savedAtMillis = getCurrentTimeMillis(),
+                                    )
+                                profileset(session)
                             } catch (e: Exception) {
                                 errorMessage = e.message ?: "Failed to save user data"
                             } finally {

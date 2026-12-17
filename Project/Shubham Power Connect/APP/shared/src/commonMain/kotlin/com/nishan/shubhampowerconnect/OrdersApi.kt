@@ -1,0 +1,353 @@
+package com.nishan.shubhampowerconnect
+
+import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.rpc
+import io.github.jan.supabase.storage.storage
+import io.ktor.http.ContentType
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+/**
+ * The only path an order takes. Admins move it up to DELIVERED; only the
+ * customer can apply COMPLETED, through [completeOrder].
+ */
+val ORDER_STATUSES = listOf(
+    "ORDER_RECEIVED",
+    "PAYMENT_PENDING",
+    "PACKING",
+    "ON_DELIVERY_ROUTE",
+    "DELIVERED",
+    "COMPLETED",
+)
+
+const val COMPLETED_ORDER_STATUS = "COMPLETED"
+const val PAYMENT_PENDING_STATUS = "PAYMENT_PENDING"
+
+/** The single forward step an admin may apply, or null when only the customer can act. */
+fun nextAdminOrderStatus(status: String): String? = when (status) {
+    "ORDER_RECEIVED" -> "PACKING"
+    "PAYMENT_PENDING" -> "PACKING"
+    "PACKING" -> "ON_DELIVERY_ROUTE"
+    "ON_DELIVERY_ROUTE" -> "DELIVERED"
+    else -> null
+}
+
+/**
+ * True while an admin may still ask for payment. The database rejects the
+ * request once the order is delivered or completed.
+ */
+fun canRequestPayment(status: String): Boolean = status in setOf(
+    "ORDER_RECEIVED",
+    "PACKING",
+    "ON_DELIVERY_ROUTE",
+)
+
+/** Human-readable label for a status code. */
+fun orderStatusLabel(status: String): String = when (status) {
+    "ORDER_RECEIVED" -> "Order Received"
+    "PAYMENT_PENDING" -> "Payment Pending"
+    "PACKING" -> "Packing"
+    "ON_DELIVERY_ROUTE" -> "On Delivery Route"
+    "DELIVERED" -> "Delivered"
+    "COMPLETED" -> "Completed"
+    else -> status
+}
+
+/** Nepal is UTC+5:45; order days are filtered in local time. */
+const val ORDER_TIMEZONE_OFFSET_MS = 20_700_000L
+const val DAY_MILLIS = 86_400_000L
+
+/** One customer order, read through `list_my_orders` or `list_orders_for_admin`. */
+@Serializable
+data class Order(
+    val id: String,
+    @SerialName("order_number") val orderNumber: String = "",
+    val status: String = ORDER_STATUSES.first(),
+    val total: Double = 0.0,
+    val summary: String = "",
+    @SerialName("delivery_zone") val deliveryZone: String = "",
+    @SerialName("delivery_address") val deliveryAddress: String = "",
+    @SerialName("delivery_fee") val deliveryFee: Double = 0.0,
+    @SerialName("invoice_url") val invoiceUrl: String = "",
+    @SerialName("bilty_url") val biltyUrl: String = "",
+    @SerialName("ordered_at") val orderedAt: Long = 0L,
+    @SerialName("completed_at") val completedAt: Long? = null,
+    /** Only filled in by the admin list; blank for a customer's own orders. */
+    @SerialName("customer_name") val customerName: String = "",
+    @SerialName("customer_phone") val customerPhone: String = "",
+)
+
+/** One product line of an order, read through `list_order_items`. */
+@Serializable
+data class OrderItem(
+    @SerialName("product_id") val productId: String = "",
+    @SerialName("product_name") val productName: String = "",
+    @SerialName("unit_price") val unitPrice: Double = 0.0,
+    val quantity: Int = 0,
+    @SerialName("line_total") val lineTotal: Double = 0.0,
+)
+
+/** The order row returned by `place_order` once its transaction commits. */
+@Serializable
+data class PlacedOrder(
+    val id: String,
+    @SerialName("order_number") val orderNumber: String = "",
+    val status: String = "ORDER_RECEIVED",
+    val total: Double = 0.0,
+)
+
+/** A product and quantity sent to `place_order`. */
+@Serializable
+data class PlaceOrderItem(
+    @SerialName("product_id") val productId: String,
+    val quantity: Int,
+)
+
+@Serializable
+private data class PlaceOrderParams(
+    @SerialName("p_user_id") val userId: String,
+    @SerialName("p_items") val items: List<PlaceOrderItem>,
+    @SerialName("p_delivery_zone") val deliveryZone: String,
+    @SerialName("p_delivery_address") val deliveryAddress: String,
+    @SerialName("p_delivery_fee") val deliveryFee: Double,
+)
+
+@Serializable
+private data class OrderItemsParams(
+    @SerialName("p_user_id") val userId: String,
+    @SerialName("p_order_id") val orderId: String,
+)
+
+@Serializable
+private data class CompleteOrderParams(
+    @SerialName("p_user_id") val userId: String,
+    @SerialName("p_order_id") val orderId: String,
+)
+
+@Serializable
+private data class MyOrdersParams(
+    @SerialName("p_user_id") val userId: String,
+)
+
+@Serializable
+private data class OrdersForDayParams(
+    @SerialName("p_admin_id") val adminId: String,
+    @SerialName("p_from") val from: Long,
+    @SerialName("p_to") val to: Long,
+)
+
+@Serializable
+private data class AllOrdersParams(
+    @SerialName("p_admin_id") val adminId: String,
+    @SerialName("p_search") val search: String = "",
+)
+
+@Serializable
+private data class UpdateStatusParams(
+    @SerialName("p_admin_id") val adminId: String,
+    @SerialName("p_order_id") val orderId: String,
+    @SerialName("p_status") val status: String,
+)
+
+@Serializable
+private data class SetInvoiceParams(
+    @SerialName("p_admin_id") val adminId: String,
+    @SerialName("p_order_id") val orderId: String,
+    @SerialName("p_invoice_url") val invoiceUrl: String,
+)
+
+@Serializable
+private data class SetPaymentQrParams(
+    @SerialName("p_admin_id") val adminId: String,
+    @SerialName("p_qr_url") val qrUrl: String,
+)
+
+/** The shop's bank QR picture, read through `get_payment_qr`. */
+@Serializable
+data class PaymentQr(@SerialName("qr_url") val qrUrl: String = "")
+
+@Serializable
+private data class SetBiltyParams(
+    @SerialName("p_admin_id") val adminId: String,
+    @SerialName("p_order_id") val orderId: String,
+    @SerialName("p_bilty_url") val biltyUrl: String,
+)
+
+/**
+ * Places an order atomically on the server: stock is reserved, order lines and
+ * the order header are written, and the total is priced server-side. Throws
+ * with the server's message when a product ran out, so the cart can be fixed.
+ */
+suspend fun placeOrder(
+    userId: String,
+    items: List<PlaceOrderItem>,
+    deliveryZone: String,
+    deliveryAddress: String,
+    deliveryFee: Double,
+): PlacedOrder {
+    val placed = try {
+        supabase.postgrest
+            .rpc(
+                "place_order",
+                PlaceOrderParams(
+                    userId = userId,
+                    items = items,
+                    deliveryZone = deliveryZone,
+                    deliveryAddress = deliveryAddress,
+                    deliveryFee = deliveryFee,
+                )
+            )
+            .decodeList<PlacedOrder>()
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not place the order."))
+    }
+    return placed.firstOrNull()
+        ?: throw IllegalStateException("The order could not be created.")
+}
+
+/** Product lines of [orderId], readable by its owner or an admin. */
+suspend fun loadOrderItems(userId: String, orderId: String): List<OrderItem> =
+    try {
+        supabase.postgrest
+            .rpc("list_order_items", OrderItemsParams(userId, orderId))
+            .decodeList<OrderItem>()
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not load the order items."))
+    }
+
+/** Returns [uid]'s own orders, newest first. */
+suspend fun loadMyOrders(uid: String): List<Order> =
+    try {
+        supabase.postgrest
+            .rpc("list_my_orders", MyOrdersParams(userId = uid))
+            .decodeList<Order>()
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not load your orders."))
+    }
+
+/** Returns the unfinished orders placed between [fromMillis] and [toMillis]. */
+suspend fun loadOrdersForDay(adminUid: String, fromMillis: Long, toMillis: Long): List<Order> =
+    try {
+        supabase.postgrest
+            .rpc("list_orders_for_admin", OrdersForDayParams(adminUid, fromMillis, toMillis))
+            .decodeList<Order>()
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not load orders for this day."))
+    }
+
+/** Returns every order for the admin order history, filtered by [search] when it is not blank. */
+suspend fun loadAllOrdersForAdmin(adminUid: String, search: String = ""): List<Order> =
+    try {
+        supabase.postgrest
+            .rpc("list_all_orders_for_admin", AllOrdersParams(adminUid, search))
+            .decodeList<Order>()
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not load the order history."))
+    }
+
+/**
+ * Advances an order by exactly one step. The database rejects skips, backward
+ * moves, and COMPLETED, so the UI cannot grant an admin that power.
+ */
+suspend fun advanceOrderStatus(adminUid: String, orderId: String, status: String) {
+    try {
+        supabase.postgrest.rpc("advance_order_status", UpdateStatusParams(adminUid, orderId, status))
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not update the order status."))
+    }
+}
+
+/** Customer-only: confirms receipt of a DELIVERED order and completes it. */
+suspend fun completeOrder(userId: String, orderId: String) {
+    try {
+        supabase.postgrest.rpc("complete_order", CompleteOrderParams(userId, orderId))
+    } catch (e: Exception) {
+        throw IllegalStateException(
+            readableError(e, "Could not complete the order. It must be delivered first.")
+        )
+    }
+}
+
+suspend fun setOrderInvoice(adminUid: String, orderId: String, invoiceUrl: String) {
+    try {
+        supabase.postgrest.rpc("set_order_invoice", SetInvoiceParams(adminUid, orderId, invoiceUrl))
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not attach the invoice."))
+    }
+}
+
+/** Attaches the transport company's bill (bilty) to an out-of-valley order. */
+suspend fun setOrderBilty(adminUid: String, orderId: String, biltyUrl: String) {
+    try {
+        supabase.postgrest.rpc("set_order_bilty", SetBiltyParams(adminUid, orderId, biltyUrl))
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not attach the bilty."))
+    }
+}
+
+/**
+ * The shop's payment QR picture. An empty string means the admin has not
+ * uploaded one yet, which the screens show as a short note.
+ */
+suspend fun loadPaymentQr(): String =
+    try {
+        supabase.postgrest
+            .rpc("get_payment_qr")
+            .decodeList<PaymentQr>()
+            .firstOrNull()
+            ?.qrUrl
+            .orEmpty()
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not load the payment QR code."))
+    }
+
+/** Admin only: stores the bank QR picture shown to customers who must pay. */
+suspend fun setPaymentQr(adminUid: String, qrUrl: String) {
+    try {
+        supabase.postgrest.rpc("set_payment_qr", SetPaymentQrParams(adminUid, qrUrl))
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not save the payment QR code."))
+    }
+}
+
+/** Uploads the shop's payment QR picture into the public `invoices` bucket. */
+class SupabasePaymentQrUploader {
+    suspend fun uploadPaymentQr(imageBytes: ByteArray): String {
+        val path = "shop/payment_qr_${getCurrentTimeMillis()}.jpg"
+        val bucket = supabase.storage.from(INVOICE_IMAGE_BUCKET)
+        bucket.upload(path, imageBytes) {
+            upsert = true
+            contentType = ContentType.Image.JPEG
+        }
+        return bucket.publicUrl(path)
+    }
+}
+
+/** Uploads invoice and bilty images for [orderId] into the public `invoices` bucket. */
+class SupabaseOrderInvoiceUploader {
+    suspend fun uploadOrderInvoice(orderId: String, imageBytes: ByteArray): String =
+        upload(orderId, "invoice", imageBytes)
+
+    suspend fun uploadOrderBilty(orderId: String, imageBytes: ByteArray): String =
+        upload(orderId, "bilty", imageBytes)
+
+    private suspend fun upload(orderId: String, kind: String, imageBytes: ByteArray): String {
+        val path = "orders/${orderId}_${kind}_${getCurrentTimeMillis()}.jpg"
+        val bucket = supabase.storage.from(INVOICE_IMAGE_BUCKET)
+        bucket.upload(path, imageBytes) {
+            upsert = true
+            contentType = ContentType.Image.JPEG
+        }
+        return bucket.publicUrl(path)
+    }
+}
+
+/** Start of the local (Nepal) day that contains [millis]. */
+fun orderDayStart(millis: Long): Long =
+    (millis + ORDER_TIMEZONE_OFFSET_MS).floorDiv(DAY_MILLIS) * DAY_MILLIS - ORDER_TIMEZONE_OFFSET_MS
+
+/** Formats an epoch-millisecond order timestamp as a local "dd MMM yyyy" date. */
+fun formatOrderDate(epochMillis: Long): String {
+    if (epochMillis <= 0L) return "Date unavailable"
+    return formatInvoiceDate(epochMillis + ORDER_TIMEZONE_OFFSET_MS)
+}

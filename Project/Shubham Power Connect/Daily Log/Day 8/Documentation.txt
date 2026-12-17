@@ -1,0 +1,3 @@
+Dynamic CRUD APIs for Brands, Categories, and Grades through the admin panel.
+Supabase Storage image upload pipelined. 
+Real-time stock sync with inventory tables and also allowing exporting and importing in excel(through the Export and Import button in the View PAge)

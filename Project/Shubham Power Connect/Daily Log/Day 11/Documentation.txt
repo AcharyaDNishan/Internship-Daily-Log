@@ -1,0 +1,9 @@
+Admin-Customer Chat has been implemented
+Multiple Item into Cart at once
+Added RPCs: `get_or_create_conversation`, `send_message`, `list_messages`.
+Replaced the hardocded AdminList.kt
+Enabled Real Time
+Implemented `ChatScreen` message list, input, and timestamps.
+Added read ticks/unread badges driven by the RPCs
+Add empty/loading/error states and a chat entry point for admins.
+

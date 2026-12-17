@@ -1,0 +1,6 @@
+Order History
+Order Managment
+Banner Managment
+Haversine Distance Formula backend engine to compute delivery fees from business headquarters (27.69017327651295, 85.27912908697715) to user delivery address for inside Kathmandu Valley. 
+A Radio Button style for  differentianting out of valley where the transportation fee will be paid to the transport company
+No need to login until logout

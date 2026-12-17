@@ -6,6 +6,7 @@ plugins {
     alias(libs.plugins.androidMultiplatformLibrary)
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
+    alias(libs.plugins.kotlinSerialization)
 }
 
 kotlin {
@@ -44,9 +45,27 @@ kotlin {
         }
     }
     sourceSets {
+        // Kexcel publishes no JS artifact, so shared .xlsx handling lives in this
+        // intermediate source set and is compiled only into the supported targets.
+        val excelMain by creating { dependsOn(commonMain.get()) }
+        androidMain.get().dependsOn(excelMain)
+        jvmMain.get().dependsOn(excelMain)
+        iosMain.get().dependsOn(excelMain)
+
+        excelMain.dependencies {
+            implementation(libs.kexcel)
+        }
         androidMain.dependencies {
             implementation(libs.compose.uiToolingPreview)
             implementation(libs.compose.uiTooling)
+            implementation(libs.ktor.client.okhttp)
+            implementation(libs.firebase.messaging)
+        }
+        jvmMain.dependencies {
+            implementation(libs.ktor.client.okhttp)
+        }
+        iosMain.dependencies {
+            implementation(libs.ktor.client.darwin)
         }
         commonMain.dependencies {
             implementation(libs.compose.runtime)
@@ -56,18 +75,22 @@ kotlin {
             implementation(libs.compose.ui)
             implementation(libs.compose.components.resources)
             implementation(libs.compose.uiToolingPreview)
+            implementation(libs.coil.compose)
+            implementation(libs.coil.network.ktor3)
             implementation(libs.androidx.lifecycle.viewmodelCompose)
             implementation(libs.androidx.lifecycle.runtimeCompose)
             implementation(libs.androidx.navigation.compose)
-            implementation("dev.gitlive:firebase-auth:2.8.0")
-            implementation("dev.gitlive:firebase-firestore:2.8.0")
-            implementation("dev.gitlive:firebase-storage:2.8.0")
+            implementation(libs.kotlinx.serialization.json)
+            implementation(libs.supabase.postgrest)
+            implementation(libs.supabase.storage)
+            implementation(libs.supabase.realtime)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
         }
         jsMain.dependencies {
             implementation(libs.wrappers.browser)
+            implementation(libs.ktor.client.js)
         }
         getByName("androidDeviceTest").dependencies {
             implementation(libs.androidx.testRunner)

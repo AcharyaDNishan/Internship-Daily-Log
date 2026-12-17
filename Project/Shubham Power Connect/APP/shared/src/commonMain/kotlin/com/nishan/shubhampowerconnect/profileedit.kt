@@ -1,5 +1,6 @@
 package com.nishan.shubhampowerconnect
 
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +15,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -24,6 +27,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,10 +45,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.gitlive.firebase.Firebase
-import dev.gitlive.firebase.firestore.firestore
+import coil3.compose.AsyncImage
+import com.nishan.shubhampowerconnect.rememberLocationFetcher
 import com.nishan.shubhampowerconnect.rememberProfileUploader
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun ProfileEdit(
@@ -59,13 +64,42 @@ fun ProfileEdit(
     var name by remember { mutableStateOf("") }
     var photoBytes by remember { mutableStateOf<ByteArray?>(null) }
     var photoUrl by remember { mutableStateOf("") }
+    var latitude by remember { mutableStateOf(0.0) }
+    var longitude by remember { mutableStateOf(0.0) }
     var isLoading by remember { mutableStateOf(false) }
+    var isLoadingProfile by remember(uid) { mutableStateOf(uid.isNotBlank()) }
     var errorMessage by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
     val profileUploader = rememberProfileUploader()
+    val locationFetcher = rememberLocationFetcher()
     val imagePickerLauncher = rememberImagePickerLauncher { bytes ->
         photoBytes = bytes
+    }
+
+    // Fill the form with what is already stored, so saving an untouched field keeps
+    // its value instead of clearing it.
+    LaunchedEffect(uid) {
+        if (uid.isBlank()) {
+            isLoadingProfile = false
+            return@LaunchedEffect
+        }
+        try {
+            val profile = loadProfile(uid)
+            if (profile != null) {
+                name = profile.representativeName
+                cname = profile.companyName
+                vatno = profile.vatNumber
+                location = profile.locationAddress
+                photoUrl = profile.photoUrl
+                latitude = profile.locationLatitude
+                longitude = profile.locationLongitude
+            }
+        } catch (e: Exception) {
+            errorMessage = e.message ?: "Could not load your profile."
+        } finally {
+            isLoadingProfile = false
+        }
     }
 
     Column(
@@ -80,6 +114,7 @@ fun ProfileEdit(
                     )
                 )
             )
+            .safeDrawingPadding()
     ) {
         Spacer(Modifier.height(100.dp))
         Box(
@@ -120,13 +155,18 @@ fun ProfileEdit(
                             .background(Color(0xFFF3F3F3), shape = CircleShape)
                             .border(BorderStroke(2.dp, Color(0xFF93051B)), shape = CircleShape)
                     ) {
-                        if (photoBytes != null) {
-                            Text(
+                        when {
+                            photoBytes != null -> Text(
                                 text = "🖼️",
                                 fontSize = 30.sp
                             )
-                        } else {
-                            Text(
+                            photoUrl.isNotBlank() -> AsyncImage(
+                                model = photoUrl,
+                                contentDescription = "Profile picture",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize().clip(CircleShape)
+                            )
+                            else -> Text(
                                 text = "👤",
                                 fontSize = 34.sp
                             )
@@ -149,7 +189,7 @@ fun ProfileEdit(
 
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = if (photoBytes != null) "Change Profile Picture" else "Add Profile Picture",
+                    text = if (photoBytes != null || photoUrl.isNotBlank()) "Change Profile Picture" else "Add Profile Picture",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = Color(0xFF93051B),
@@ -157,6 +197,15 @@ fun ProfileEdit(
                 )
 
                 Spacer(Modifier.height(20.dp))
+
+                if (isLoadingProfile) {
+                    CircularProgressIndicator(
+                        color = Color(0xFF93051B),
+                        modifier = Modifier.size(26.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(Modifier.height(12.dp))
+                }
 
                 // Company Field
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -215,7 +264,7 @@ fun ProfileEdit(
                     )
                     BasicTextField(
                         value = vatno,
-                        onValueChange = { vatno = it },
+                        onValueChange = { vatno = it.filter(Char::isDigit).take(9) },
                         singleLine = true,
                         textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
                         cursorBrush = SolidColor(Color(0xFFEC5F5F)),
@@ -364,6 +413,10 @@ fun ProfileEdit(
                 Button(
                     onClick = {
                         scope.launch {
+                            if (!isValidVatNumber(vatno)) {
+                                errorMessage = "VAT number must be exactly 9 digits."
+                                return@launch
+                            }
                             isLoading = true
                             errorMessage = ""
                             try {
@@ -377,24 +430,30 @@ fun ProfileEdit(
                                     }
                                 photoUrl = finalPhotoUrl
                                 if (uidToUse != null) {
-                                    val db = Firebase.firestore
-                                    val profileData = mapOf(
-                                        "companyName" to cname,
-                                        "vatNo" to vatno,
-                                        "location" to location,
-                                        "name" to name,
-                                        "photoUrl" to finalPhotoUrl
+                                    val coordinates = withTimeoutOrNull(6000) {
+                                        locationFetcher.currentLocation()
+                                    }
+                                    saveProfile(
+                                        uid = uidToUse,
+                                        name = name,
+                                        companyName = cname,
+                                        vatNumber = vatno,
+                                        location = location,
+                                        photoUrl = finalPhotoUrl,
+                                        latitude = coordinates?.latitude ?: latitude,
+                                        longitude = coordinates?.longitude ?: longitude,
                                     )
-                                    db.collection("users").document(uidToUse).set(profileData)
                                 }
+                                backtoprofile()
                             } catch (e: Exception) {
-                                errorMessage = "Could not save your profile. Please try again."
+                                errorMessage = e.message
+                                    ?: "Could not save your profile. Please try again."
                             } finally {
                                 isLoading = false
                             }
                         }
                     },
-                    enabled = !isLoading,
+                    enabled = !isLoading && !isLoadingProfile,
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF93051B)),
                     shape = RoundedCornerShape(0.dp),
                     modifier = Modifier

@@ -1,5 +1,6 @@
 package com.nishan.shubhampowerconnect
 
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -36,11 +37,14 @@ import shubhampowerconnect.shared.generated.resources.app_logo
 @Composable
 fun SplashSc(
     modifier: Modifier = Modifier,
-    onTimeout: () -> Unit = {}
+    onTimeout: (SavedSession?) -> Unit = {}
 ) {
-    LaunchedEffect(Unit) {
+    val sessionStorage = rememberSessionStorage()
+    LaunchedEffect(sessionStorage) {
         delay(1000L)
-        onTimeout()
+        // Restore the saved sign-in while the splash is on screen. The server is
+        // asked to resume the session, which refreshes an expired access token.
+        onTimeout(resumeSession(sessionStorage))
     }
     val spokeCount = 12
     val transition = rememberInfiniteTransition(label = "spinner")
@@ -64,7 +68,8 @@ fun SplashSc(
                         Color(0xFFC62A4E)
                     )
                 )
-            ),
+            )
+            .safeDrawingPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {

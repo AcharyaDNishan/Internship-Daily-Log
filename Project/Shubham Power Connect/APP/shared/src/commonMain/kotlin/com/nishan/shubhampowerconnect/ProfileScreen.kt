@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -34,19 +36,28 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Alignment.Companion.CenterHorizontally
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nishan.shubhampowerconnect.ui.ProfilePageBG
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.launch
+import com.nishan.shubhampowerconnect.ui.WaveBG
 import org.jetbrains.compose.resources.painterResource
 import shubhampowerconnect.shared.generated.resources.Res
 import shubhampowerconnect.shared.generated.resources.admin
@@ -68,67 +79,89 @@ fun ProfileScreen(
     logout: () -> Unit = {},
     proedit: () -> Unit = {},
     termsandcon: () -> Unit = {},
-    invoicehis: () -> Unit = {},
+    orderhistory: () -> Unit = {},
     trackorder: () -> Unit = {},
-    chat: () -> Unit = {}
+    chat: () -> Unit = {},
+    admin: ()->Unit={},
+    isAdmin: Boolean = false,
+    onOpenChat: (String) -> Unit = {},
+    notifications: () -> Unit = {}
 ) {
-    val pp by remember { mutableStateOf(false) }
-    val name by remember { mutableStateOf("") }
-    val adminstatus by remember { mutableStateOf(true) }
+    val scope = rememberCoroutineScope()
+    var profile by remember(uid) { mutableStateOf<UserProfile?>(null) }
+    var isLoading by remember(uid) { mutableStateOf(uid.isNotBlank()) }
+    var errorMessage by remember(uid) { mutableStateOf<String?>(null) }
+    var showCompanyMembers by remember(uid) { mutableStateOf(false) }
+    val unreadNotifications = NotificationStore.unread
+
+    LaunchedEffect(uid) {
+        NotificationStore.refresh(uid)
+    }
+
+    LaunchedEffect(uid) {
+        if (uid.isBlank()) {
+            isLoading = false
+            return@LaunchedEffect
+        }
+        isLoading = true
+        errorMessage = null
+        try {
+            profile = loadProfile(uid)
+        } catch (e: Exception) {
+            errorMessage = e.message ?: "Could not load your profile."
+        } finally {
+            isLoading = false
+        }
+    }
+
     Scaffold(
         modifier = modifier,
         bottomBar = {
-            HorizontalDivider(thickness = 5.dp, color = Color.Black)
-            Row(
-                Modifier.background(color = Color.White)
-            ) {
-                Box(
-                    Modifier.clickable(onClick = homev)
-                ) {
-                    Text(
-                        "Home",
-                        Modifier.padding(start = 48.dp, end = 48.dp, bottom = 10.dp, top = 10.dp)
-                    )
-                }
-                Box(
-                    Modifier.clickable(onClick = cartv)
-                ) {
-                    Text(
-                        "Cart",
-                        Modifier.padding(start = 48.dp, end = 48.dp, bottom = 10.dp, top = 10.dp)
-                    )
-                }
-                Box(
-                    Modifier.background(Color(0xFFC62A4E), RoundedCornerShape(35.dp))
-                ) {
-                    Text(
-                        "Profile",
-                        Modifier.padding(start = 48.dp, end = 45.dp, bottom = 10.dp, top = 10.dp)
-                    )
-                }
-            }
+            AppBottomBar(
+                selected = BottomTab.PROFILE,
+                onHome = homev,
+                onCart = cartv,
+                onProfile = {},
+            )
         }
     ) { innerpadding ->
-        Column() {
+        Box(Modifier.fillMaxSize()) {
+        ProfilePageBG()
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(innerpadding)
+                .verticalScroll(rememberScrollState())
+        ) {
             Spacer(Modifier.size(30.dp))
             Row() {
                 Text(
                     text = "Profile",
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 30.sp,
+                    color=Color.White,
                     modifier = Modifier.padding(5.dp)
                 )
                 Box(
                     contentAlignment = Alignment.CenterEnd,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = "Logout",
-                        fontSize = 15.sp,
-                        color = Color.Red,
-                        modifier = Modifier.padding(top = 10.dp, end = 5.dp)
-                            .clickable(onClick = logout)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        NotificationBell(
+                            unread = unreadNotifications,
+                            tint = Color.White,
+                            onClick = notifications
+                        )
+                        Text(
+                            text = "Logout",
+                            fontSize = 15.sp,
+                            color = Color.White,
+                            modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                                .clickable(onClick = logout)
+                        )
+                    }
                 }
             }
             Spacer(Modifier.size(20.dp))
@@ -136,63 +169,119 @@ fun ProfileScreen(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                if (pp) {
-                    //Profile Picture fetch
+                val photoUrl = profile?.photoUrl.orEmpty()
+                if (photoUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = photoUrl,
+                        contentDescription = "Profile picture",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(150.dp)
+                            .clip(CircleShape)
+                            .border(
+                                width = 5.dp,
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color(0xFFC41036),
+                                        Color(0xFFC62A4E)
+                                    )
+                                ),
+                                shape = CircleShape
+                            )
+                    )
                 } else {
                     Image(
                         painter = painterResource(Res.drawable.default_pp),
                         contentDescription = null,
                         modifier = Modifier.size(150.dp)
-                            .clip(RoundedCornerShape(150.dp))
+                            .clip(CircleShape)
                             .border(
                                 width = 5.dp,
-                                color = Color(0xFF93051B),
-                                shape = RoundedCornerShape(150.dp)
+                                brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color(0xFF93051B),
+                                            Color(0xFFC41036),
+                                            Color(0xFFC62A4E)
+                                        )
+                                    ),
+                                shape = CircleShape
                             )
                     )
                 }
             }
             Spacer(Modifier.size(20.dp))
             Text(
-                "Name",
+                text = profile?.representativeName?.takeIf { it.isNotBlank() } ?: "Name",
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
                 fontSize = 25.sp
-            ) //name from db here
+            )
             Spacer(Modifier.size(5.dp))
             Text(
-                text = phoneNumber,
+                text = profile?.phoneNumber?.takeIf { it.isNotBlank() } ?: phoneNumber,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
                 fontSize = 15.sp
-            ) //phonenumber from db
+            )
+            Spacer(Modifier.size(5.dp))
+            // Tapping the company name lists everyone registered under it.
+            val companyName = profile?.companyName.orEmpty()
+            Text(
+                text = companyName.takeIf { it.isNotBlank() } ?: "Company Name",
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (companyName.isNotBlank()) {
+                            Modifier.clickable { showCompanyMembers = true }
+                        } else {
+                            Modifier
+                        }
+                    ),
+                fontSize = 15.sp,
+                color = if (companyName.isNotBlank()) Color(0xFF93051B) else Color.Unspecified,
+                textDecoration = if (companyName.isNotBlank()) TextDecoration.Underline else null,
+            )
             Spacer(Modifier.size(5.dp))
             Text(
-                text = "Company Name",
+                text = profile?.vatNumber?.takeIf { it.isNotBlank() } ?: "VAT No.",
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
                 fontSize = 15.sp
-            ) //company name from db
-            Spacer(Modifier.size(5.dp))
-            Text(
-                text = "VAT No.", textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-                fontSize = 15.sp
-            ) //vat no from db
+            )
+            if (isLoading) {
+                Spacer(Modifier.size(8.dp))
+                CircularProgressIndicator(
+                    color = Color(0xFF93051B),
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            val error = errorMessage
+            if (error != null) {
+                Spacer(Modifier.size(8.dp))
+                Text(
+                    text = error,
+                    color = Color.Red,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
             Text(
                 text = "Settings",
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 25.sp
             )
             Spacer(Modifier.size(10.dp))
-            LazyColumn(
-                Modifier.background(
-                    Color(0xFF000000)
-                ),
-                contentPadding = PaddingValues(5.dp),
+            Column(
+                Modifier
+                    .background(
+                        Color(0xFF000000)
+                    )
+                    .padding(5.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                item {
+                run {
                     Box(
                         Modifier
                             .background(
@@ -216,7 +305,7 @@ fun ProfileScreen(
                         }
                     }
                 }
-                item {
+                run {
                     Box(
                         Modifier
                             .background(
@@ -225,7 +314,7 @@ fun ProfileScreen(
                             .padding(10.dp)
                             .fillMaxWidth()
                             .height(50.dp)
-                            .clickable(onClick = invoicehis),
+                            .clickable(onClick = orderhistory),
                         Alignment.Center
                     )
                     {
@@ -236,11 +325,11 @@ fun ProfileScreen(
                                 modifier = Modifier.size(25.dp)
                             )
                             Spacer(Modifier.size(20.dp))
-                            Text("Invoice History", fontSize = 20.sp)
+                            Text("Order History", fontSize = 20.sp)
                         }
                     }
                 }
-                item {
+                run {
                     Box(
                         Modifier
                             .background(
@@ -260,12 +349,15 @@ fun ProfileScreen(
                                 modifier = Modifier.size(25.dp)
                             )
                             Spacer(Modifier.size(20.dp))
-                            Text("Track Your Order", fontSize = 20.sp)
+                            Text(
+                                if (isAdmin) "Order Management" else "Track Your Order",
+                                fontSize = 20.sp
+                            )
                         }
                     }
                 }
-                if (adminstatus) {
-                    item {
+                if (isAdmin) {
+                    run {
                         Box(
                             Modifier
                                 .background(
@@ -290,7 +382,7 @@ fun ProfileScreen(
                         }
                     }
                 }else{
-                    item {
+                    run {
                         Box(
                             Modifier
                                 .background(
@@ -298,7 +390,19 @@ fun ProfileScreen(
                                 )
                                 .padding(10.dp)
                                 .fillMaxWidth()
-                                .height(50.dp),
+                                .height(50.dp)
+                                // Open the customer's own chat. With no chat yet,
+                                // show the list of admins to pick from.
+                                .clickable {
+                                    scope.launch {
+                                        val id = try {
+                                            latestChatId(uid)
+                                        } catch (e: Exception) {
+                                            null
+                                        }
+                                        if (id != null) onOpenChat(id) else chat()
+                                    }
+                                },
                             Alignment.Center
                         )
                         {
@@ -314,7 +418,7 @@ fun ProfileScreen(
                         }
                     }
                 }
-                item {
+                run {
                     Box(
                         Modifier
                             .background(
@@ -338,8 +442,8 @@ fun ProfileScreen(
                         }
                     }
                 }
-                if (adminstatus) {
-                    item {
+                if (isAdmin) {
+                    run {
                         Box(
                             Modifier
                                 .background(
@@ -348,7 +452,7 @@ fun ProfileScreen(
                                 .padding(10.dp)
                                 .fillMaxWidth()
                                 .height(50.dp)
-                                .clickable(onClick = termsandcon),
+                                .clickable(onClick = admin),
                             Alignment.Center
                         )
                         {
@@ -367,6 +471,14 @@ fun ProfileScreen(
                 }
             }
         }
+        }
+    }
+
+    if (showCompanyMembers) {
+        CompanyMembersDialog(
+            companyName = profile?.companyName.orEmpty(),
+            onDismiss = { showCompanyMembers = false },
+        )
     }
 }
 

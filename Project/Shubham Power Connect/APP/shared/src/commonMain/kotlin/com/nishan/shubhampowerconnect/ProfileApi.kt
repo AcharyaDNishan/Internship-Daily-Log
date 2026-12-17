@@ -1,0 +1,37 @@
+package com.nishan.shubhampowerconnect
+
+import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.rpc
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+/** Row shown on the profile screen; read through the `get_profile` RPC. */
+@Serializable
+data class UserProfile(
+    val id: String,
+    @SerialName("phone_number") val phoneNumber: String = "",
+    val role: String = Roles.CUSTOMER,
+    @SerialName("representative_name") val representativeName: String = "",
+    @SerialName("company_name") val companyName: String = "",
+    @SerialName("vat_number") val vatNumber: String = "",
+    @SerialName("location_address") val locationAddress: String = "",
+    @SerialName("location_latitude") val locationLatitude: Double = 0.0,
+    @SerialName("location_longitude") val locationLongitude: Double = 0.0,
+    @SerialName("photo_url") val photoUrl: String = "",
+)
+
+@Serializable
+private data class GetProfileParams(
+    @SerialName("p_id") val id: String,
+)
+
+/** Returns the saved profile for [uid], or null when the account has no row yet. */
+suspend fun loadProfile(uid: String): UserProfile? =
+    try {
+        supabase.postgrest
+            .rpc("get_profile", GetProfileParams(id = uid))
+            .decodeList<UserProfile>()
+            .firstOrNull()
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not load your profile."))
+    }
