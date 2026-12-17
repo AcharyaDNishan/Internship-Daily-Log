@@ -76,6 +76,11 @@ fun CartScreen(
         NotificationStore.refresh(uid)
     }
 
+    // Apply running deals to the shown line prices and totals.
+    LaunchedEffect(items.map { it.productId }) {
+        CartStore.refreshPrices()
+    }
+
     // Stop nagging once the customer has picked a usable location.
     LaunchedEffect(delivery.isComplete) {
         if (delivery.isComplete) showLocationValidation = false

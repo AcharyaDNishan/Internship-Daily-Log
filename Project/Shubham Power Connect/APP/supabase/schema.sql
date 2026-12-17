@@ -1555,13 +1555,16 @@ begin
      order by i.product_id
        for update of i;
 
+    -- Each line is priced on the server. A running deal gives the lowest
+    -- final price for the product; get_product_price also checks the dates.
     for v_item in
         select p.id,
                p.name,
-               p.price,
+               coalesce(pp.final_price, p.price) as price,
                (e ->> 'quantity')::integer as quantity
           from jsonb_array_elements(p_items) e
           join public.products p on p.id = e ->> 'product_id'
+          left join lateral public.get_product_price(p.id) pp on true
          order by p.id
     loop
         select i.stock_quantity into v_stock

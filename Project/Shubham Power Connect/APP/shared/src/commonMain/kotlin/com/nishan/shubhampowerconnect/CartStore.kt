@@ -105,6 +105,28 @@ object CartStore {
         items.removeAll { it.productId == productId }
     }
 
+    /** Sets the unit price of a cart line, for example after a deal refresh. */
+    fun updateUnitPrice(productId: String, price: Double) {
+        if (!price.isFinite() || price < 0) return
+        val index = items.indexOfFirst { it.productId == productId }
+        if (index == -1) return
+        val item = items[index]
+        val rounded = roundMoney(price)
+        if (item.unitPrice != rounded) items[index] = item.copy(unitPrice = rounded)
+    }
+
+    /**
+     * Reloads each line's unit price from the server so the cart matches the
+     * best running deal. A failed lookup keeps the old price, and the server
+     * still re-prices every line when the order is placed.
+     */
+    suspend fun refreshPrices() {
+        for (item in items.toList()) {
+            val price = runCatching { getProductPrice(item.productId) }.getOrNull() ?: continue
+            updateUnitPrice(item.productId, price.finalPrice)
+        }
+    }
+
     fun clear() {
         items.clear()
     }
