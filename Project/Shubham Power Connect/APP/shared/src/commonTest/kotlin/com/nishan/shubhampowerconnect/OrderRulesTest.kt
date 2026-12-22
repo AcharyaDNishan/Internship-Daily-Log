@@ -45,14 +45,14 @@ class OrderRulesTest {
     }
 
     @Test
-    fun orderDayStartsAtNepalMidnight() {
-        // 2024-01-01T00:00:00Z is 05:45 in Nepal on the same local day.
+    fun orderDayStartsAtLocalMidnight() {
+        // 2024-01-01T00:00:00Z. The local day start depends on the device zone.
         val utcMidnight = 1_704_067_200_000L
-        val nepalMidnight = utcMidnight - ORDER_TIMEZONE_OFFSET_MS
+        val localMidnight = utcMidnight - localTimezoneOffsetMs(utcMidnight)
 
-        assertEquals(nepalMidnight, orderDayStart(utcMidnight))
-        assertEquals(nepalMidnight, orderDayStart(nepalMidnight))
-        assertEquals(nepalMidnight, orderDayStart(nepalMidnight + DAY_MILLIS - 1))
-        assertEquals(nepalMidnight - DAY_MILLIS, orderDayStart(nepalMidnight - 1))
+        assertEquals(localMidnight, orderDayStart(utcMidnight))
+        assertEquals(localMidnight, orderDayStart(localMidnight))
+        assertEquals(localMidnight, orderDayStart(localMidnight + DAY_MILLIS - 1))
+        assertEquals(localMidnight - DAY_MILLIS, orderDayStart(localMidnight - 1))
     }
 }

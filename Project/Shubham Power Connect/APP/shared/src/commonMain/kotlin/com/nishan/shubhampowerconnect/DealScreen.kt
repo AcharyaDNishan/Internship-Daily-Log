@@ -32,7 +32,7 @@ import com.nishan.shubhampowerconnect.ui.HomeScreenBG
 
 /** Formats a deal timestamp as a Nepal calendar day ("dd MMM yyyy"). */
 private fun formatDealDate(epochMillis: Long): String =
-    formatInvoiceDate(epochMillis + ORDER_TIMEZONE_OFFSET_MS)
+    formatInvoiceDate(epochMillis + localTimezoneOffsetMs(epochMillis))
 
 /**
  * Lists the products that belong to the deal linked from a banner. Tapping a

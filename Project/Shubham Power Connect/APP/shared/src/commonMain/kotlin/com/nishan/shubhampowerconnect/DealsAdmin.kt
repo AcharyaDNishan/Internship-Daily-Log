@@ -48,13 +48,13 @@ import kotlinx.coroutines.launch
 private const val DEAL_DAY_MILLIS = 86_400_000L
 private const val END_OF_DAY_OFFSET = DEAL_DAY_MILLIS - 1
 
-/** Converts a DatePicker day (UTC midnight) to the Nepal day start in epoch ms. */
+/** Converts a DatePicker day (UTC midnight) to the device-local day start in epoch ms. */
 internal fun pickerDayToStartMillis(pickerMillis: Long): Long =
-    pickerMillis - ORDER_TIMEZONE_OFFSET_MS
+    pickerMillis - localTimezoneOffsetMs(pickerMillis)
 
-/** Nepal epoch ms shown as "dd MMM yyyy". */
+/** Epoch ms shown as a device-local "dd MMM yyyy" date. */
 internal fun formatDealDay(epochMillis: Long): String =
-    formatInvoiceDate(epochMillis + ORDER_TIMEZONE_OFFSET_MS)
+    formatInvoiceDate(epochMillis + localTimezoneOffsetMs(epochMillis))
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -511,14 +511,14 @@ fun ManageDeals(
 
     if (showStartPicker) {
         DealDatePickerDialog(
-            initialMillis = startMillis?.let { it + ORDER_TIMEZONE_OFFSET_MS },
+            initialMillis = startMillis?.let { it + localTimezoneOffsetMs(it) },
             onDismiss = { showStartPicker = false },
             onPicked = { startMillis = pickerDayToStartMillis(it) },
         )
     }
     if (showEndPicker) {
         DealDatePickerDialog(
-            initialMillis = endMillis?.let { it + ORDER_TIMEZONE_OFFSET_MS },
+            initialMillis = endMillis?.let { it + localTimezoneOffsetMs(it) },
             onDismiss = { showEndPicker = false },
             onPicked = { endMillis = pickerDayToStartMillis(it) },
         )

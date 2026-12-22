@@ -16,6 +16,9 @@ data class OrderHistoryUiState(
     val orders: List<Order> = emptyList(),
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
+    val isLoadingMore: Boolean = false,
+    val hasMore: Boolean = false,
+    val loadMoreError: String? = null,
     val search: String = "",
     val selectedOrder: Order? = null,
 )
@@ -40,6 +43,9 @@ class OrderHistoryViewModel(
                         orders = state.orders,
                         isLoading = state.isLoading,
                         errorMessage = state.errorMessage,
+                        isLoadingMore = state.isLoadingMore,
+                        hasMore = state.hasMore,
+                        loadMoreError = state.loadMoreError,
                     )
                 }
             }
@@ -53,6 +59,10 @@ class OrderHistoryViewModel(
     }
 
     fun retry() = reload()
+
+    fun loadMore() {
+        loadJob = viewModelScope.launch { OrdersRepository.loadMore() }
+    }
 
     fun selectOrder(order: Order?) {
         _uiState.update { it.copy(selectedOrder = order) }

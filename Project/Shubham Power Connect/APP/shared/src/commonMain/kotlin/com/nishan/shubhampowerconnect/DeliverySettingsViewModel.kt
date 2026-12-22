@@ -15,6 +15,7 @@ data class DeliverySettingsUiState(
     val latitudeText: String = "",
     val longitudeText: String = "",
     val boundaryText: String = "",
+    val version: Int = 1,
     val isLoading: Boolean = true,
     val isSaving: Boolean = false,
     val errorMessage: String? = null,
@@ -53,6 +54,7 @@ class DeliverySettingsViewModel(private val adminUid: String) : ViewModel() {
                                     "${formatSettingsCoordinate(point[0])}, " +
                                         formatSettingsCoordinate(point[1])
                                 },
+                            version = settings.version,
                             isLoading = false,
                             errorMessage = null,
                         )
@@ -120,10 +122,15 @@ class DeliverySettingsViewModel(private val adminUid: String) : ViewModel() {
                 businessLatitude = latitude!!,
                 businessLongitude = longitude!!,
                 valleyBoundary = boundary!!,
+                expectedVersion = state.version,
             )
             when (result) {
                 is AppResult.Success -> _uiState.update {
-                    it.copy(isSaving = false, successMessage = "Delivery settings saved.")
+                    it.copy(
+                        isSaving = false,
+                        version = it.version + 1,
+                        successMessage = "Delivery settings saved.",
+                    )
                 }
                 is AppResult.Failure -> _uiState.update {
                     it.copy(isSaving = false, errorMessage = result.error.message)

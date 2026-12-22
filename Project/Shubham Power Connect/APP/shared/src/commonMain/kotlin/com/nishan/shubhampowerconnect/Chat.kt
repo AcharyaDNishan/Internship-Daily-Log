@@ -47,11 +47,12 @@ private val Maroon = Color(0xFF93051B)
  */
 internal fun chatTimeLabel(epochMillis: Long): String {
     if (epochMillis <= 0L) return ""
-    val local = epochMillis + ORDER_TIMEZONE_OFFSET_MS
+    val local = epochMillis + localTimezoneOffsetMs(epochMillis)
     val minutes = (local % DAY_MILLIS) / 60_000L
     val clock = "${(minutes / 60).toString().padStart(2, '0')}:" +
         (minutes % 60).toString().padStart(2, '0')
-    val today = (getCurrentTimeMillis() + ORDER_TIMEZONE_OFFSET_MS) / DAY_MILLIS
+    val now = getCurrentTimeMillis()
+    val today = (now + localTimezoneOffsetMs(now)) / DAY_MILLIS
     return if (local / DAY_MILLIS == today) clock else "${formatInvoiceDate(local)} $clock"
 }
 
@@ -228,6 +229,20 @@ fun ChatHomeScreen(
                         }
                     }
                 }
+                if (isAdmin && (
+                        state.hasMoreConversations ||
+                            state.isLoadingMoreConversations ||
+                            state.loadMoreError != null
+                        )
+                ) {
+                    item(key = "load-more") {
+                        LoadMoreFooter(
+                            isLoading = state.isLoadingMoreConversations,
+                            errorMessage = state.loadMoreError,
+                            onLoadMore = { viewModel.loadMoreConversations() },
+                        )
+                    }
+                }
             }
         }
     }
@@ -253,9 +268,12 @@ fun ChatScreen(
     val isLoading = state.isLoading
     val partnerName = state.partnerName
     val input = state.input
+    val hasMoreMessages = state.hasMoreMessages
+    val isLoadingOlder = state.isLoadingOlder
     val listState = rememberLazyListState()
 
-    LaunchedEffect(messages.size) {
+    // Scroll only when the newest line changes, not when older pages load.
+    LaunchedEffect(messages.lastOrNull()?.id) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.lastIndex)
         }
@@ -344,6 +362,26 @@ fun ChatScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            if (hasMoreMessages || isLoadingOlder) {
+                item(key = "load-older") {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isLoadingOlder) {
+                            CircularProgressIndicator(
+                                color = Maroon,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        } else {
+                            TextButton(onClick = { viewModel.loadOlder() }) {
+                                Text("Load earlier messages", color = Maroon)
+                            }
+                        }
+                    }
+                }
+            }
             if (messages.isEmpty()) {
                 item {
                     Text(

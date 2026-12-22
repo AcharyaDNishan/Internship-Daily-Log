@@ -17,6 +17,7 @@ data class Brand(
     val name: String,
     @SerialName("country_of_origin") val countryOfOrigin: String = "",
     @SerialName("is_active") val isActive: Boolean = true,
+    val version: Int = 1,
 )
 
 @Serializable
@@ -27,6 +28,7 @@ data class Category(
     @SerialName("associated_brand_id") val associatedBrandId: String? = null,
     @SerialName("associated_brand_name") val associatedBrandName: String? = null,
     @SerialName("is_active") val isActive: Boolean = true,
+    val version: Int = 1,
 )
 
 @Serializable
@@ -37,6 +39,7 @@ data class Grade(
     @SerialName("associated_brand_id") val associatedBrandId: String? = null,
     @SerialName("associated_brand_name") val associatedBrandName: String? = null,
     @SerialName("is_active") val isActive: Boolean = true,
+    val version: Int = 1,
 )
 
 @Serializable
@@ -52,6 +55,7 @@ private data class UpdateBrandParams(
     @SerialName("p_id") val id: String,
     @SerialName("p_name") val name: String,
     @SerialName("p_country") val country: String,
+    @SerialName("p_expected_version") val expectedVersion: Int,
 )
 
 @Serializable
@@ -69,6 +73,7 @@ private data class UpdateEntryParams(
     @SerialName("p_name") val name: String,
     @SerialName("p_is_brand_exclusive") val isBrandExclusive: Boolean,
     @SerialName("p_brand_id") val brandId: String?,
+    @SerialName("p_expected_version") val expectedVersion: Int,
 )
 
 @Serializable
@@ -86,6 +91,7 @@ data class Product(
     @SerialName("image_url") val imageUrl: String = "",
     @SerialName("is_active") val isActive: Boolean = true,
     @SerialName("stock_quantity") val stockQuantity: Int = 0,
+    val version: Int = 1,
 )
 
 @Serializable
@@ -112,6 +118,7 @@ private data class UpdateProductParams(
     @SerialName("p_grade_id") val gradeId: String,
     @SerialName("p_price") val price: Double,
     @SerialName("p_image_url") val imageUrl: String,
+    @SerialName("p_expected_version") val expectedVersion: Int,
 )
 
 @Serializable
@@ -150,11 +157,23 @@ suspend fun createBrand(adminUid: String, name: String, countryOfOrigin: String)
     }
 }
 
-suspend fun updateBrand(adminUid: String, id: String, name: String, countryOfOrigin: String) {
+suspend fun updateBrand(
+    adminUid: String,
+    id: String,
+    name: String,
+    countryOfOrigin: String,
+    expectedVersion: Int,
+) {
     catalogCall("Could not update the brand.") {
         supabase.postgrest.rpc(
             "update_brand",
-            UpdateBrandParams(adminId = adminUid, id = id, name = name, country = countryOfOrigin),
+            UpdateBrandParams(
+                adminId = adminUid,
+                id = id,
+                name = name,
+                country = countryOfOrigin,
+                expectedVersion = expectedVersion,
+            ),
         )
     }
 }
@@ -195,6 +214,7 @@ suspend fun updateCategory(
     name: String,
     isBrandExclusive: Boolean,
     brandId: String?,
+    expectedVersion: Int,
 ) {
     catalogCall("Could not update the category.") {
         supabase.postgrest.rpc(
@@ -205,6 +225,7 @@ suspend fun updateCategory(
                 name = name,
                 isBrandExclusive = isBrandExclusive,
                 brandId = brandId,
+                expectedVersion = expectedVersion,
             ),
         )
     }
@@ -246,6 +267,7 @@ suspend fun updateGrade(
     name: String,
     isBrandExclusive: Boolean,
     brandId: String?,
+    expectedVersion: Int,
 ) {
     catalogCall("Could not update the grade.") {
         supabase.postgrest.rpc(
@@ -256,6 +278,7 @@ suspend fun updateGrade(
                 name = name,
                 isBrandExclusive = isBrandExclusive,
                 brandId = brandId,
+                expectedVersion = expectedVersion,
             ),
         )
     }
@@ -311,6 +334,7 @@ suspend fun updateProduct(
     gradeId: String,
     price: Double,
     imageUrl: String,
+    expectedVersion: Int,
 ) {
     catalogCall("Could not update the product.") {
         supabase.postgrest.rpc(
@@ -325,6 +349,7 @@ suspend fun updateProduct(
                 gradeId = gradeId,
                 price = price,
                 imageUrl = imageUrl,
+                expectedVersion = expectedVersion,
             ),
         )
     }

@@ -78,6 +78,7 @@ data class DeliverySettings(
     @SerialName("business_latitude") val businessLatitude: Double = 0.0,
     @SerialName("business_longitude") val businessLongitude: Double = 0.0,
     @SerialName("valley_boundary") val valleyBoundary: List<List<Double>> = emptyList(),
+    val version: Int = 1,
 )
 
 @Serializable
@@ -93,6 +94,7 @@ private data class UpdateDeliverySettingsParams(
     @SerialName("p_business_latitude") val businessLatitude: Double,
     @SerialName("p_business_longitude") val businessLongitude: Double,
     @SerialName("p_valley_boundary") val valleyBoundary: List<List<Double>>,
+    @SerialName("p_expected_version") val expectedVersion: Int,
 )
 
 /** Admin only: loads the delivery rate, minimum fee, headquarters and valley boundary. */
@@ -115,6 +117,7 @@ suspend fun updateDeliverySettings(
     businessLatitude: Double,
     businessLongitude: Double,
     valleyBoundary: List<List<Double>>,
+    expectedVersion: Int,
 ) {
     try {
         supabase.postgrest.rpc(
@@ -126,6 +129,7 @@ suspend fun updateDeliverySettings(
                 businessLatitude = businessLatitude,
                 businessLongitude = businessLongitude,
                 valleyBoundary = valleyBoundary,
+                expectedVersion = expectedVersion,
             )
         )
     } catch (e: Exception) {

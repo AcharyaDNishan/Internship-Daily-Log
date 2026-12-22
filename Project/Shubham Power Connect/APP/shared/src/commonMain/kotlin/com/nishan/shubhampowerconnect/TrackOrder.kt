@@ -156,6 +156,15 @@ fun TrackOrder(
                 items(orders, key = { it.id }) { order ->
                     OrderRow(order = order, onClick = { viewModel.selectOrder(order) })
                 }
+                if (state.hasMore || state.isLoadingMore || state.loadMoreError != null) {
+                    item(key = "load-more") {
+                        LoadMoreFooter(
+                            isLoading = state.isLoadingMore,
+                            errorMessage = state.loadMoreError,
+                            onLoadMore = { viewModel.loadMore() },
+                        )
+                    }
+                }
             }
         }
     }

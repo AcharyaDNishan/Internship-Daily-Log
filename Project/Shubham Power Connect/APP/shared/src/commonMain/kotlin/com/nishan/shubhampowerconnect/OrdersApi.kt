@@ -53,9 +53,14 @@ fun orderStatusLabel(status: String): String = when (status) {
     else -> status
 }
 
-/** Nepal is UTC+5:45; order days are filtered in local time. */
-const val ORDER_TIMEZONE_OFFSET_MS = 20_700_000L
+/**
+ * Stored timestamps are UTC epoch milliseconds. Display and day filtering
+ * convert them with localTimezoneOffsetMs(epochMillis) for the device's time zone.
+ */
 const val DAY_MILLIS = 86_400_000L
+
+/** Orders fetched per page; the server also caps each call at 100. */
+const val ORDER_PAGE_SIZE = 20
 
 /** One customer order, read through `list_my_orders` or `list_orders_for_admin`. */
 @Serializable
@@ -127,6 +132,8 @@ private data class CompleteOrderParams(
 @Serializable
 private data class MyOrdersParams(
     @SerialName("p_user_id") val userId: String,
+    @SerialName("p_limit") val limit: Int = ORDER_PAGE_SIZE,
+    @SerialName("p_offset") val offset: Int = 0,
 )
 
 @Serializable
@@ -134,12 +141,16 @@ private data class OrdersForDayParams(
     @SerialName("p_admin_id") val adminId: String,
     @SerialName("p_from") val from: Long,
     @SerialName("p_to") val to: Long,
+    @SerialName("p_limit") val limit: Int = 50,
+    @SerialName("p_offset") val offset: Int = 0,
 )
 
 @Serializable
 private data class AllOrdersParams(
     @SerialName("p_admin_id") val adminId: String,
     @SerialName("p_search") val search: String = "",
+    @SerialName("p_limit") val limit: Int = ORDER_PAGE_SIZE,
+    @SerialName("p_offset") val offset: Int = 0,
 )
 
 @Serializable
@@ -215,31 +226,49 @@ suspend fun loadOrderItems(userId: String, orderId: String): List<OrderItem> =
         throw IllegalStateException(readableError(e, "Could not load the order items."))
     }
 
-/** Returns [uid]'s own orders, newest first. */
-suspend fun loadMyOrders(uid: String): List<Order> =
+/** Returns one page of [uid]'s own orders, newest first. */
+suspend fun loadMyOrders(
+    uid: String,
+    limit: Int = ORDER_PAGE_SIZE,
+    offset: Int = 0,
+): List<Order> =
     try {
         supabase.postgrest
-            .rpc("list_my_orders", MyOrdersParams(userId = uid))
+            .rpc("list_my_orders", MyOrdersParams(userId = uid, limit = limit, offset = offset))
             .decodeList<Order>()
     } catch (e: Exception) {
         throw IllegalStateException(readableError(e, "Could not load your orders."))
     }
 
-/** Returns the unfinished orders placed between [fromMillis] and [toMillis]. */
-suspend fun loadOrdersForDay(adminUid: String, fromMillis: Long, toMillis: Long): List<Order> =
+/** Returns one page of the unfinished orders placed between [fromMillis] and [toMillis]. */
+suspend fun loadOrdersForDay(
+    adminUid: String,
+    fromMillis: Long,
+    toMillis: Long,
+    limit: Int = 50,
+    offset: Int = 0,
+): List<Order> =
     try {
         supabase.postgrest
-            .rpc("list_orders_for_admin", OrdersForDayParams(adminUid, fromMillis, toMillis))
+            .rpc(
+                "list_orders_for_admin",
+                OrdersForDayParams(adminUid, fromMillis, toMillis, limit, offset),
+            )
             .decodeList<Order>()
     } catch (e: Exception) {
         throw IllegalStateException(readableError(e, "Could not load orders for this day."))
     }
 
-/** Returns every order for the admin order history, filtered by [search] when it is not blank. */
-suspend fun loadAllOrdersForAdmin(adminUid: String, search: String = ""): List<Order> =
+/** Returns one page of the admin order history, filtered by [search] when it is not blank. */
+suspend fun loadAllOrdersForAdmin(
+    adminUid: String,
+    search: String = "",
+    limit: Int = ORDER_PAGE_SIZE,
+    offset: Int = 0,
+): List<Order> =
     try {
         supabase.postgrest
-            .rpc("list_all_orders_for_admin", AllOrdersParams(adminUid, search))
+            .rpc("list_all_orders_for_admin", AllOrdersParams(adminUid, search, limit, offset))
             .decodeList<Order>()
     } catch (e: Exception) {
         throw IllegalStateException(readableError(e, "Could not load the order history."))
@@ -342,12 +371,14 @@ class SupabaseOrderInvoiceUploader {
     }
 }
 
-/** Start of the local (Nepal) day that contains [millis]. */
-fun orderDayStart(millis: Long): Long =
-    (millis + ORDER_TIMEZONE_OFFSET_MS).floorDiv(DAY_MILLIS) * DAY_MILLIS - ORDER_TIMEZONE_OFFSET_MS
+/** Start of the device-local day that contains [millis]. */
+fun orderDayStart(millis: Long): Long {
+    val offset = localTimezoneOffsetMs(millis)
+    return (millis + offset).floorDiv(DAY_MILLIS) * DAY_MILLIS - offset
+}
 
 /** Formats an epoch-millisecond order timestamp as a local "dd MMM yyyy" date. */
 fun formatOrderDate(epochMillis: Long): String {
     if (epochMillis <= 0L) return "Date unavailable"
-    return formatInvoiceDate(epochMillis + ORDER_TIMEZONE_OFFSET_MS)
+    return formatInvoiceDate(epochMillis + localTimezoneOffsetMs(epochMillis))
 }

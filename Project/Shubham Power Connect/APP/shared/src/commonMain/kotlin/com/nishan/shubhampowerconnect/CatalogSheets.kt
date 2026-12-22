@@ -134,7 +134,9 @@ suspend fun importCatalogSheet(
         val result: AppResult<Unit> = when (kind) {
             CatalogKind.BRAND -> {
                 if (match != null) {
-                    val update = CatalogAdminRepository.updateBrand(adminUid, match.id, name, row.country)
+                    val update = CatalogAdminRepository.updateBrand(
+                        adminUid, match.id, name, row.country, match.version,
+                    )
                     if (update is AppResult.Failure) update
                     else if (match.isActive != row.active) CatalogAdminRepository.setBrandActive(adminUid, match.id, row.active)
                     else update
@@ -145,7 +147,9 @@ suspend fun importCatalogSheet(
 
             CatalogKind.CATEGORY -> {
                 if (match != null) {
-                    val update = CatalogAdminRepository.updateCategory(adminUid, match.id, name, row.exclusive, brandId)
+                    val update = CatalogAdminRepository.updateCategory(
+                        adminUid, match.id, name, row.exclusive, brandId, match.version,
+                    )
                     if (update is AppResult.Failure) update
                     else if (match.isActive != row.active) CatalogAdminRepository.setCategoryActive(adminUid, match.id, row.active)
                     else update
@@ -156,7 +160,9 @@ suspend fun importCatalogSheet(
 
             CatalogKind.GRADE -> {
                 if (match != null) {
-                    val update = CatalogAdminRepository.updateGrade(adminUid, match.id, name, row.exclusive, brandId)
+                    val update = CatalogAdminRepository.updateGrade(
+                        adminUid, match.id, name, row.exclusive, brandId, match.version,
+                    )
                     if (update is AppResult.Failure) update
                     else if (match.isActive != row.active) CatalogAdminRepository.setGradeActive(adminUid, match.id, row.active)
                     else update

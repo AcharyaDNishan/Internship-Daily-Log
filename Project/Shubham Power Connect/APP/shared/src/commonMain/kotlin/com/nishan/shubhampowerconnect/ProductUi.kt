@@ -347,6 +347,7 @@ fun ProductEditDialog(
                                     gradeId = gradeId!!,
                                     price = parsedPrice,
                                     imageUrl = product.imageUrl,
+                                    expectedVersion = product.version,
                                 )) {
                                     is AppResult.Success ->
                                         CatalogAdminRepository.setStock(adminUid, product.id, parsedStock!!)

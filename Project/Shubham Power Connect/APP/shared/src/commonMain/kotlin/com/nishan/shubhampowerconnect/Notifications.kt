@@ -211,6 +211,15 @@ fun NotificationsScreen(
                             onOpen(item)
                         })
                     }
+                    if (state.hasMore || state.isLoadingMore || state.loadMoreError != null) {
+                        item(key = "load-more") {
+                            LoadMoreFooter(
+                                isLoading = state.isLoadingMore,
+                                errorMessage = state.loadMoreError,
+                                onLoadMore = { viewModel.loadMore() },
+                            )
+                        }
+                    }
                 }
             }
         }

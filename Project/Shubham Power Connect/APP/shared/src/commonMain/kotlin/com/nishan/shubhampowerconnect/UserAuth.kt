@@ -107,7 +107,8 @@ private data class ResetResultRow(
 /**
  * Inserts the account into the Supabase `users` table. The password is hashed with
  * bcrypt inside the database (`register_user`), so the plaintext is never stored.
- * Throws with a readable message if the phone number is already registered.
+ * Throws a generic message if the account cannot be created, so the reply does
+ * not reveal whether a phone number is already registered.
  */
 suspend fun savePasswordCredentials(
     uid: String,
@@ -372,12 +373,63 @@ suspend fun resetPasswordWithCode(
     }
 }
 
-/** PostgREST returns database errors as JSON; surface the readable `message` field. */
+/**
+ * Returns a message that is safe to show on a screen. PostgREST errors carry a
+ * JSON `message` field; raw driver text, connection strings, SQL errors and
+ * HTML error pages are replaced with [fallback], so a database password or
+ * internal host never reaches the user.
+ */
 internal fun readableError(
     error: Throwable,
-    fallback: String = "Could not reach the account database. Please try again.",
+    fallback: String = "Something went wrong. Please try again.",
 ): String {
-    val raw = error.message ?: return fallback
-    val dbMessage = Regex("\"message\"\\s*:\\s*\"([^\"]+)\"").find(raw)?.groupValues?.get(1)
-    return dbMessage?.replace("\\\"", "\"") ?: raw
+    val raw = error.message?.trim().orEmpty()
+    if (raw.isEmpty()) return fallback
+
+    val jsonMessage = Regex("\"message\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
+        .find(raw)
+        ?.groupValues
+        ?.get(1)
+        ?.replace("\\\"", "\"")
+        ?.replace("\\\\", "\\")
+
+    if (jsonMessage == null) {
+        // Never show raw JSON envelopes or response bodies.
+        if (raw.startsWith("{") || raw.startsWith("[") ||
+            raw.contains("\"details\"") || raw.contains("\"hint\"") ||
+            raw.contains("\"code\"")
+        ) {
+            return fallback
+        }
+        return safeErrorMessage(raw, fallback)
+    }
+
+    return safeErrorMessage(jsonMessage, fallback)
 }
+
+/** Rejects messages that look like database internals, credentials or HTML. */
+internal fun safeErrorMessage(message: String, fallback: String): String {
+    val text = message.trim()
+    if (text.isEmpty() || text.length > 300) return fallback
+    if (text.any { it.code < 32 || it.code == 127 }) return fallback
+    if (unsafeErrorPattern.containsMatchIn(text)) return fallback
+    return text
+}
+
+private val unsafeErrorPattern = Regex(
+    listOf(
+        "password\\s*[=:]",
+        "passwd|pwd\\s*[=:]",
+        "postgres(?:ql)?://|jdbc:|://",
+        "password authentication failed|authentication failed",
+        "connection (?:string|to server|refused)|could not connect|no connection to the server",
+        "duplicate key value|violates .*constraint",
+        "permission denied for|relation \".*\" does not exist|column \".*\" does not exist",
+        "syntax error at or near|current transaction is aborted|sqlstate|pg_",
+        "stack trace|exception|postgrest",
+        "api[_-]?key|secret|service_role|sb_secret_|bearer\\s+",
+        "role\\s+\"|database .* (?:does not exist|password|connection|starting)",
+        "\\b(?:fatal|error):|<html|<!doctype",
+        "failed to connect|unknownhost|timed? ?out|timeout expired|invalid response status",
+    ).joinToString("|", prefix = "(?i)(", postfix = ")")
+)

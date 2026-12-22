@@ -22,6 +22,7 @@ object DeliveryRepository {
         businessLatitude: Double,
         businessLongitude: Double,
         valleyBoundary: List<List<Double>>,
+        expectedVersion: Int,
     ): AppResult<Unit> = appResultOf("Could not save the delivery settings.") {
         com.nishan.shubhampowerconnect.updateDeliverySettings(
             adminUid = adminUid,
@@ -30,6 +31,7 @@ object DeliveryRepository {
             businessLatitude = businessLatitude,
             businessLongitude = businessLongitude,
             valleyBoundary = valleyBoundary,
+            expectedVersion = expectedVersion,
         )
     }
 }

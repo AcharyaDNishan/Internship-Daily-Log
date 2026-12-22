@@ -62,6 +62,7 @@ data class CatalogListRow(
     val country: String = "",
     val isBrandExclusive: Boolean = false,
     val brandId: String? = null,
+    val version: Int = 1,
 )
 
 suspend fun loadCatalogRows(kind: CatalogKind): AppResult<List<CatalogListRow>> = when (kind) {
@@ -73,6 +74,7 @@ suspend fun loadCatalogRows(kind: CatalogKind): AppResult<List<CatalogListRow>> 
                 subtitle = it.countryOfOrigin.ifBlank { "No country set" },
                 isActive = it.isActive,
                 country = it.countryOfOrigin,
+                version = it.version,
             )
         }
     }
@@ -90,6 +92,7 @@ suspend fun loadCatalogRows(kind: CatalogKind): AppResult<List<CatalogListRow>> 
                 isActive = it.isActive,
                 isBrandExclusive = it.isBrandExclusive,
                 brandId = it.associatedBrandId,
+                version = it.version,
             )
         }
     }
@@ -107,6 +110,7 @@ suspend fun loadCatalogRows(kind: CatalogKind): AppResult<List<CatalogListRow>> 
                 isActive = it.isActive,
                 isBrandExclusive = it.isBrandExclusive,
                 brandId = it.associatedBrandId,
+                version = it.version,
             )
         }
     }
@@ -119,10 +123,17 @@ private suspend fun CatalogKind.updateRow(
     country: String,
     exclusive: Boolean,
     brandId: String?,
+    expectedVersion: Int,
 ): AppResult<Unit> = when (this) {
-    CatalogKind.BRAND -> CatalogAdminRepository.updateBrand(adminUid, id, name, country)
-    CatalogKind.CATEGORY -> CatalogAdminRepository.updateCategory(adminUid, id, name, exclusive, brandId)
-    CatalogKind.GRADE -> CatalogAdminRepository.updateGrade(adminUid, id, name, exclusive, brandId)
+    CatalogKind.BRAND -> CatalogAdminRepository.updateBrand(
+        adminUid, id, name, country, expectedVersion,
+    )
+    CatalogKind.CATEGORY -> CatalogAdminRepository.updateCategory(
+        adminUid, id, name, exclusive, brandId, expectedVersion,
+    )
+    CatalogKind.GRADE -> CatalogAdminRepository.updateGrade(
+        adminUid, id, name, exclusive, brandId, expectedVersion,
+    )
 }
 
 private suspend fun CatalogKind.setRowActive(
@@ -336,6 +347,7 @@ fun CatalogEditDialog(
                                     country = country.trim(),
                                     exclusive = exclusive,
                                     brandId = brandId,
+                                    expectedVersion = row.version,
                                 )
                             },
                         )

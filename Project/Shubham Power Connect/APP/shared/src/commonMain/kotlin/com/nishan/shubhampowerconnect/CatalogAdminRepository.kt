@@ -44,8 +44,11 @@ object CatalogAdminRepository {
         id: String,
         name: String,
         countryOfOrigin: String,
+        expectedVersion: Int,
     ): AppResult<Unit> = mutate("Could not update the brand.") {
-        com.nishan.shubhampowerconnect.updateBrand(adminUid, id, name, countryOfOrigin)
+        com.nishan.shubhampowerconnect.updateBrand(
+            adminUid, id, name, countryOfOrigin, expectedVersion,
+        )
     }
 
     suspend fun setBrandActive(
@@ -73,9 +76,10 @@ object CatalogAdminRepository {
         name: String,
         isBrandExclusive: Boolean,
         brandId: String?,
+        expectedVersion: Int,
     ): AppResult<Unit> = mutate("Could not update the category.") {
         com.nishan.shubhampowerconnect.updateCategory(
-            adminUid, id, name, isBrandExclusive, brandId,
+            adminUid, id, name, isBrandExclusive, brandId, expectedVersion,
         )
     }
 
@@ -104,9 +108,10 @@ object CatalogAdminRepository {
         name: String,
         isBrandExclusive: Boolean,
         brandId: String?,
+        expectedVersion: Int,
     ): AppResult<Unit> = mutate("Could not update the grade.") {
         com.nishan.shubhampowerconnect.updateGrade(
-            adminUid, id, name, isBrandExclusive, brandId,
+            adminUid, id, name, isBrandExclusive, brandId, expectedVersion,
         )
     }
 
@@ -152,6 +157,7 @@ object CatalogAdminRepository {
         gradeId: String,
         price: Double,
         imageUrl: String,
+        expectedVersion: Int,
     ): AppResult<Unit> = mutate("Could not update the product.") {
         com.nishan.shubhampowerconnect.updateProduct(
             adminUid = adminUid,
@@ -163,6 +169,7 @@ object CatalogAdminRepository {
             gradeId = gradeId,
             price = price,
             imageUrl = imageUrl,
+            expectedVersion = expectedVersion,
         )
     }
 

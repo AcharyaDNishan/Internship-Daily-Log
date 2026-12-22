@@ -10,30 +10,87 @@ data class OrdersState(
     val orders: List<Order> = emptyList(),
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
+    val isLoadingMore: Boolean = false,
+    val hasMore: Boolean = false,
+    val loadMoreError: String? = null,
 )
+
+private sealed interface OrdersQuery {
+    data class Mine(val uid: String) : OrdersQuery
+    data class AdminSearch(val adminUid: String, val search: String) : OrdersQuery
+    data class AdminDay(
+        val adminUid: String,
+        val fromMillis: Long,
+        val toMillis: Long,
+    ) : OrdersQuery
+}
+
+private fun OrdersQuery.pageSize(): Int = when (this) {
+    is OrdersQuery.AdminDay -> 50
+    is OrdersQuery.Mine, is OrdersQuery.AdminSearch -> ORDER_PAGE_SIZE
+}
+
+private fun OrdersQuery.fallback(): String = when (this) {
+    is OrdersQuery.AdminSearch -> "Could not load the order history."
+    is OrdersQuery.AdminDay, is OrdersQuery.Mine -> "Could not load orders."
+}
+
+private suspend fun OrdersQuery.fetch(offset: Int): List<Order> = when (this) {
+    is OrdersQuery.Mine -> loadMyOrders(uid, pageSize(), offset)
+    is OrdersQuery.AdminDay -> loadOrdersForDay(
+        adminUid, fromMillis, toMillis, pageSize(), offset,
+    )
+    is OrdersQuery.AdminSearch -> loadAllOrdersForAdmin(
+        adminUid, search, pageSize(), offset,
+    )
+}
 
 /**
  * State holder for order lists and order actions. Server-side pricing and
  * status rules stay in [OrdersApi]; this repository keeps UI state and returns
- * an [AppResult] for every action.
+ * an [AppResult] for every action. Lists load in pages and append with
+ * [loadMore].
  */
 object OrdersRepository {
     private val _state = MutableStateFlow(OrdersState())
     val state: StateFlow<OrdersState> = _state.asStateFlow()
+    private var currentQuery: OrdersQuery? = null
 
-    /** Loads the signed-in customer's own orders. */
-    suspend fun refreshMyOrders(uid: String) {
-        load("Could not load orders.") { loadMyOrders(uid) }
-    }
+    /** Loads the first page of the signed-in customer's own orders. */
+    suspend fun refreshMyOrders(uid: String) = loadFirstPage(OrdersQuery.Mine(uid))
 
-    /** Loads the unfinished orders of one local day for an admin. */
-    suspend fun refreshAdminOrdersForDay(adminUid: String, fromMillis: Long, toMillis: Long) {
-        load("Could not load orders.") { loadOrdersForDay(adminUid, fromMillis, toMillis) }
-    }
+    /** Loads the first page of the unfinished orders of one local day for an admin. */
+    suspend fun refreshAdminOrdersForDay(adminUid: String, fromMillis: Long, toMillis: Long) =
+        loadFirstPage(OrdersQuery.AdminDay(adminUid, fromMillis, toMillis))
 
-    /** Loads every order for the admin history, filtered by [search]. */
-    suspend fun refreshAllOrdersForAdmin(adminUid: String, search: String) {
-        load("Could not load the order history.") { loadAllOrdersForAdmin(adminUid, search) }
+    /** Loads the first page of the admin history, filtered by [search]. */
+    suspend fun refreshAllOrdersForAdmin(adminUid: String, search: String) =
+        loadFirstPage(OrdersQuery.AdminSearch(adminUid, search))
+
+    /** Fetches the next page of the current list and appends it. */
+    suspend fun loadMore() {
+        val query = currentQuery ?: return
+        val state = _state.value
+        if (state.isLoading || state.isLoadingMore || !state.hasMore) return
+        _state.update { it.copy(isLoadingMore = true, loadMoreError = null) }
+        val offset = state.orders.size
+        val result = appResultOf(query.fallback()) { query.fetch(offset) }
+        if (currentQuery != query) return
+        when (result) {
+            is AppResult.Success -> _state.update { current ->
+                val known = current.orders.mapTo(mutableSetOf()) { it.id }
+                val added = result.value.filter { known.add(it.id) }
+                current.copy(
+                    orders = current.orders + added,
+                    isLoadingMore = false,
+                    hasMore = result.value.size >= query.pageSize(),
+                    loadMoreError = null,
+                )
+            }
+            is AppResult.Failure -> _state.update {
+                it.copy(isLoadingMore = false, loadMoreError = result.error.message)
+            }
+        }
     }
 
     /** Places the order on the server and returns the created order row. */
@@ -103,7 +160,7 @@ object OrdersRepository {
         setOrderBilty(adminUid, orderId, url)
     }
 
-    /** Admin only: attaches the transport company's bilty picture URL. */
+    /** Admin only: attaches a transport company's bilty picture URL. */
     suspend fun attachBilty(
         adminUid: String,
         orderId: String,
@@ -113,17 +170,41 @@ object OrdersRepository {
     }
 
     fun clear() {
+        currentQuery = null
         _state.value = OrdersState()
     }
 
-    private suspend fun load(fallback: String, block: suspend () -> List<Order>) {
-        _state.update { it.copy(isLoading = true, errorMessage = null) }
-        when (val result = appResultOf(fallback, block)) {
-            is AppResult.Success -> _state.update {
-                it.copy(orders = result.value, isLoading = false, errorMessage = null)
+    private suspend fun loadFirstPage(query: OrdersQuery) {
+        currentQuery = query
+        _state.update {
+            it.copy(
+                isLoading = true,
+                errorMessage = null,
+                isLoadingMore = false,
+                hasMore = false,
+                loadMoreError = null,
+            )
+        }
+        when (val result = appResultOf(query.fallback()) { query.fetch(0) }) {
+            is AppResult.Success -> {
+                if (currentQuery != query) return
+                _state.update {
+                    it.copy(
+                        orders = result.value,
+                        isLoading = false,
+                        errorMessage = null,
+                        hasMore = result.value.size >= query.pageSize(),
+                    )
+                }
             }
-            is AppResult.Failure -> _state.update {
-                it.copy(isLoading = false, errorMessage = result.error.message)
+            is AppResult.Failure -> {
+                if (currentQuery != query) return
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = result.error.message,
+                    )
+                }
             }
         }
     }

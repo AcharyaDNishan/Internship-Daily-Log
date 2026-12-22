@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -104,9 +105,9 @@ fun OrderHistory(
             Spacer(Modifier.height(4.dp))
             Text(
                 if (search.isBlank()) {
-                    "All orders · ${orders.size}"
+                    "All orders · ${orders.size} loaded"
                 } else {
-                    "${orders.size} result(s) for \"${search.trim()}\""
+                    "${orders.size} loaded result(s) for \"${search.trim()}\""
                 },
                 color = HistoryMuted,
                 fontSize = 12.sp,
@@ -167,6 +168,15 @@ fun OrderHistory(
                         onClick = { viewModel.selectOrder(order) }
                     )
                 }
+                if (state.hasMore || state.isLoadingMore || state.loadMoreError != null) {
+                    item(key = "load-more") {
+                        LoadMoreFooter(
+                            isLoading = state.isLoadingMore,
+                            errorMessage = state.loadMoreError,
+                            onLoadMore = { viewModel.loadMore() },
+                        )
+                    }
+                }
             }
         }
     }
@@ -177,6 +187,42 @@ fun OrderHistory(
             showCustomer = isAdmin,
             onDismiss = { viewModel.selectOrder(null) }
         )
+    }
+}
+
+/** Footer button shared by paged lists: loads the next page or shows its error. */
+@Composable
+internal fun LoadMoreFooter(
+    isLoading: Boolean,
+    errorMessage: String?,
+    onLoadMore: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (errorMessage != null) {
+            Text(
+                text = errorMessage,
+                color = HistoryAccent,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+        }
+        if (isLoading) {
+            CircularProgressIndicator(
+                color = HistoryAccent,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(22.dp),
+            )
+        } else {
+            OutlinedButton(onClick = onLoadMore) {
+                Text("Load more", color = HistoryAccent)
+            }
+        }
     }
 }
 

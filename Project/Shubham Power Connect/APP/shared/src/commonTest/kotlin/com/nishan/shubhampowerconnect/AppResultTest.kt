@@ -112,4 +112,41 @@ class AppResultTest {
         assertEquals(AppErrorKind.VALIDATION, error.kind)
         assertEquals("Please enter your password", error.message)
     }
+
+    @Test
+    fun readableErrorKeepsSafeDatabaseMessage() {
+        val raw = "{\"code\":\"P0001\",\"details\":null,\"hint\":null,\"message\":\"Product not found.\"}"
+
+        assertEquals("Product not found.", readableError(IllegalStateException(raw), "fallback"))
+    }
+
+    @Test
+    fun readableErrorDoesNotExposeDatabasePassword() {
+        val fromJson = "{\"message\":\"connection failed: password=supersecret user=postgres\"}"
+        val fromDriver = "FATAL: password authentication failed for user \"postgres\" jdbc:postgresql://db:5432/app?password=supersecret"
+
+        assertEquals("fallback", readableError(IllegalStateException(fromJson), "fallback"))
+        assertEquals("fallback", readableError(IllegalStateException(fromDriver), "fallback"))
+    }
+
+    @Test
+    fun readableErrorUsesFallbackForHtmlAndRawNetworkErrors() {
+        val html = "<html><body>500 Internal Server Error</body></html>"
+        val network = "java.net.ConnectException: Failed to connect to 10.0.0.5:5432"
+
+        assertEquals("fallback", readableError(IllegalStateException(html), "fallback"))
+        assertEquals("fallback", readableError(IllegalStateException(network), "fallback"))
+    }
+
+    @Test
+    fun safeErrorMessageRejectsInternalDatabaseDetail() {
+        assertEquals(
+            "fallback",
+            safeErrorMessage("duplicate key value violates unique constraint \"users_phone_number_key\"", "fallback"),
+        )
+        assertEquals(
+            "Something went wrong. Please try again.",
+            readableError(IllegalStateException(), "Something went wrong. Please try again."),
+        )
+    }
 }

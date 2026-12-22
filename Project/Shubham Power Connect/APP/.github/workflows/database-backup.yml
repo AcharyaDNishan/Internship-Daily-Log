@@ -1,0 +1,61 @@
+name: Database backup
+
+# Runs a logical pg_dump of the Supabase database every day and keeps the
+# encrypted dump as a workflow artifact for 30 days. Firestore is not used by
+# this app, so a Firestore export would only back up an empty, closed database.
+#
+# Required repository secret:
+#   SUPABASE_DB_URL           direct Postgres connection string (port 5432)
+#   BACKUP_PASSPHRASE         long random passphrase to encrypt the dump
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: database-backup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check secrets
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          if [ -z "$SUPABASE_DB_URL" ] || [ -z "$BACKUP_PASSPHRASE" ]; then
+            echo "::error::Set SUPABASE_DB_URL and BACKUP_PASSPHRASE repository secrets before running backups."
+            exit 1
+          fi
+
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
+      - name: Dump and encrypt database
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          mkdir -p backup
+          stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+          pg_dump "$SUPABASE_DB_URL" --format=custom --no-owner --no-privileges \
+            | gpg --batch --yes --symmetric --cipher-algo AES256 \
+                --passphrase-fd 3 \
+                --output "backup/shubham-power-connect-${stamp}.dump.gpg" \
+                3<<< "$BACKUP_PASSPHRASE"
+          ls -lh backup
+
+      - name: Upload backup
+        uses: actions/upload-artifact@v4
+        with:
+          name: database-backup-${{ github.run_id }}
+          path: backup/*.dump.gpg
+          if-no-files-found: error
+          retention-days: 30

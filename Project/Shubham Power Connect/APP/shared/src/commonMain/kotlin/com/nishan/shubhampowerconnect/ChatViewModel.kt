@@ -24,6 +24,9 @@ data class ChatHomeUiState(
     val items: List<ChatListItem> = emptyList(),
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
+    val hasMoreConversations: Boolean = false,
+    val isLoadingMoreConversations: Boolean = false,
+    val loadMoreError: String? = null,
     val busyId: String? = null,
     val openConversationId: String? = null,
 )
@@ -67,6 +70,9 @@ class ChatHomeViewModel(
                         items = items,
                         isLoading = chat.listLoading,
                         errorMessage = chat.listError,
+                        hasMoreConversations = chat.conversationsHasMore,
+                        isLoadingMoreConversations = chat.conversationsLoadingMore,
+                        loadMoreError = chat.conversationsLoadMoreError,
                         busyId = chat.busyAdminId,
                     )
                 }
@@ -77,6 +83,10 @@ class ChatHomeViewModel(
 
     fun reload() {
         viewModelScope.launch { ChatRepository.loadHome(uid, isAdmin) }
+    }
+
+    fun loadMoreConversations() {
+        viewModelScope.launch { ChatRepository.loadMoreConversations(uid) }
     }
 
     fun openItem(item: ChatListItem) {
@@ -101,6 +111,8 @@ data class ChatRoomUiState(
     val errorMessage: String? = null,
     val isSending: Boolean = false,
     val isLoading: Boolean = false,
+    val hasMoreMessages: Boolean = false,
+    val isLoadingOlder: Boolean = false,
     val partnerName: String = "Chat",
     val input: String = "",
 )
@@ -134,6 +146,8 @@ class ChatRoomViewModel(
                         errorMessage = chat.messagesError,
                         isSending = chat.sending,
                         isLoading = chat.messagesLoading,
+                        hasMoreMessages = chat.messagesHasMore,
+                        isLoadingOlder = chat.messagesLoadingOlder,
                         partnerName = partnerName,
                     )
                 }
@@ -157,6 +171,12 @@ class ChatRoomViewModel(
     }
 
     fun retry() = startPolling()
+
+    fun loadOlder() {
+        viewModelScope.launch {
+            ChatRepository.loadOlderMessages(uid, conversationId)
+        }
+    }
 
     fun send() {
         val text = _uiState.value.input.trim()

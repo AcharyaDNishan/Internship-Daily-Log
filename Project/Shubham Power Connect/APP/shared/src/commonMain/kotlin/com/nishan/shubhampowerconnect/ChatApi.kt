@@ -49,9 +49,22 @@ data class ChatMessage(
     @SerialName("read_at") val readAt: Long = 0,
 )
 
+/** Chat conversations fetched per page; the server also caps each call at 100. */
+const val CHAT_CONVERSATION_PAGE_SIZE = 20
+
+/** Messages fetched per page; the server also caps each call at 100. */
+const val CHAT_MESSAGE_PAGE_SIZE = 50
+
 @Serializable
 private data class ChatUserParams(
     @SerialName("p_user_id") val userId: String,
+)
+
+@Serializable
+private data class ChatListParams(
+    @SerialName("p_user_id") val userId: String,
+    @SerialName("p_limit") val limit: Int,
+    @SerialName("p_offset") val offset: Int,
 )
 
 @Serializable
@@ -64,6 +77,14 @@ private data class ChatPartnerParams(
 private data class ChatConversationParams(
     @SerialName("p_user_id") val userId: String,
     @SerialName("p_conversation_id") val conversationId: String,
+)
+
+@Serializable
+private data class ChatMessagesParams(
+    @SerialName("p_user_id") val userId: String,
+    @SerialName("p_conversation_id") val conversationId: String,
+    @SerialName("p_limit") val limit: Int,
+    @SerialName("p_offset") val offset: Int,
 )
 
 @Serializable
@@ -86,11 +107,15 @@ suspend fun listChatAdmins(uid: String): List<ChatAdmin> =
             .decodeList<ChatAdmin>()
     }
 
-/** Every chat of [uid], newest first. */
-suspend fun listChatConversations(uid: String): List<ChatConversation> =
+/** One page of [uid]'s chats, newest first. */
+suspend fun listChatConversations(
+    uid: String,
+    limit: Int = CHAT_CONVERSATION_PAGE_SIZE,
+    offset: Int = 0,
+): List<ChatConversation> =
     chatCall("Could not load your chats.") {
         supabase.postgrest
-            .rpc("chat_conversations", ChatUserParams(uid))
+            .rpc("chat_conversations", ChatListParams(uid, limit, offset))
             .decodeList<ChatConversation>()
     }
 
@@ -108,13 +133,18 @@ suspend fun startConversation(uid: String, partnerId: String): String {
         ?: throw IllegalStateException("Could not open the chat.")
 }
 
-/** Messages of one chat, oldest first. */
-suspend fun listChatMessages(uid: String, conversationId: String): List<ChatMessage> =
+/** The newest [limit] messages of one chat, shown oldest first. */
+suspend fun listChatMessages(
+    uid: String,
+    conversationId: String,
+    limit: Int = CHAT_MESSAGE_PAGE_SIZE,
+    offset: Int = 0,
+): List<ChatMessage> =
     chatCall("Could not load the messages.") {
         supabase.postgrest
             .rpc(
                 "chat_messages",
-                ChatConversationParams(userId = uid, conversationId = conversationId),
+                ChatMessagesParams(uid, conversationId, limit, offset),
             )
             .decodeList<ChatMessage>()
     }

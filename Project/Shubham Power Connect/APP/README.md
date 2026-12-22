@@ -108,6 +108,39 @@ All Supabase tables have row-level security enabled and client roles have no
 table access except public stock reads. The SQL tests fail if any public table
 loses RLS.
 
+### Database indexes and backups
+
+The schema indexes the columns used by the app's lookups and sorts, including
+phone identity, company name, open admin orders, chat recency and the session
+access token hash used by every signed-in request. Re-run `supabase/schema.sql`
+to create any missing index.
+
+Firestore is not used, so do not schedule Firestore exports; they would only
+copy an empty database. Back up the Supabase PostgreSQL database instead:
+
+1. On a Supabase paid plan, turn on daily automatic backups (and point-in-time
+   recovery if needed) in Supabase Dashboard -> Database -> Backups. This is
+   the primary backup and needs no setup in this repo.
+2. For an off-site daily copy that works on any plan, add two GitHub repository
+   secrets for `.github/workflows/database-backup.yml`:
+   - `SUPABASE_DB_URL` — the direct Postgres connection string (port 5432, not
+     the pooler) with the database password URL-encoded.
+   - `BACKUP_PASSPHRASE` — a long random passphrase.
+
+   The workflow runs daily at 02:00 UTC (and on manual dispatch), encrypts a
+   `pg_dump` with GPG and keeps the artifact for 30 days. Keep the passphrase
+   in a password manager; without it the backup cannot be restored:
+
+   ```bash
+   gpg --decrypt --passphrase '<passphrase>' backup.dump.gpg > backup.dump
+   pg_restore --no-owner --no-privileges --clean --if-exists \
+     --dbname "$SUPABASE_DB_URL" backup.dump
+   ```
+
+A database dump does not include uploaded Storage file bytes (product,
+profile, banner and invoice images). Back those up separately from the
+Supabase Storage dashboard or a Storage sync job.
+
 ### Edge Function configuration (`send-push`)
 
 1. Copy `supabase/functions/.env.example` to `supabase/functions/.env`

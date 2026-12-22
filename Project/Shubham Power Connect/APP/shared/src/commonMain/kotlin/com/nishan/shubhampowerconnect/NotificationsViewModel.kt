@@ -13,9 +13,12 @@ data class NotificationsUiState(
     val items: List<AppNotification> = emptyList(),
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
+    val isLoadingMore: Boolean = false,
+    val hasMore: Boolean = false,
+    val loadMoreError: String? = null,
 )
 
-/** Loads notifications and marks them read through the server. */
+/** Loads notifications in pages and marks them read through the server. */
 class NotificationsViewModel(private val uid: String) : ViewModel() {
     private val _uiState = MutableStateFlow(NotificationsUiState())
     val uiState: StateFlow<NotificationsUiState> = _uiState.asStateFlow()
@@ -26,13 +29,49 @@ class NotificationsViewModel(private val uid: String) : ViewModel() {
 
     fun reload() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            when (val result = NotificationsRepository.list(uid)) {
+            _uiState.update {
+                it.copy(
+                    isLoading = true,
+                    errorMessage = null,
+                    isLoadingMore = false,
+                    hasMore = false,
+                    loadMoreError = null,
+                )
+            }
+            when (val result = NotificationsRepository.list(uid, NOTIFICATION_PAGE_SIZE, 0)) {
                 is AppResult.Success -> _uiState.update {
-                    it.copy(items = result.value, isLoading = false)
+                    it.copy(
+                        items = result.value,
+                        isLoading = false,
+                        hasMore = result.value.size >= NOTIFICATION_PAGE_SIZE,
+                    )
                 }
                 is AppResult.Failure -> _uiState.update {
                     it.copy(isLoading = false, errorMessage = result.error.message)
+                }
+            }
+        }
+    }
+
+    /** Fetches the next page and appends it to the list. */
+    fun loadMore() {
+        val state = _uiState.value
+        if (state.isLoading || state.isLoadingMore || !state.hasMore) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMore = true, loadMoreError = null) }
+            val offset = state.items.size
+            when (val result = NotificationsRepository.list(uid, NOTIFICATION_PAGE_SIZE, offset)) {
+                is AppResult.Success -> _uiState.update { current ->
+                    val known = current.items.mapTo(mutableSetOf()) { it.id }
+                    val added = result.value.filter { known.add(it.id) }
+                    current.copy(
+                        items = current.items + added,
+                        isLoadingMore = false,
+                        hasMore = result.value.size >= NOTIFICATION_PAGE_SIZE,
+                    )
+                }
+                is AppResult.Failure -> _uiState.update {
+                    it.copy(isLoadingMore = false, loadMoreError = result.error.message)
                 }
             }
         }

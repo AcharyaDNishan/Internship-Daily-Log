@@ -1322,6 +1322,7 @@ fun ViewAllProducts(
                                     gradeId = product.gradeId,
                                     price = row.price,
                                     imageUrl = product.imageUrl,
+                                    expectedVersion = product.version,
                                 )
                                 else -> AppResult.Success(Unit)
                             }

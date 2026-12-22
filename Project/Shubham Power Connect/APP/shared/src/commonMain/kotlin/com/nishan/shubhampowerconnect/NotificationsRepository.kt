@@ -4,9 +4,13 @@ import kotlinx.coroutines.flow.Flow
 
 /** Repository for the signed-in user's notifications and unread count. */
 object NotificationsRepository {
-    suspend fun list(uid: String): AppResult<List<AppNotification>> =
+    suspend fun list(
+        uid: String,
+        limit: Int = NOTIFICATION_PAGE_SIZE,
+        offset: Int = 0,
+    ): AppResult<List<AppNotification>> =
         appResultOf("Could not load your notifications.") {
-            com.nishan.shubhampowerconnect.listNotifications(uid)
+            com.nishan.shubhampowerconnect.listNotifications(uid, limit, offset)
         }
 
     suspend fun markRead(uid: String, notificationId: String): AppResult<Unit> =

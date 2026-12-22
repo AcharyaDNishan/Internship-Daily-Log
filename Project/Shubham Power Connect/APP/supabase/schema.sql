@@ -3,6 +3,9 @@
 -- Run this once in the Supabase SQL editor (or `supabase db execute -f supabase/schema.sql`).
 -- It expects a fresh database: the app's `users` table here replaces the old
 -- Firebase-shaped table from schema.sql.
+--
+-- Every timestamp column is a bigint holding UTC epoch milliseconds. The app
+-- formats these values in the device's local time zone for display.
 
 create schema if not exists extensions;
 create extension if not exists pgcrypto with schema extensions;
@@ -541,6 +544,10 @@ create index if not exists users_phone_number_idx on public.users (phone_number)
 create unique index if not exists users_phone_identity_key
     on public.users (public.normalize_phone(phone_number));
 create index if not exists users_vat_number_idx on public.users (vat_number);
+-- Company lookups (members, admin company list, blacklist checks) match on
+-- the trimmed, lowercased name. The index keeps those reads off a full scan.
+create index if not exists users_company_name_idx
+    on public.users (lower(trim(company_name)));
 
 -- The table may already exist from an earlier run, so add the location columns here too.
 alter table public.users add column if not exists location_latitude double precision not null default 0;
@@ -639,7 +646,8 @@ begin
         where u.id = v_id
            or public.normalize_phone(u.phone_number) = v_phone
     ) then
-        raise exception 'An account with this phone number already exists.';
+        -- Generic wording: do not reveal whether this phone already has an account.
+        raise exception 'Could not create this account. Please check the details and try again.';
     end if;
 
     begin
@@ -653,9 +661,9 @@ begin
         );
     exception when unique_violation then
         -- Two signups for the same phone can pass the check above at the same
-        -- time. The unique index catches that race, and the client gets the
-        -- same readable message instead of a raw database error.
-        raise exception 'An account with this phone number already exists.';
+        -- time. The unique index catches that race, and the client gets a
+        -- generic message instead of a raw database error.
+        raise exception 'Could not create this account. Please check the details and try again.';
     end;
 
     return query select u.id, u.phone_number from public.users u where u.id = v_id;
@@ -897,7 +905,7 @@ begin
         where u.id = v_id
            or public.normalize_phone(u.phone_number) = v_phone
     ) then
-        raise exception 'An account with this phone number already exists.';
+        raise exception 'Could not create this account. Please check the details and try again.';
     end if;
 
     begin
@@ -910,7 +918,7 @@ begin
             (extract(epoch from now()) * 1000)::bigint
         );
     exception when unique_violation then
-        raise exception 'An account with this phone number already exists.';
+        raise exception 'Could not create this account. Please check the details and try again.';
     end;
 
     return query select u.id, u.phone_number, u.role from public.users u where u.id = v_id;
@@ -939,6 +947,8 @@ create table if not exists public.brands (
 
 create unique index if not exists brands_name_key on public.brands (lower(name));
 
+alter table public.brands add column if not exists version integer not null default 1;
+
 create table if not exists public.categories (
     id text primary key default gen_random_uuid()::text,
     name text not null,
@@ -951,6 +961,8 @@ create table if not exists public.categories (
 create unique index if not exists categories_name_key on public.categories (lower(name));
 create index if not exists categories_brand_idx on public.categories (associated_brand_id);
 
+alter table public.categories add column if not exists version integer not null default 1;
+
 create table if not exists public.grades (
     id text primary key default gen_random_uuid()::text,
     name text not null,
@@ -962,6 +974,8 @@ create table if not exists public.grades (
 
 create unique index if not exists grades_name_key on public.grades (lower(name));
 create index if not exists grades_brand_idx on public.grades (associated_brand_id);
+
+alter table public.grades add column if not exists version integer not null default 1;
 
 alter table public.brands enable row level security;
 alter table public.categories enable row level security;
@@ -990,18 +1004,20 @@ $$;
 
 -- Reads -------------------------------------------------------------------
 
+drop function if exists public.list_brands();
 create or replace function public.list_brands()
-returns table (id text, name text, country_of_origin text, is_active boolean)
+returns table (id text, name text, country_of_origin text, is_active boolean, version integer)
 language sql
 stable
 security definer
 set search_path = public, pg_temp
 as $$
-    select b.id, b.name, b.country_of_origin, b.is_active
+    select b.id, b.name, b.country_of_origin, b.is_active, b.version
     from public.brands b
     order by b.is_active desc, lower(b.name);
 $$;
 
+drop function if exists public.list_categories();
 create or replace function public.list_categories()
 returns table (
     id text,
@@ -1009,19 +1025,21 @@ returns table (
     is_brand_exclusive boolean,
     associated_brand_id text,
     associated_brand_name text,
-    is_active boolean
+    is_active boolean,
+    version integer
 )
 language sql
 stable
 security definer
 set search_path = public, pg_temp
 as $$
-    select c.id, c.name, c.is_brand_exclusive, c.associated_brand_id, b.name, c.is_active
+    select c.id, c.name, c.is_brand_exclusive, c.associated_brand_id, b.name, c.is_active, c.version
     from public.categories c
     left join public.brands b on b.id = c.associated_brand_id
     order by c.is_active desc, lower(c.name);
 $$;
 
+drop function if exists public.list_grades();
 create or replace function public.list_grades()
 returns table (
     id text,
@@ -1029,14 +1047,15 @@ returns table (
     is_brand_exclusive boolean,
     associated_brand_id text,
     associated_brand_name text,
-    is_active boolean
+    is_active boolean,
+    version integer
 )
 language sql
 stable
 security definer
 set search_path = public, pg_temp
 as $$
-    select g.id, g.name, g.is_brand_exclusive, g.associated_brand_id, b.name, g.is_active
+    select g.id, g.name, g.is_brand_exclusive, g.associated_brand_id, b.name, g.is_active, g.version
     from public.grades g
     left join public.brands b on b.id = g.associated_brand_id
     order by g.is_active desc, lower(g.name);
@@ -1073,11 +1092,14 @@ begin
 end;
 $$;
 
+drop function if exists public.update_brand(text, text, text, text);
+
 create or replace function public.update_brand(
     p_admin_id text,
     p_id text,
     p_name text,
-    p_country text
+    p_country text,
+    p_expected_version integer
 )
 returns void
 language plpgsql
@@ -1088,6 +1110,7 @@ declare
     v_name text := public.valid_text(p_name, 100, 'Brand name');
     v_country text := public.valid_text(p_country, 100, 'Country');
     v_id text := public.valid_id(p_id, 'brand ID');
+    v_version integer;
 begin
     perform public.assert_admin(p_admin_id);
 
@@ -1095,8 +1118,17 @@ begin
         raise exception 'Enter a brand name.';
     end if;
 
-    if not exists (select 1 from public.brands b where b.id = v_id) then
+    select b.version into v_version
+      from public.brands b
+     where b.id = v_id
+       for update;
+
+    if v_version is null then
         raise exception 'Brand not found.';
+    end if;
+
+    if p_expected_version is null or v_version <> p_expected_version then
+        raise exception 'This brand was changed by another person. Reload and try again.';
     end if;
 
     if exists (
@@ -1108,7 +1140,8 @@ begin
 
     update public.brands
     set name = v_name,
-        country_of_origin = v_country
+        country_of_origin = v_country,
+        version = version + 1
     where id = v_id;
 end;
 $$;
@@ -1180,12 +1213,15 @@ begin
 end;
 $$;
 
+drop function if exists public.update_category(text, text, text, boolean, text);
+
 create or replace function public.update_category(
     p_admin_id text,
     p_id text,
     p_name text,
     p_is_brand_exclusive boolean,
-    p_brand_id text
+    p_brand_id text,
+    p_expected_version integer
 )
 returns void
 language plpgsql
@@ -1197,6 +1233,7 @@ declare
     v_exclusive boolean := coalesce(p_is_brand_exclusive, false);
     v_brand_id text := public.valid_optional_id(p_brand_id, 'brand ID');
     v_id text := public.valid_id(p_id, 'category ID');
+    v_version integer;
 begin
     perform public.assert_admin(p_admin_id);
 
@@ -1204,8 +1241,17 @@ begin
         raise exception 'Enter a category name.';
     end if;
 
-    if not exists (select 1 from public.categories c where c.id = v_id) then
+    select c.version into v_version
+      from public.categories c
+     where c.id = v_id
+       for update;
+
+    if v_version is null then
         raise exception 'Category not found.';
+    end if;
+
+    if p_expected_version is null or v_version <> p_expected_version then
+        raise exception 'This category was changed by another person. Reload and try again.';
     end if;
 
     if v_exclusive then
@@ -1229,7 +1275,8 @@ begin
     update public.categories
     set name = v_name,
         is_brand_exclusive = v_exclusive,
-        associated_brand_id = v_brand_id
+        associated_brand_id = v_brand_id,
+        version = version + 1
     where id = v_id;
 end;
 $$;
@@ -1301,12 +1348,15 @@ begin
 end;
 $$;
 
+drop function if exists public.update_grade(text, text, text, boolean, text);
+
 create or replace function public.update_grade(
     p_admin_id text,
     p_id text,
     p_name text,
     p_is_brand_exclusive boolean,
-    p_brand_id text
+    p_brand_id text,
+    p_expected_version integer
 )
 returns void
 language plpgsql
@@ -1318,6 +1368,7 @@ declare
     v_exclusive boolean := coalesce(p_is_brand_exclusive, false);
     v_brand_id text := public.valid_optional_id(p_brand_id, 'brand ID');
     v_id text := public.valid_id(p_id, 'grade ID');
+    v_version integer;
 begin
     perform public.assert_admin(p_admin_id);
 
@@ -1325,8 +1376,17 @@ begin
         raise exception 'Enter a grade name.';
     end if;
 
-    if not exists (select 1 from public.grades g where g.id = v_id) then
+    select g.version into v_version
+      from public.grades g
+     where g.id = v_id
+       for update;
+
+    if v_version is null then
         raise exception 'Grade not found.';
+    end if;
+
+    if p_expected_version is null or v_version <> p_expected_version then
+        raise exception 'This grade was changed by another person. Reload and try again.';
     end if;
 
     if v_exclusive then
@@ -1350,7 +1410,8 @@ begin
     update public.grades
     set name = v_name,
         is_brand_exclusive = v_exclusive,
-        associated_brand_id = v_brand_id
+        associated_brand_id = v_brand_id,
+        version = version + 1
     where id = v_id;
 end;
 $$;
@@ -1382,13 +1443,13 @@ grant execute on function public.list_brands() to anon, authenticated;
 grant execute on function public.list_categories() to anon, authenticated;
 grant execute on function public.list_grades() to anon, authenticated;
 grant execute on function public.create_brand(text, text, text) to anon, authenticated;
-grant execute on function public.update_brand(text, text, text, text) to anon, authenticated;
+grant execute on function public.update_brand(text, text, text, text, integer) to anon, authenticated;
 grant execute on function public.set_brand_active(text, text, boolean) to anon, authenticated;
 grant execute on function public.create_category(text, text, boolean, text) to anon, authenticated;
-grant execute on function public.update_category(text, text, text, boolean, text) to anon, authenticated;
+grant execute on function public.update_category(text, text, text, boolean, text, integer) to anon, authenticated;
 grant execute on function public.set_category_active(text, text, boolean) to anon, authenticated;
 grant execute on function public.create_grade(text, text, boolean, text) to anon, authenticated;
-grant execute on function public.update_grade(text, text, text, boolean, text) to anon, authenticated;
+grant execute on function public.update_grade(text, text, text, boolean, text, integer) to anon, authenticated;
 grant execute on function public.set_grade_active(text, text, boolean) to anon, authenticated;
 
 -- 7. Products --------------------------------------------------------------
@@ -1412,6 +1473,11 @@ create table if not exists public.products (
 create index if not exists products_brand_idx on public.products (brand_id);
 create index if not exists products_category_idx on public.products (category_id);
 create index if not exists products_grade_idx on public.products (grade_id);
+-- list_products returns rows in this order, so the index removes the sort.
+create index if not exists products_active_name_idx
+    on public.products (is_active desc, lower(name));
+
+alter table public.products add column if not exists version integer not null default 1;
 
 alter table public.products enable row level security;
 revoke all on table public.products from anon, authenticated;
@@ -1514,7 +1580,8 @@ returns table (
     price numeric,
     image_url text,
     is_active boolean,
-    stock_quantity integer
+    stock_quantity integer,
+    version integer
 )
 language sql
 stable
@@ -1526,7 +1593,8 @@ as $$
            p.category_id, c.name,
            p.grade_id, g.name,
            p.price, p.image_url, p.is_active,
-           coalesce(i.stock_quantity, 0)
+           coalesce(i.stock_quantity, 0),
+           p.version
     from public.products p
     join public.brands b on b.id = p.brand_id
     join public.categories c on c.id = p.category_id
@@ -1597,6 +1665,8 @@ begin
 end;
 $$;
 
+drop function if exists public.update_product(text, text, text, text, text, text, text, numeric, text);
+
 create or replace function public.update_product(
     p_admin_id text,
     p_id text,
@@ -1606,7 +1676,8 @@ create or replace function public.update_product(
     p_category_id text,
     p_grade_id text,
     p_price numeric,
-    p_image_url text
+    p_image_url text,
+    p_expected_version integer
 )
 returns void
 language plpgsql
@@ -1622,6 +1693,7 @@ declare
     v_price numeric := public.valid_amount(p_price, 'Price');
     v_image_url text := public.valid_url(p_image_url, 'product image');
     v_id text := public.valid_id(p_id, 'product ID');
+    v_version integer;
 begin
     perform public.assert_admin(p_admin_id);
 
@@ -1629,8 +1701,17 @@ begin
         raise exception 'Enter a product name.';
     end if;
 
-    if not exists (select 1 from public.products p where p.id = v_id) then
+    select p.version into v_version
+      from public.products p
+     where p.id = v_id
+       for update;
+
+    if v_version is null then
         raise exception 'Product not found.';
+    end if;
+
+    if p_expected_version is null or v_version <> p_expected_version then
+        raise exception 'This product was changed by another person. Reload and try again.';
     end if;
 
     perform public.assert_product_relations(v_brand_id, v_category_id, v_grade_id);
@@ -1642,7 +1723,8 @@ begin
         category_id = v_category_id,
         grade_id = v_grade_id,
         price = v_price,
-        image_url = v_image_url
+        image_url = v_image_url,
+        version = version + 1
     where id = v_id;
 end;
 $$;
@@ -1703,7 +1785,7 @@ $$;
 
 grant execute on function public.list_products() to anon, authenticated;
 grant execute on function public.create_product(text, text, text, text, text, text, numeric, text, integer) to anon, authenticated;
-grant execute on function public.update_product(text, text, text, text, text, text, text, numeric, text) to anon, authenticated;
+grant execute on function public.update_product(text, text, text, text, text, text, text, numeric, text, integer) to anon, authenticated;
 grant execute on function public.set_product_active(text, text, boolean) to anon, authenticated;
 grant execute on function public.set_stock(text, text, integer) to anon, authenticated;
 
@@ -1956,6 +2038,14 @@ create index if not exists orders_user_idx
 
 create index if not exists orders_day_idx
     on public.orders (ordered_at desc, status);
+-- Admin order history pages newest first by ordered_at, then id.
+create index if not exists orders_recent_idx
+    on public.orders (ordered_at desc, id desc);
+-- The admin day list reads only unfinished orders by ordered_at range. A small
+-- partial index avoids walking completed orders for every date range.
+create index if not exists orders_open_day_idx
+    on public.orders (ordered_at, id)
+    where status <> 'COMPLETED';
 
 alter table public.orders enable row level security;
 revoke all on table public.orders from anon, authenticated;
@@ -1981,7 +2071,11 @@ revoke all on table public.order_items from anon, authenticated;
 
 drop function if exists public.list_my_orders(text);
 
-create or replace function public.list_my_orders(p_user_id text)
+create or replace function public.list_my_orders(
+    p_user_id text,
+    p_limit integer default 20,
+    p_offset integer default 0
+)
 returns table (
     id text,
     order_number text,
@@ -2001,6 +2095,9 @@ stable
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+    v_limit integer := least(greatest(coalesce(p_limit, 20), 1), 100);
+    v_offset integer := greatest(coalesce(p_offset, 0), 0);
 begin
     perform public.assert_authenticated(p_user_id);
 
@@ -2010,7 +2107,8 @@ begin
            o.invoice_url, o.bilty_url, o.ordered_at, o.completed_at
     from public.orders o
     where o.user_id = p_user_id
-    order by o.ordered_at desc, o.id desc;
+    order by o.ordered_at desc, o.id desc
+    limit v_limit offset v_offset;
 end;
 $$;
 
@@ -2019,7 +2117,9 @@ drop function if exists public.list_orders_for_admin(text, bigint, bigint);
 create or replace function public.list_orders_for_admin(
     p_admin_id text,
     p_from bigint,
-    p_to bigint
+    p_to bigint,
+    p_limit integer default 50,
+    p_offset integer default 0
 )
 returns table (
     id text,
@@ -2043,6 +2143,8 @@ as $$
 declare
     v_from bigint := coalesce(p_from, 0);
     v_to bigint := coalesce(p_to, 0);
+    v_limit integer := least(greatest(coalesce(p_limit, 50), 1), 100);
+    v_offset integer := greatest(coalesce(p_offset, 0), 0);
 begin
     perform public.assert_admin(p_admin_id);
 
@@ -2058,7 +2160,8 @@ begin
         where o.ordered_at >= v_from
           and o.ordered_at < v_to
           and o.status <> 'COMPLETED'
-        order by o.ordered_at asc, o.id asc;
+        order by o.ordered_at asc, o.id asc
+        limit v_limit offset v_offset;
 end;
 $$;
 
@@ -2069,7 +2172,9 @@ drop function if exists public.list_all_orders_for_admin(text, text);
 -- and phone number are matched.
 create or replace function public.list_all_orders_for_admin(
     p_admin_id text,
-    p_search text default ''
+    p_search text default '',
+    p_limit integer default 20,
+    p_offset integer default 0
 )
 returns table (
     id text,
@@ -2095,6 +2200,8 @@ as $$
 declare
     v_term text := public.valid_text(p_search, 100, 'Search text');
     v_search text := '%' || lower(trim(coalesce(p_search, ''))) || '%';
+    v_limit integer := least(greatest(coalesce(p_limit, 20), 1), 100);
+    v_offset integer := greatest(coalesce(p_offset, 0), 0);
 begin
     perform public.assert_admin(p_admin_id);
 
@@ -2118,7 +2225,8 @@ begin
            or lower(coalesce(u.company_name, '')) like v_search
            or lower(coalesce(u.representative_name, '')) like v_search
            or lower(u.phone_number) like v_search
-        order by o.ordered_at desc, o.id desc;
+        order by o.ordered_at desc, o.id desc
+        limit v_limit offset v_offset;
 end;
 $$;
 
@@ -2234,7 +2342,9 @@ begin
         raise exception 'One or more products are no longer available.';
     end if;
 
-    v_number := 'ORD-' || to_char(now(), 'YYYYMMDD') || '-' ||
+    -- The order number uses the shop's local (Nepal) business day so it matches
+    -- the date shown in the app. Stored timestamps stay UTC epoch milliseconds.
+    v_number := 'ORD-' || to_char(timezone('Asia/Kathmandu', now()), 'YYYYMMDD') || '-' ||
                 upper(substr(replace(v_id, '-', ''), 1, 6));
 
     -- The header exists while lines are written; the total and summary are set
@@ -2539,9 +2649,9 @@ begin
 end;
 $$;
 
-grant execute on function public.list_my_orders(text) to anon, authenticated;
-grant execute on function public.list_orders_for_admin(text, bigint, bigint) to anon, authenticated;
-grant execute on function public.list_all_orders_for_admin(text, text) to anon, authenticated;
+grant execute on function public.list_my_orders(text, integer, integer) to anon, authenticated;
+grant execute on function public.list_orders_for_admin(text, bigint, bigint, integer, integer) to anon, authenticated;
+grant execute on function public.list_all_orders_for_admin(text, text, integer, integer) to anon, authenticated;
 grant execute on function public.list_order_items(text, text) to anon, authenticated;
 grant execute on function public.place_order(text, jsonb, text, text, numeric) to anon, authenticated;
 grant execute on function public.advance_order_status(text, text, text) to anon, authenticated;
@@ -2592,6 +2702,8 @@ create table if not exists public.delivery_settings (
     ]'::jsonb,
     updated_at bigint not null default (extract(epoch from now()) * 1000)::bigint
 );
+
+alter table public.delivery_settings add column if not exists version integer not null default 1;
 
 insert into public.delivery_settings (setting_id)
 values ('default')
@@ -2804,13 +2916,16 @@ grant execute on function public.quote_delivery_for_user(text, boolean) to anon,
 
 -- Updates the single delivery settings row. Admin only. The valley boundary
 -- is a JSON array of [latitude, longitude] points, at least three of them.
+drop function if exists public.update_delivery_settings(text, numeric, numeric, double precision, double precision, jsonb);
+
 create or replace function public.update_delivery_settings(
     p_admin_id text,
     p_delivery_rate_per_km numeric,
     p_minimum_delivery_fee numeric,
     p_business_latitude double precision,
     p_business_longitude double precision,
-    p_valley_boundary jsonb
+    p_valley_boundary jsonb,
+    p_expected_version integer
 )
 returns void
 language plpgsql
@@ -2826,6 +2941,7 @@ declare
     v_lat double precision;
     v_lng double precision;
     v_updated_at bigint := (extract(epoch from now()) * 1000)::bigint;
+    v_version integer;
 begin
     perform public.assert_admin(p_admin_id);
 
@@ -2867,13 +2983,27 @@ begin
         end if;
     end loop;
 
+    select ds.version into v_version
+      from public.delivery_settings ds
+     where ds.setting_id = 'default'
+       for update;
+
+    if v_version is null then
+        raise exception 'Delivery settings not found.';
+    end if;
+
+    if p_expected_version is null or v_version <> p_expected_version then
+        raise exception 'Delivery settings were changed by another person. Reload and try again.';
+    end if;
+
     update public.delivery_settings
        set delivery_rate_per_km = v_rate,
            minimum_delivery_fee = v_min_fee,
            business_latitude = p_business_latitude,
            business_longitude = p_business_longitude,
            valley_boundary = p_valley_boundary,
-           updated_at = v_updated_at
+           updated_at = v_updated_at,
+           version = version + 1
      where setting_id = 'default';
 
     if not found then
@@ -2889,16 +3019,18 @@ begin
 end;
 $$;
 
-grant execute on function public.update_delivery_settings(text, numeric, numeric, double precision, double precision, jsonb) to anon, authenticated;
+grant execute on function public.update_delivery_settings(text, numeric, numeric, double precision, double precision, jsonb, integer) to anon, authenticated;
 
 -- Admin-only read of the delivery settings, used by the admin settings screen.
+drop function if exists public.get_delivery_settings(text);
 create or replace function public.get_delivery_settings(p_admin_id text)
 returns table (
     delivery_rate_per_km numeric,
     minimum_delivery_fee numeric,
     business_latitude double precision,
     business_longitude double precision,
-    valley_boundary jsonb
+    valley_boundary jsonb,
+    version integer
 )
 language plpgsql
 stable
@@ -2913,7 +3045,8 @@ begin
            ds.minimum_delivery_fee,
            ds.business_latitude,
            ds.business_longitude,
-           ds.valley_boundary
+           ds.valley_boundary,
+           ds.version
       from public.delivery_settings ds
      where ds.setting_id = 'default';
 
@@ -2923,7 +3056,8 @@ begin
                0::numeric,
                27.69017327651295::double precision,
                85.27912908697715::double precision,
-               '[]'::jsonb;
+               '[]'::jsonb,
+               1::integer;
     end if;
 end;
 $$;
@@ -3640,7 +3774,7 @@ begin
     from public.users u
     where public.normalize_phone(u.phone_number) = v_phone;
     if v_user_id is null then
-        raise exception 'No account found for this phone number.';
+        raise exception 'Could not create a reset code for this phone number.';
     end if;
 
     -- A new code replaces any earlier unused one for this account.
@@ -3696,9 +3830,10 @@ begin
     from public.users u
     where public.normalize_phone(u.phone_number) = v_phone;
     if v_user_id is null then
-        -- Return instead of raising, so the attempt stays counted in the
-        -- rate limit table. A raised error rolls the count back.
-        return query select 'No account found for this phone number.'::text;
+        -- Same reply as a wrong code: do not reveal whether this phone has an
+        -- account. Return instead of raising, so the attempt stays counted in
+        -- the rate limit table. A raised error rolls the count back.
+        return query select 'That reset code is invalid or has expired. Ask Shubham Power for a new code.'::text;
         return;
     end if;
 
@@ -3764,6 +3899,10 @@ create table if not exists public.user_sessions (
 );
 
 create index if not exists user_sessions_user_id_idx on public.user_sessions (user_id);
+-- Every authenticated RPC looks up the session by access token hash. Without
+-- this index that lookup scans the whole session table on each request.
+create index if not exists user_sessions_access_idx
+    on public.user_sessions (access_token_hash);
 create unique index if not exists user_sessions_refresh_key on public.user_sessions (refresh_token_hash);
 
 alter table public.user_sessions enable row level security;
@@ -4240,8 +4379,14 @@ create table if not exists public.messages (
     created_at bigint not null default (extract(epoch from now()) * 1000)::bigint
 );
 
-create index if not exists conversations_customer_idx on public.conversations (customer_id);
-create index if not exists conversations_admin_idx on public.conversations (admin_id);
+-- chat_conversations lists each side newest first; the composite indexes
+-- cover both the participant filter and the last_message_at sort.
+drop index if exists public.conversations_customer_idx;
+drop index if exists public.conversations_admin_idx;
+create index if not exists conversations_customer_idx
+    on public.conversations (customer_id, last_message_at desc);
+create index if not exists conversations_admin_idx
+    on public.conversations (admin_id, last_message_at desc);
 -- read_at is 0 while the other person has not opened the chat yet. It
 -- holds the time the message was read, in milliseconds.
 alter table public.messages
@@ -4366,7 +4511,11 @@ $$;
 
 -- Every chat of the caller with the other person's name and the last line.
 drop function if exists public.chat_conversations(text);
-create or replace function public.chat_conversations(p_user_id text)
+create or replace function public.chat_conversations(
+    p_user_id text,
+    p_limit integer default 20,
+    p_offset integer default 0
+)
 returns table (
     conversation_id uuid,
     partner_id text,
@@ -4383,6 +4532,8 @@ set search_path = public, pg_temp
 as $$
 declare
     v_user_id text := public.valid_id(p_user_id, 'user ID');
+    v_limit integer := least(greatest(coalesce(p_limit, 20), 1), 100);
+    v_offset integer := greatest(coalesce(p_offset, 0), 0);
 begin
     perform public.assert_authenticated(v_user_id);
 
@@ -4412,7 +4563,8 @@ begin
           and ms.read_at = 0
     ) u on true
     where c.customer_id = v_user_id or c.admin_id = v_user_id
-    order by c.last_message_at desc;
+    order by c.last_message_at desc
+    limit v_limit offset v_offset;
 end;
 $$;
 
@@ -4420,7 +4572,12 @@ $$;
 -- while the other person has not read the line yet.
 drop function if exists public.list_messages(text, uuid);
 drop function if exists public.chat_messages(text, uuid);
-create or replace function public.chat_messages(p_user_id text, p_conversation_id uuid)
+create or replace function public.chat_messages(
+    p_user_id text,
+    p_conversation_id uuid,
+    p_limit integer default 50,
+    p_offset integer default 0
+)
 returns table (id uuid, sender_id text, body text, created_at bigint, read_at bigint)
 language plpgsql
 stable
@@ -4429,6 +4586,8 @@ set search_path = public, pg_temp
 as $$
 declare
     v_user_id text := public.valid_id(p_user_id, 'user ID');
+    v_limit integer := least(greatest(coalesce(p_limit, 50), 1), 100);
+    v_offset integer := greatest(coalesce(p_offset, 0), 0);
 begin
     perform public.assert_authenticated(v_user_id);
 
@@ -4440,11 +4599,17 @@ begin
         raise exception 'This chat does not belong to you.';
     end if;
 
+    -- Take the newest page, then show it oldest-first for the chat screen.
     return query
-    select m.id, m.sender_id, m.body, m.created_at, m.read_at
-    from public.messages m
-    where m.conversation_id = p_conversation_id
-    order by m.created_at;
+    select page.id, page.sender_id, page.body, page.created_at, page.read_at
+    from (
+        select m.id, m.sender_id, m.body, m.created_at, m.read_at
+        from public.messages m
+        where m.conversation_id = p_conversation_id
+        order by m.created_at desc, m.id desc
+        limit v_limit offset v_offset
+    ) page
+    order by page.created_at asc, page.id asc;
 end;
 $$;
 
@@ -4506,14 +4671,19 @@ as $$
     select * from public.start_conversation(p_user_id, p_partner_id);
 $$;
 
-create or replace function public.list_messages(p_user_id text, p_conversation_id uuid)
+create or replace function public.list_messages(
+    p_user_id text,
+    p_conversation_id uuid,
+    p_limit integer default 50,
+    p_offset integer default 0
+)
 returns table (id uuid, sender_id text, body text, created_at bigint, read_at bigint)
 language sql
 stable
 security definer
 set search_path = public, pg_temp
 as $$
-    select * from public.chat_messages(p_user_id, p_conversation_id);
+    select * from public.chat_messages(p_user_id, p_conversation_id, p_limit, p_offset);
 $$;
 
 create or replace function public.send_message(
@@ -4591,7 +4761,7 @@ grant execute on function public.start_conversation(text, text) to anon, authent
 grant execute on function public.get_or_create_conversation(text, text) to anon, authenticated;
 grant execute on function public.mark_messages_read(text, uuid) to anon, authenticated;
 grant execute on function public.unread_count(text, uuid) to anon, authenticated;
-grant execute on function public.list_messages(text, uuid) to anon, authenticated;
+grant execute on function public.list_messages(text, uuid, integer, integer) to anon, authenticated;
 grant execute on function public.send_message(text, uuid, text) to anon, authenticated;
 
 -- Live push
@@ -4626,8 +4796,8 @@ drop trigger if exists messages_broadcast on public.messages;
 create trigger messages_broadcast
 after insert on public.messages
 for each row execute function public.broadcast_chat_message();
-grant execute on function public.chat_conversations(text) to anon, authenticated;
-grant execute on function public.chat_messages(text, uuid) to anon, authenticated;
+grant execute on function public.chat_conversations(text, integer, integer) to anon, authenticated;
+grant execute on function public.chat_messages(text, uuid, integer, integer) to anon, authenticated;
 grant execute on function public.send_chat_message(text, uuid, text) to anon, authenticated;
 
 -- 19. Payment QR ---------------------------------------------------------
@@ -4739,7 +4909,11 @@ revoke all on table public.notifications from anon, authenticated;
 
 -- One user's notifications, newest first. Only rows of p_user_id come back.
 drop function if exists public.list_notifications(text);
-create or replace function public.list_notifications(p_user_id text)
+create or replace function public.list_notifications(
+    p_user_id text,
+    p_limit integer default 20,
+    p_offset integer default 0
+)
 returns table (
     id uuid,
     title text,
@@ -4757,6 +4931,8 @@ set search_path = public, pg_temp
 as $$
 declare
     v_user_id text := public.valid_id(p_user_id, 'user ID');
+    v_limit integer := least(greatest(coalesce(p_limit, 20), 1), 100);
+    v_offset integer := greatest(coalesce(p_offset, 0), 0);
 begin
     perform public.assert_authenticated(v_user_id);
 
@@ -4769,7 +4945,7 @@ begin
     from public.notifications n
     where n.user_id = v_user_id
     order by n.created_at desc
-    limit 100;
+    limit v_limit offset v_offset;
 end;
 $$;
 
@@ -4878,7 +5054,7 @@ begin
 end;
 $$;
 
-grant execute on function public.list_notifications(text) to anon, authenticated;
+grant execute on function public.list_notifications(text, integer, integer) to anon, authenticated;
 grant execute on function public.mark_notifications_read(text, uuid) to anon, authenticated;
 grant execute on function public.unread_notification_count(text) to anon, authenticated;
 grant execute on function public.send_notification(text, text, text, text, text, text) to anon, authenticated;

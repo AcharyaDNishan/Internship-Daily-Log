@@ -7,3 +7,6 @@ class JVMPlatform: Platform {
 actual fun getPlatform(): Platform = JVMPlatform()
 
 actual fun getCurrentTimeMillis(): Long = System.currentTimeMillis()
+
+actual fun localTimezoneOffsetMs(epochMillis: Long): Long =
+    java.util.TimeZone.getDefault().getOffset(epochMillis).toLong()

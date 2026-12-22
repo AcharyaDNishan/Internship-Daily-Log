@@ -14,4 +14,10 @@ actual fun getPlatform(): Platform = WasmJsPlatform()
 @JsFun("() => Date.now()")
 private external fun jsNow(): Double
 
+@JsFun("(ms) => new Date(ms).getTimezoneOffset()")
+private external fun jsTimezoneOffsetMinutes(ms: Double): Double
+
 actual fun getCurrentTimeMillis(): Long = jsNow().toLong()
+
+actual fun localTimezoneOffsetMs(epochMillis: Long): Long =
+    (-jsTimezoneOffsetMinutes(epochMillis.toDouble()) * 60_000.0).toLong()

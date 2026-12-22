@@ -138,19 +138,39 @@ end $$;
 
 select pg_temp.assert_denied(
     'select public.register_user(''dup_phone_two'', ''+9779812345678'', ''secret123'')',
-    '%already exists%',
+    '%Could not create this account%',
     'register_user rejects a duplicate phone in +977 format'
 );
 select pg_temp.assert_denied(
     'select public.register_user(''dup_phone_three'', ''9779812345678'', ''secret123'')',
-    '%already exists%',
+    '%Could not create this account%',
     'register_user rejects a duplicate phone with a 977 prefix'
 );
 select pg_temp.assert_denied(
     'select public.register_user(''dup_phone_four'', ''09812345678'', ''secret123'')',
-    '%already exists%',
+    '%Could not create this account%',
     'register_user rejects a duplicate phone in 09 format'
 );
+
+-- Password reset must give the same reply for an unknown phone and a wrong code,
+-- so the public RPC cannot be used to list registered phone numbers.
+do $$
+declare
+    v_unknown text;
+    v_wrong text;
+begin
+    select error_message into v_unknown
+    from public.reset_password_with_code('9800000699', '123456', 'secret123');
+    select error_message into v_wrong
+    from public.reset_password_with_code('9812345678', '000000', 'secret123');
+    if v_unknown is distinct from v_wrong then
+        raise exception 'FAIL: reset reply reveals whether the phone is registered: % / %', v_unknown, v_wrong;
+    end if;
+    if v_unknown not ilike '%invalid or has expired%' then
+        raise exception 'FAIL: reset reply is not the generic invalid-code message: %', v_unknown;
+    end if;
+    raise notice 'PASS: reset reply does not reveal whether the phone is registered';
+end $$;
 
 -- 3. Profile inputs ---------------------------------------------------------
 
@@ -249,6 +269,45 @@ select pg_temp.assert_denied(
     '%banner image URL%',
     'create_banner rejects a non-http image URL'
 );
+
+-- Optimistic concurrency: a stale version is rejected; the current one saves.
+select public.update_brand('validation_admin', 'val_brand', 'Val Brand 2', 'Nepal', 1);
+select pg_temp.assert_denied(
+    'select public.update_brand(''validation_admin'', ''val_brand'', ''Stale'', ''Nepal'', 1)',
+    '%changed by another person%',
+    'update_brand rejects a stale version'
+);
+select public.update_product(
+    'validation_admin', 'val_product', 'Val Product 2', '',
+    'val_brand', 'val_cat', 'val_grade', 120, '', 1
+);
+select pg_temp.assert_denied(
+    'select public.update_product(''validation_admin'', ''val_product'', ''Stale'', '''', ''val_brand'', ''val_cat'', ''val_grade'', 10, '''', 1)',
+    '%changed by another person%',
+    'update_product rejects a stale version'
+);
+select public.update_delivery_settings(
+    'validation_admin', 50, 25, 27.69017327651295, 85.27912908697715,
+    '[[27.6,85.2],[27.8,85.4],[27.6,85.4]]'::jsonb, 1
+);
+select pg_temp.assert_denied(
+    'select public.update_delivery_settings(''validation_admin'', 50, 25, 27.69017327651295, 85.27912908697715, ''[[27.6,85.2],[27.8,85.4],[27.6,85.4]]''::jsonb, 1)',
+    '%changed by another person%',
+    'update_delivery_settings rejects a stale version'
+);
+do $$
+begin
+    if (select version from public.brands where id = 'val_brand') <> 2 then
+        raise exception 'FAIL: update_brand did not increase the version';
+    end if;
+    if (select version from public.products where id = 'val_product') <> 2 then
+        raise exception 'FAIL: update_product did not increase the version';
+    end if;
+    if (select version from public.delivery_settings where setting_id = 'default') <> 2 then
+        raise exception 'FAIL: update_delivery_settings did not increase the version';
+    end if;
+    raise notice 'PASS: optimistic concurrency versions increase on save';
+end $$;
 
 -- 5. Order, chat, notification and device inputs ---------------------------
 

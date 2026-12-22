@@ -27,6 +27,9 @@ data class TrackOrderUiState(
     val orders: List<Order> = emptyList(),
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
+    val isLoadingMore: Boolean = false,
+    val hasMore: Boolean = false,
+    val loadMoreError: String? = null,
     val dayStart: Long = 0L,
     val selectedOrder: Order? = null,
     val action: OrderActionState = OrderActionState(),
@@ -54,6 +57,9 @@ class TrackOrderViewModel(
                         orders = state.orders,
                         isLoading = state.isLoading,
                         errorMessage = state.errorMessage,
+                        isLoadingMore = state.isLoadingMore,
+                        hasMore = state.hasMore,
+                        loadMoreError = state.loadMoreError,
                     )
                 }
                 openRequestedOrder()
@@ -63,6 +69,10 @@ class TrackOrderViewModel(
     }
 
     fun retry() = reload()
+
+    fun loadMore() {
+        viewModelScope.launch { OrdersRepository.loadMore() }
+    }
 
     fun previousDay() {
         _uiState.update { it.copy(dayStart = it.dayStart - DAY_MILLIS) }
