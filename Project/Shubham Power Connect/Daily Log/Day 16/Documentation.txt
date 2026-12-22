@@ -1,0 +1,5 @@
+Add unit tests for repositories, deal pricing, and delivery quoting.
+Add RLS tests (or SQL assertions) proving non-admins cannot perform admin actions.
+Build all targets: `./gradlew :androidApp:assembleDebug`, `:shared:jvmTest`,  `:shared:testAndroidHostTest`, `:webApp:wasmJsBrowserDevelopmentRun`.
+Run an end-to-end smoke test: signup → browse → cart → order → status advance → chat.
+Remove `setup_tables.sql`, update `README.md`, and document env/config setup.

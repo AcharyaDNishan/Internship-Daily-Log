@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -63,45 +64,51 @@ data class CatalogListRow(
     val brandId: String? = null,
 )
 
-suspend fun loadCatalogRows(kind: CatalogKind): List<CatalogListRow> = when (kind) {
-    CatalogKind.BRAND -> listBrands().map {
-        CatalogListRow(
-            id = it.id,
-            name = it.name,
-            subtitle = it.countryOfOrigin.ifBlank { "No country set" },
-            isActive = it.isActive,
-            country = it.countryOfOrigin,
-        )
+suspend fun loadCatalogRows(kind: CatalogKind): AppResult<List<CatalogListRow>> = when (kind) {
+    CatalogKind.BRAND -> CatalogAdminRepository.listBrands().map { brands ->
+        brands.map {
+            CatalogListRow(
+                id = it.id,
+                name = it.name,
+                subtitle = it.countryOfOrigin.ifBlank { "No country set" },
+                isActive = it.isActive,
+                country = it.countryOfOrigin,
+            )
+        }
     }
 
-    CatalogKind.CATEGORY -> listCategories().map {
-        CatalogListRow(
-            id = it.id,
-            name = it.name,
-            subtitle = if (it.isBrandExclusive) {
-                "Exclusive to ${it.associatedBrandName ?: "an unknown brand"}"
-            } else {
-                "Available for all brands"
-            },
-            isActive = it.isActive,
-            isBrandExclusive = it.isBrandExclusive,
-            brandId = it.associatedBrandId,
-        )
+    CatalogKind.CATEGORY -> CatalogAdminRepository.listCategories().map { categories ->
+        categories.map {
+            CatalogListRow(
+                id = it.id,
+                name = it.name,
+                subtitle = if (it.isBrandExclusive) {
+                    "Exclusive to ${it.associatedBrandName ?: "an unknown brand"}"
+                } else {
+                    "Available for all brands"
+                },
+                isActive = it.isActive,
+                isBrandExclusive = it.isBrandExclusive,
+                brandId = it.associatedBrandId,
+            )
+        }
     }
 
-    CatalogKind.GRADE -> listGrades().map {
-        CatalogListRow(
-            id = it.id,
-            name = it.name,
-            subtitle = if (it.isBrandExclusive) {
-                "Exclusive to ${it.associatedBrandName ?: "an unknown brand"}"
-            } else {
-                "Available for all brands"
-            },
-            isActive = it.isActive,
-            isBrandExclusive = it.isBrandExclusive,
-            brandId = it.associatedBrandId,
-        )
+    CatalogKind.GRADE -> CatalogAdminRepository.listGrades().map { grades ->
+        grades.map {
+            CatalogListRow(
+                id = it.id,
+                name = it.name,
+                subtitle = if (it.isBrandExclusive) {
+                    "Exclusive to ${it.associatedBrandName ?: "an unknown brand"}"
+                } else {
+                    "Available for all brands"
+                },
+                isActive = it.isActive,
+                isBrandExclusive = it.isBrandExclusive,
+                brandId = it.associatedBrandId,
+            )
+        }
     }
 }
 
@@ -112,18 +119,21 @@ private suspend fun CatalogKind.updateRow(
     country: String,
     exclusive: Boolean,
     brandId: String?,
-) = when (this) {
-    CatalogKind.BRAND -> updateBrand(adminUid, id, name, country)
-    CatalogKind.CATEGORY -> updateCategory(adminUid, id, name, exclusive, brandId)
-    CatalogKind.GRADE -> updateGrade(adminUid, id, name, exclusive, brandId)
+): AppResult<Unit> = when (this) {
+    CatalogKind.BRAND -> CatalogAdminRepository.updateBrand(adminUid, id, name, country)
+    CatalogKind.CATEGORY -> CatalogAdminRepository.updateCategory(adminUid, id, name, exclusive, brandId)
+    CatalogKind.GRADE -> CatalogAdminRepository.updateGrade(adminUid, id, name, exclusive, brandId)
 }
 
-private suspend fun CatalogKind.setRowActive(adminUid: String, id: String, active: Boolean) =
-    when (this) {
-        CatalogKind.BRAND -> setBrandActive(adminUid, id, active)
-        CatalogKind.CATEGORY -> setCategoryActive(adminUid, id, active)
-        CatalogKind.GRADE -> setGradeActive(adminUid, id, active)
-    }
+private suspend fun CatalogKind.setRowActive(
+    adminUid: String,
+    id: String,
+    active: Boolean,
+): AppResult<Unit> = when (this) {
+    CatalogKind.BRAND -> CatalogAdminRepository.setBrandActive(adminUid, id, active)
+    CatalogKind.CATEGORY -> CatalogAdminRepository.setCategoryActive(adminUid, id, active)
+    CatalogKind.GRADE -> CatalogAdminRepository.setGradeActive(adminUid, id, active)
+}
 
 @Composable
 fun CatalogListBody(
@@ -211,18 +221,15 @@ fun CatalogEditDialog(
     var errorMessage by remember(row.id) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
-    fun run(action: suspend () -> Unit, failure: String) {
+    fun run(action: suspend () -> AppResult<Unit>) {
         scope.launch {
             isLoading = true
             errorMessage = null
-            try {
-                action()
-                onFinished()
-            } catch (e: Exception) {
-                errorMessage = e.message ?: failure
-            } finally {
-                isLoading = false
+            when (val result = action()) {
+                is AppResult.Success -> onFinished()
+                is AppResult.Failure -> errorMessage = result.error.message
             }
+            isLoading = false
         }
     }
 
@@ -272,7 +279,18 @@ fun CatalogEditDialog(
                             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                                 brands.filter { it.isActive || it.id == brandId }.forEach { brand ->
                                     DropdownMenuItem(
-                                        text = { Text(brand.name) },
+                                        text = {
+                                            Text(
+                                                brand.name,
+                                                fontSize = 12.sp,
+                                                maxLines = 1,
+                                                autoSize = TextAutoSize.StepBased(
+                                                    minFontSize = 9.sp,
+                                                    maxFontSize = 12.sp,
+                                                    stepSize = 1.sp,
+                                                ),
+                                            )
+                                        },
                                         onClick = {
                                             brandId = brand.id
                                             expanded = false
@@ -293,10 +311,7 @@ fun CatalogEditDialog(
                 TextButton(
                     enabled = !isLoading,
                     onClick = {
-                        run(
-                            action = { kind.setRowActive(adminUid, row.id, !row.isActive) },
-                            failure = "Could not change the status.",
-                        )
+                        run(action = { kind.setRowActive(adminUid, row.id, !row.isActive) })
                     },
                 ) {
                     Text(if (row.isActive) "Deactivate" else "Reactivate")
@@ -323,7 +338,6 @@ fun CatalogEditDialog(
                                     brandId = brandId,
                                 )
                             },
-                            failure = "Could not update the ${kind.itemLabel}.",
                         )
                     }
                 },

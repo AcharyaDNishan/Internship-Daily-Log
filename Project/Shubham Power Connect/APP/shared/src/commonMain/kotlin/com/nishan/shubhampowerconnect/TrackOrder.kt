@@ -26,12 +26,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -43,7 +41,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import coil3.compose.AsyncImage
-import kotlinx.coroutines.launch
 
 private val OrderAccent = Color(0xFF93051B)
 private val OrderDark = Color(0xFF111827)
@@ -57,39 +54,14 @@ fun TrackOrder(
     initialOrderId: String = "",
     back: () -> Unit = {}
 ) {
-    var orders by remember(uid, isAdmin) { mutableStateOf<List<Order>>(emptyList()) }
-    var isLoading by remember(uid, isAdmin) { mutableStateOf(uid.isNotBlank()) }
-    var errorMessage by remember(uid, isAdmin) { mutableStateOf<String?>(null) }
-    var reloadKey by remember(uid, isAdmin) { mutableStateOf(0) }
-    var selectedOrder by remember { mutableStateOf<Order?>(null) }
-    var dayStart by remember { mutableStateOf(orderDayStart(getCurrentTimeMillis())) }
-
-    LaunchedEffect(uid, isAdmin, dayStart, reloadKey) {
-        if (uid.isBlank()) {
-            isLoading = false
-            return@LaunchedEffect
-        }
-        isLoading = true
-        errorMessage = null
-        try {
-            orders = if (isAdmin) {
-                loadOrdersForDay(uid, dayStart, dayStart + DAY_MILLIS)
-            } else {
-                loadMyOrders(uid)
-            }
-        } catch (e: Exception) {
-            errorMessage = e.message ?: "Could not load orders."
-        } finally {
-            isLoading = false
-        }
-    }
-
-    // A notification tap asks for one order: open its dialog once it is loaded.
-    LaunchedEffect(orders, initialOrderId) {
-        if (initialOrderId.isNotBlank() && selectedOrder == null) {
-            selectedOrder = orders.firstOrNull { it.id == initialOrderId }
-        }
-    }
+    val viewModel: TrackOrderViewModel = viewModel(
+        key = "trackorder-$uid-$isAdmin-$initialOrderId"
+    ) { TrackOrderViewModel(uid, isAdmin, initialOrderId) }
+    val state by viewModel.uiState.collectAsState()
+    val orders = state.orders
+    val isLoading = state.isLoading
+    val errorMessage = state.errorMessage
+    val dayStart = state.dayStart
 
     Column(
         Modifier
@@ -120,9 +92,9 @@ fun TrackOrder(
         if (isAdmin) {
             DayFilter(
                 dayStart = dayStart,
-                onPreviousDay = { dayStart -= DAY_MILLIS },
-                onNextDay = { dayStart += DAY_MILLIS },
-                onToday = { dayStart = orderDayStart(getCurrentTimeMillis()) }
+                onPreviousDay = { viewModel.previousDay() },
+                onNextDay = { viewModel.nextDay() },
+                onToday = { viewModel.today() }
             )
         }
 
@@ -147,7 +119,7 @@ fun TrackOrder(
                 )
                 Spacer(Modifier.height(12.dp))
                 Button(
-                    onClick = { reloadKey++ },
+                    onClick = { viewModel.retry() },
                     colors = ButtonDefaults.buttonColors(containerColor = OrderAccent)
                 ) {
                     Text("Retry", color = Color.White)
@@ -182,33 +154,29 @@ fun TrackOrder(
                     }
                 }
                 items(orders, key = { it.id }) { order ->
-                    OrderRow(order = order, onClick = { selectedOrder = order })
+                    OrderRow(order = order, onClick = { viewModel.selectOrder(order) })
                 }
             }
         }
     }
 
-    val selected = selectedOrder
+    val selected = state.selectedOrder
     if (selected != null) {
         if (isAdmin) {
             AdminOrderDialog(
                 order = selected,
-                adminUid = uid,
-                onClose = { selectedOrder = null },
-                onOrderChanged = {
-                    selectedOrder = null
-                    reloadKey++
-                }
+                action = state.action,
+                onClose = { viewModel.selectOrder(null) },
+                onAdvance = { status -> viewModel.advanceSelected(status) },
+                onUploadInvoice = { bytes -> viewModel.uploadInvoice(bytes) },
+                onUploadBilty = { bytes -> viewModel.uploadBilty(bytes) },
             )
         } else {
             CustomerOrderDialog(
                 order = selected,
-                uid = uid,
-                onClose = { selectedOrder = null },
-                onOrderChanged = {
-                    selectedOrder = null
-                    reloadKey++
-                }
+                action = state.action,
+                onClose = { viewModel.selectOrder(null) },
+                onComplete = { viewModel.completeSelected() },
             )
         }
     }
@@ -367,19 +335,14 @@ private fun OrderRow(order: Order, onClick: () -> Unit) {
 @Composable
 private fun CustomerOrderDialog(
     order: Order,
-    uid: String,
+    action: OrderActionState,
     onClose: () -> Unit,
-    onOrderChanged: () -> Unit
+    onComplete: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
-    val scope = rememberCoroutineScope()
-    var completing by remember { mutableStateOf(false) }
-    var actionError by remember { mutableStateOf<String?>(null) }
-    var orderItems by remember(order.id) { mutableStateOf<List<OrderItem>>(emptyList()) }
-
-    LaunchedEffect(order.id) {
-        orderItems = runCatching { loadOrderItems(uid, order.id) }.getOrElse { emptyList() }
-    }
+    val completing = action.completing
+    val actionError = action.actionError
+    val orderItems = action.orderItems
 
     Dialog(onDismissRequest = { if (!completing) onClose() }) {
         Column(
@@ -503,20 +466,7 @@ private fun CustomerOrderDialog(
             if (order.status == "DELIVERED") {
                 Spacer(Modifier.height(14.dp))
                 Button(
-                    onClick = {
-                        scope.launch {
-                            completing = true
-                            actionError = null
-                            try {
-                                completeOrder(uid, order.id)
-                                onOrderChanged()
-                            } catch (e: Exception) {
-                                actionError = e.message ?: "Could not complete the order."
-                            } finally {
-                                completing = false
-                            }
-                        }
-                    },
+                    onClick = onComplete,
                     enabled = !completing,
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
                     modifier = Modifier.fillMaxWidth()
@@ -544,53 +494,29 @@ private fun CustomerOrderDialog(
 @Composable
 private fun AdminOrderDialog(
     order: Order,
-    adminUid: String,
+    action: OrderActionState,
     onClose: () -> Unit,
-    onOrderChanged: () -> Unit
+    onAdvance: (String) -> Unit,
+    onUploadInvoice: (ByteArray) -> Unit,
+    onUploadBilty: (ByteArray) -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
-    val scope = rememberCoroutineScope()
-    val uploader = remember { SupabaseOrderInvoiceUploader() }
-    var savingStatus by remember { mutableStateOf(false) }
-    var uploading by remember { mutableStateOf(false) }
-    var uploadingBilty by remember { mutableStateOf(false) }
-    var actionError by remember { mutableStateOf<String?>(null) }
+    val savingStatus = action.savingStatus
+    val uploading = action.uploading
+    val uploadingBilty = action.uploadingBilty
+    val actionError = action.actionError
 
     val picker = rememberImagePickerLauncher { bytes ->
         if (bytes == null) return@rememberImagePickerLauncher
-        scope.launch {
-            uploading = true
-            actionError = null
-            try {
-                val url = uploader.uploadOrderInvoice(order.id, bytes)
-                setOrderInvoice(adminUid, order.id, url)
-                onOrderChanged()
-            } catch (e: Exception) {
-                actionError = e.message ?: "Could not attach the invoice."
-            } finally {
-                uploading = false
-            }
-        }
+        onUploadInvoice(bytes)
     }
 
     val biltyPicker = rememberImagePickerLauncher { bytes ->
         if (bytes == null) return@rememberImagePickerLauncher
-        scope.launch {
-            uploadingBilty = true
-            actionError = null
-            try {
-                val url = uploader.uploadOrderBilty(order.id, bytes)
-                setOrderBilty(adminUid, order.id, url)
-                onOrderChanged()
-            } catch (e: Exception) {
-                actionError = e.message ?: "Could not attach the bilty."
-            } finally {
-                uploadingBilty = false
-            }
-        }
+        onUploadBilty(bytes)
     }
 
-    val isBusy = savingStatus || uploading || uploadingBilty
+    val isBusy = action.isBusy
 
     Dialog(onDismissRequest = { if (!isBusy) onClose() }) {
         Column(
@@ -651,20 +577,7 @@ private fun AdminOrderDialog(
                     val next = nextAdminOrderStatus(order.status)
                     if (next != null) {
                         Button(
-                            onClick = {
-                                scope.launch {
-                                    savingStatus = true
-                                    actionError = null
-                                    try {
-                                        advanceOrderStatus(adminUid, order.id, next)
-                                        onOrderChanged()
-                                    } catch (e: Exception) {
-                                        actionError = e.message ?: "Could not update the order status."
-                                    } finally {
-                                        savingStatus = false
-                                    }
-                                }
-                            },
+                            onClick = { onAdvance(next) },
                             enabled = !isBusy,
                             colors = ButtonDefaults.buttonColors(containerColor = OrderAccent),
                             modifier = Modifier.fillMaxWidth()
@@ -681,25 +594,7 @@ private fun AdminOrderDialog(
                     if (canRequestPayment(order.status)) {
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(
-                            onClick = {
-                                scope.launch {
-                                    savingStatus = true
-                                    actionError = null
-                                    try {
-                                        advanceOrderStatus(
-                                            adminUid,
-                                            order.id,
-                                            PAYMENT_PENDING_STATUS
-                                        )
-                                        onOrderChanged()
-                                    } catch (e: Exception) {
-                                        actionError = e.message
-                                            ?: "Could not ask for payment."
-                                    } finally {
-                                        savingStatus = false
-                                    }
-                                }
-                            },
+                            onClick = { onAdvance(PAYMENT_PENDING_STATUS) },
                             enabled = !isBusy,
                             modifier = Modifier.fillMaxWidth()
                         ) {

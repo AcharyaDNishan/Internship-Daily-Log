@@ -21,11 +21,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -40,7 +39,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nishan.shubhampowerconnect.ui.WaveBG
-import kotlinx.coroutines.launch
 
 @Composable
 fun PassSet(
@@ -49,11 +47,19 @@ fun PassSet(
     phoneNumber: String = "",
     profileset: (SavedSession) -> Unit = {}
 ) {
-    var password by remember { mutableStateOf("") }
-    var passwordVisible by remember { mutableStateOf(false) }
-    var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
+    val viewModel: SetPasswordViewModel =
+        viewModel(key = "setpassword-$uid") { SetPasswordViewModel(uid, phoneNumber) }
+    val state by viewModel.uiState.collectAsState()
+    val password = state.password
+    val passwordVisible = state.passwordVisible
+    val isLoading = state.isLoading
+    val errorMessage = state.errorMessage
+
+    LaunchedEffect(state.session) {
+        val session = state.session ?: return@LaunchedEffect
+        viewModel.consumeSession()
+        profileset(session)
+    }
 
     Box(
         modifier = modifier
@@ -80,10 +86,7 @@ fun PassSet(
             ) {
                 BasicTextField(
                     value = password,
-                    onValueChange = {
-                        password = it
-                        errorMessage = null
-                    },
+                    onValueChange = viewModel::onPasswordChange,
                     singleLine = true,
                     textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
                     cursorBrush = SolidColor(Color(0xFFEC5F5F)),
@@ -131,7 +134,7 @@ fun PassSet(
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color(0xFF93051B),
                                 modifier = Modifier
-                                    .clickable { passwordVisible = !passwordVisible }
+                                    .clickable { viewModel.togglePasswordVisibility() }
                                     .padding(start = 8.dp)
                             )
                         }
@@ -147,38 +150,7 @@ fun PassSet(
                 }
                 Spacer(Modifier.size(16.dp))
                 Button(
-                    onClick = {
-                        if (password.isBlank()) {
-                            errorMessage = "Please set a password"
-                            return@Button
-                        }
-                        scope.launch {
-                            isLoading = true
-                            errorMessage = null
-                            try {
-                                val finalPhone = phoneNumber
-                                val finalUid = uid.ifBlank { userIdForPhone(finalPhone) }
-
-                                savePasswordCredentials(finalUid, finalPhone, password)
-                                // The account exists now, so log it in without asking for
-                                // the password again. A failed handshake still lets the
-                                // user in locally and retries on the next login.
-                                val session = runCatching { issueSession(finalPhone, password) }
-                                    .getOrNull()
-                                    ?: SavedSession(
-                                        uid = finalUid,
-                                        phoneNumber = finalPhone,
-                                        role = Roles.CUSTOMER,
-                                        savedAtMillis = getCurrentTimeMillis(),
-                                    )
-                                profileset(session)
-                            } catch (e: Exception) {
-                                errorMessage = e.message ?: "Failed to save user data"
-                            } finally {
-                                isLoading = false
-                            }
-                        }
-                    },
+                    onClick = { viewModel.submit() },
                     enabled = !isLoading,
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF93051B)),
                     shape = RoundedCornerShape(0.dp),

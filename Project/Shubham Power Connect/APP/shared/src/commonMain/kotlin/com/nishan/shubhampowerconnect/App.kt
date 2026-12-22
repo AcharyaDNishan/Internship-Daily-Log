@@ -5,12 +5,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavType
@@ -22,6 +22,7 @@ import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import coil3.request.crossfade
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
@@ -38,8 +39,14 @@ fun App(modifier: Modifier = Modifier) {
     // Restore the saved cart once, then keep the stored snapshot in sync with it.
     val cartStorage = rememberCartStorage()
     LaunchedEffect(cartStorage) {
-        CartStore.restore(cartStorage.read())
-        snapshotFlow { CartStore.snapshot() }.collect { cartStorage.write(it) }
+        CartRepository.restore(cartStorage.read())
+        CartRepository.state.collect { cartStorage.write(CartRepository.snapshot()) }
+    }
+    // Load the last catalog snapshot from the device before the first refresh.
+    val catalogStorage = rememberCatalogStorage()
+    CatalogRepository.attach(catalogStorage)
+    LaunchedEffect(catalogStorage) {
+        CatalogRepository.restore()
     }
 
     // Keep screen content clear of the status bar, cutout and gesture bar.
@@ -48,20 +55,37 @@ fun App(modifier: Modifier = Modifier) {
     val sessionStorage = rememberSessionStorage()
     val appScope = rememberCoroutineScope()
     var showSplash by remember { mutableStateOf(true) }
-    // Session lives in memory for the running app; signing in sets these values.
-    var userPhone by remember { mutableStateOf("") }
-    var userUid by remember { mutableStateOf("") }
-    var userRole by remember { mutableStateOf(Roles.CUSTOMER) }
+    // Session lives in AuthRepository; screens follow its StateFlow.
+    val auth by AuthRepository.state.collectAsState()
+    val userUid = auth.uid
+    val userPhone = auth.phoneNumber
+    val isAdmin = auth.isAdmin
     var isNewAccount by remember { mutableStateOf(false) }
-    val isAdmin = userRole == Roles.ADMIN
+    // Sign-up keeps the phone and uid before a session exists yet.
+    var pendingUid by remember { mutableStateOf("") }
+    var pendingPhone by remember { mutableStateOf("") }
     // Used by the profile screen and by the blacklist notice shown instead of home.
     val signOut: () -> Unit = {
-        // Deleting the file is enough for this device; the
-        // launch also revokes the tokens server-side.
-        appScope.launch { revokeSession(sessionStorage) }
-        userUid = ""
-        userPhone = ""
-        userRole = Roles.CUSTOMER
+        appScope.launch {
+            AuthRepository.signOut(sessionStorage)
+        }
+    }
+    // When a session is revoked or expires, AuthRepository clears it. Leave
+    // protected screens and go to the start screen instead of showing stale
+    // data with no live session.
+    var wasSignedIn by remember { mutableStateOf(false) }
+    LaunchedEffect(auth.isSignedIn, showSplash) {
+        if (showSplash) return@LaunchedEffect
+        if (auth.isSignedIn) {
+            wasSignedIn = true
+            return@LaunchedEffect
+        }
+        if (!wasSignedIn) return@LaunchedEffect
+        wasSignedIn = false
+        NotificationStore.clear()
+        CatalogRepository.clear()
+        OrdersRepository.clear()
+        ChatRepository.clear()
         navController.navigate("start") {
             popUpTo("start") { inclusive = true }
             launchSingleTop = true
@@ -71,6 +95,18 @@ fun App(modifier: Modifier = Modifier) {
     // to home. It then stays fixed so later changes cannot reset the back stack.
     val startDestination = remember(showSplash) {
         if (userUid.isNotBlank()) "home" else "start"
+    }
+
+    // Refresh the short-lived access token while the app stays open, so API
+    // requests keep a live session header instead of failing after an hour.
+    LaunchedEffect(auth.session?.uid, auth.session?.accessExpiresAtMillis) {
+        val session = auth.session ?: return@LaunchedEffect
+        if (session.accessExpiresAtMillis <= 0L || session.refreshToken.isBlank()) {
+            return@LaunchedEffect
+        }
+        val waitMillis = session.accessExpiresAtMillis - getCurrentTimeMillis() + 1000L
+        delay(waitMillis.coerceAtLeast(1000L))
+        AuthRepository.restore(sessionStorage)
     }
 
     // Keep the unread badge in step: read it on sign-in and again each time
@@ -83,7 +119,7 @@ fun App(modifier: Modifier = Modifier) {
         NotificationStore.refresh(userUid)
         syncPushToken(userUid)
         try {
-            notificationFlow(userUid).collect {
+            NotificationsRepository.notificationsFlow(userUid).collect {
                 NotificationStore.refresh(userUid)
             }
         } catch (_: Exception) {
@@ -98,16 +134,7 @@ fun App(modifier: Modifier = Modifier) {
             label = "SplashToSignIn"
         ) { isSplash ->
             if (isSplash) {
-                SplashSc(
-                    onTimeout = { saved ->
-                        if (saved != null) {
-                            userUid = saved.uid
-                            userPhone = saved.phoneNumber
-                            userRole = saved.role
-                        }
-                        showSplash = false
-                    }
-                )
+                SplashSc(onTimeout = { showSplash = false })
             } else {
                 // Open the order or chat asked for by a notification tap once
                 // the user is signed in and the navigation graph is ready.
@@ -147,10 +174,7 @@ fun App(modifier: Modifier = Modifier) {
                             onForgotPassword = { navController.navigate("forgotpassword") },
                             onLoggedIn = { session ->
                                 isNewAccount = false
-                                userUid = session.uid
-                                userPhone = session.phoneNumber
-                                userRole = session.role
-                                SessionStore.save(sessionStorage, session)
+                                AuthRepository.onSignedIn(session, sessionStorage)
                                 syncPushToken(session.uid)
                                 navController.navigate("home") {
                                     popUpTo("start") { inclusive = true }
@@ -170,9 +194,8 @@ fun App(modifier: Modifier = Modifier) {
                             onFirstButtonClick = { navController.navigate("login") },
                             onPhoneSubmit = { phone ->
                                 isNewAccount = true
-                                userPhone = phone
-                                userUid = userIdForPhone(phone)
-                                userRole = Roles.CUSTOMER
+                                pendingPhone = phone
+                                pendingUid = userIdForPhone(phone)
                                 navController.navigate("passset")
                             },
                             termsandcon = { navController.navigate("terms") }
@@ -181,14 +204,13 @@ fun App(modifier: Modifier = Modifier) {
                     composable("passset") {
                         PassSet(
                             modifier = modifier,
-                            uid = userUid,
-                            phoneNumber = userPhone,
+                            uid = pendingUid,
+                            phoneNumber = pendingPhone,
                             profileset = { session ->
                                 // Credentials are stored in the database at this point.
-                                userUid = session.uid
-                                userPhone = session.phoneNumber
-                                userRole = session.role
-                                SessionStore.save(sessionStorage, session)
+                                AuthRepository.onSignedIn(session, sessionStorage)
+                                pendingUid = session.uid
+                                pendingPhone = session.phoneNumber
                                 syncPushToken(session.uid)
                                 if (isNewAccount) {
                                     navController.navigate("profileset")
@@ -203,8 +225,8 @@ fun App(modifier: Modifier = Modifier) {
                     composable("profileset") {
                         ProfileSet(
                             modifier = modifier,
-                            uid = userUid,
-                            phoneNumber = userPhone,
+                            uid = userUid.ifBlank { pendingUid },
+                            phoneNumber = userPhone.ifBlank { pendingPhone },
                             home = {
                                 navController.navigate("home") {
                                     popUpTo("start") { inclusive = true }
@@ -222,7 +244,6 @@ fun App(modifier: Modifier = Modifier) {
                             HomeScreen(
                                 modifier = modifier,
                                 uid = userUid,
-                                phoneNumber = userPhone,
                                 cartv = { navController.navigate("cartview") },
                                 profilev = { navController.navigate("profileview") },
                                 notifications = { navController.navigate("notifications") { launchSingleTop = true } },
@@ -404,6 +425,7 @@ fun App(modifier: Modifier = Modifier) {
                                 viewcompany = { navController.navigate("viewcompany") },
                                 messages = { navController.navigate("chat") },
                                 paymentqr = { navController.navigate("paymentqr") },
+                                deliverysettings = { navController.navigate("deliverysettings") },
                             )
                         } else {
                             AdminAccessDenied(onBack = { navController.popBackStack() })
@@ -453,6 +475,17 @@ fun App(modifier: Modifier = Modifier) {
                             AdminAccessDenied(onBack = { navController.popBackStack() })
                         }
                     }
+                    composable("deliverysettings") {
+                        if (isAdmin) {
+                            ManageDeliverySettings(
+                                modifier = screenModifier,
+                                adminUid = userUid,
+                                back = { navController.popBackStack() }
+                            )
+                        } else {
+                            AdminAccessDenied(onBack = { navController.popBackStack() })
+                        }
+                    }
                     composable("addbanners") {
                         if (isAdmin) {
                             ManageBanners(
@@ -476,64 +509,96 @@ fun App(modifier: Modifier = Modifier) {
                         }
                     }
                     composable("addcategory") {
-                        AddCategory(
-                            modifier = modifier,
-                            adminUid = userUid,
-                            view = { navController.navigate("viewallcat") },
-                            back = { navController.popBackStack() },
-                        )
+                        if (isAdmin) {
+                            AddCategory(
+                                modifier = modifier,
+                                adminUid = userUid,
+                                view = { navController.navigate("viewallcat") },
+                                back = { navController.popBackStack() },
+                            )
+                        } else {
+                            AdminAccessDenied(onBack = { navController.popBackStack() })
+                        }
                     }
                     composable("addproduct") {
-                        AddProduct(
-                            modifier = modifier,
-                            adminUid = userUid,
-                            view = { navController.navigate("viewallpro") },
-                            back = { navController.popBackStack() },
-                        )
+                        if (isAdmin) {
+                            AddProduct(
+                                modifier = modifier,
+                                adminUid = userUid,
+                                view = { navController.navigate("viewallpro") },
+                                back = { navController.popBackStack() },
+                            )
+                        } else {
+                            AdminAccessDenied(onBack = { navController.popBackStack() })
+                        }
                     }
                     composable("addgrade") {
-                        AddGrade(
-                            modifier = modifier,
-                            adminUid = userUid,
-                            view = { navController.navigate("viewallgrade") },
-                            back = { navController.popBackStack() },
-                        )
+                        if (isAdmin) {
+                            AddGrade(
+                                modifier = modifier,
+                                adminUid = userUid,
+                                view = { navController.navigate("viewallgrade") },
+                                back = { navController.popBackStack() },
+                            )
+                        } else {
+                            AdminAccessDenied(onBack = { navController.popBackStack() })
+                        }
                     }
                     composable("addbrand") {
-                        AddBrand(
-                            modifier = modifier,
-                            adminUid = userUid,
-                            view = { navController.navigate("viewallbra") },
-                            back = { navController.popBackStack() },
-                        )
+                        if (isAdmin) {
+                            AddBrand(
+                                modifier = modifier,
+                                adminUid = userUid,
+                                view = { navController.navigate("viewallbra") },
+                                back = { navController.popBackStack() },
+                            )
+                        } else {
+                            AdminAccessDenied(onBack = { navController.popBackStack() })
+                        }
                     }
                     composable("viewallcat") {
-                        ViewAllCategory(
-                            modifier = screenModifier,
-                            adminUid = userUid,
-                            backed = { navController.popBackStack() },
-                        )
+                        if (isAdmin) {
+                            ViewAllCategory(
+                                modifier = screenModifier,
+                                adminUid = userUid,
+                                backed = { navController.popBackStack() },
+                            )
+                        } else {
+                            AdminAccessDenied(onBack = { navController.popBackStack() })
+                        }
                     }
                     composable("viewallpro") {
-                        ViewAllProducts(
-                            modifier = screenModifier,
-                            adminUid = userUid,
-                            backed = { navController.popBackStack() },
-                        )
+                        if (isAdmin) {
+                            ViewAllProducts(
+                                modifier = screenModifier,
+                                adminUid = userUid,
+                                backed = { navController.popBackStack() },
+                            )
+                        } else {
+                            AdminAccessDenied(onBack = { navController.popBackStack() })
+                        }
                     }
                     composable("viewallgrade") {
-                        ViewAllGrade(
-                            modifier = screenModifier,
-                            adminUid = userUid,
-                            backed = { navController.popBackStack() },
-                        )
+                        if (isAdmin) {
+                            ViewAllGrade(
+                                modifier = screenModifier,
+                                adminUid = userUid,
+                                backed = { navController.popBackStack() },
+                            )
+                        } else {
+                            AdminAccessDenied(onBack = { navController.popBackStack() })
+                        }
                     }
                     composable("viewallbra") {
-                        ViewAllBrands(
-                            modifier = screenModifier,
-                            adminUid = userUid,
-                            backed = { navController.popBackStack() },
-                        )
+                        if (isAdmin) {
+                            ViewAllBrands(
+                                modifier = screenModifier,
+                                adminUid = userUid,
+                                backed = { navController.popBackStack() },
+                            )
+                        } else {
+                            AdminAccessDenied(onBack = { navController.popBackStack() })
+                        }
                     }
                 }
             }

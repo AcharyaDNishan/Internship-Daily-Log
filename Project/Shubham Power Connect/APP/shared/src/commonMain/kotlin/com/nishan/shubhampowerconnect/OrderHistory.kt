@@ -24,11 +24,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -58,33 +56,13 @@ fun OrderHistory(
     isAdmin: Boolean = false,
     back: () -> Unit = {}
 ) {
-    var orders by remember(uid, isAdmin) { mutableStateOf<List<Order>>(emptyList()) }
-    var isLoading by remember(uid, isAdmin) { mutableStateOf(uid.isNotBlank()) }
-    var errorMessage by remember(uid, isAdmin) { mutableStateOf<String?>(null) }
-    var reloadKey by remember(uid, isAdmin) { mutableStateOf(0) }
-    var search by remember(uid) { mutableStateOf("") }
-    var selectedOrder by remember { mutableStateOf<Order?>(null) }
-
-    LaunchedEffect(uid, isAdmin, search, reloadKey) {
-        if (uid.isBlank()) {
-            isLoading = false
-            return@LaunchedEffect
-        }
-        isLoading = true
-        errorMessage = null
-        if (isAdmin) delay(300) // let the admin finish typing before searching
-        try {
-            orders = if (isAdmin) {
-                loadAllOrdersForAdmin(uid, search.trim())
-            } else {
-                loadMyOrders(uid)
-            }
-        } catch (e: Exception) {
-            errorMessage = e.message ?: "Could not load the order history."
-        } finally {
-            isLoading = false
-        }
-    }
+    val viewModel: OrderHistoryViewModel =
+        viewModel(key = "orderhistory-$uid-$isAdmin") { OrderHistoryViewModel(uid, isAdmin) }
+    val state by viewModel.uiState.collectAsState()
+    val orders = state.orders
+    val isLoading = state.isLoading
+    val errorMessage = state.errorMessage
+    val search = state.search
 
     Column(
         modifier
@@ -116,7 +94,7 @@ fun OrderHistory(
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
                 value = search,
-                onValueChange = { search = it },
+                onValueChange = viewModel::onSearchChange,
                 singleLine = true,
                 placeholder = {
                     Text("Search order, customer or phone", fontSize = 14.sp, color = HistoryMuted)
@@ -157,7 +135,7 @@ fun OrderHistory(
                 )
                 Spacer(Modifier.height(12.dp))
                 Button(
-                    onClick = { reloadKey++ },
+                    onClick = { viewModel.retry() },
                     colors = ButtonDefaults.buttonColors(containerColor = HistoryAccent)
                 ) {
                     Text("Retry", color = Color.White)
@@ -186,18 +164,18 @@ fun OrderHistory(
                     OrderHistoryRow(
                         order = order,
                         showCustomer = isAdmin,
-                        onClick = { selectedOrder = order }
+                        onClick = { viewModel.selectOrder(order) }
                     )
                 }
             }
         }
     }
 
-    selectedOrder?.let { order ->
+    state.selectedOrder?.let { order ->
         OrderHistoryDialog(
             order = order,
             showCustomer = isAdmin,
-            onDismiss = { selectedOrder = null }
+            onDismiss = { viewModel.selectOrder(null) }
         )
     }
 }

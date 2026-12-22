@@ -22,11 +22,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -41,7 +39,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nishan.shubhampowerconnect.ui.WaveBG
-import kotlinx.coroutines.launch
 
 /**
  * Customer side of the forget-password flow. There is no SMS provider, so the
@@ -53,14 +50,15 @@ fun ForgetPasswordScreen(
     modifier: Modifier = Modifier,
     onBackToLogin: () -> Unit = {},
 ) {
-    var phoneno by remember { mutableStateOf("") }
-    var code by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var confirmPassword by remember { mutableStateOf("") }
-    var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var successMessage by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
+    val viewModel: ForgotPasswordViewModel = viewModel { ForgotPasswordViewModel() }
+    val state by viewModel.uiState.collectAsState()
+    val phoneno = state.phone
+    val code = state.code
+    val password = state.password
+    val confirmPassword = state.confirmPassword
+    val isLoading = state.isLoading
+    val errorMessage = state.errorMessage
+    val successMessage = state.successMessage
 
     Box(
         modifier = modifier
@@ -103,30 +101,21 @@ fun ForgetPasswordScreen(
             ) {
                 UnderlinedField(
                     value = phoneno,
-                    onValueChange = {
-                        phoneno = it.filter(Char::isDigit).take(10)
-                        errorMessage = null
-                    },
+                    onValueChange = viewModel::onPhoneChange,
                     placeholder = "Phone number",
                     keyboardType = KeyboardType.Phone,
                 )
                 Spacer(Modifier.height(12.dp))
                 UnderlinedField(
                     value = code,
-                    onValueChange = {
-                        code = it.filter(Char::isDigit).take(6)
-                        errorMessage = null
-                    },
+                    onValueChange = viewModel::onCodeChange,
                     placeholder = "6-digit code from Shubham Power",
                     keyboardType = KeyboardType.Number,
                 )
                 Spacer(Modifier.height(12.dp))
                 UnderlinedField(
                     value = password,
-                    onValueChange = {
-                        password = it
-                        errorMessage = null
-                    },
+                    onValueChange = viewModel::onPasswordChange,
                     placeholder = "New password",
                     keyboardType = KeyboardType.Password,
                     isPassword = true,
@@ -134,10 +123,7 @@ fun ForgetPasswordScreen(
                 Spacer(Modifier.height(12.dp))
                 UnderlinedField(
                     value = confirmPassword,
-                    onValueChange = {
-                        confirmPassword = it
-                        errorMessage = null
-                    },
+                    onValueChange = viewModel::onConfirmPasswordChange,
                     placeholder = "Confirm new password",
                     keyboardType = KeyboardType.Password,
                     isPassword = true,
@@ -160,45 +146,7 @@ fun ForgetPasswordScreen(
                 }
                 Spacer(Modifier.height(28.dp))
                 Button(
-                    onClick = {
-                        when {
-                            phoneno.length != 10 -> {
-                                errorMessage = "Enter your 10-digit phone number"
-                                return@Button
-                            }
-
-                            code.length != 6 -> {
-                                errorMessage = "Enter the 6-digit code from Shubham Power"
-                                return@Button
-                            }
-
-                            password.isBlank() -> {
-                                errorMessage = "Please set a new password"
-                                return@Button
-                            }
-
-                            password != confirmPassword -> {
-                                errorMessage = "The two passwords do not match"
-                                return@Button
-                            }
-                        }
-                        scope.launch {
-                            isLoading = true
-                            errorMessage = null
-                            successMessage = null
-                            try {
-                                resetPasswordWithCode(phoneno, code, password)
-                                successMessage = "Password reset. You can log in now."
-                                code = ""
-                                password = ""
-                                confirmPassword = ""
-                            } catch (e: Exception) {
-                                errorMessage = e.message ?: "Could not reset the password."
-                            } finally {
-                                isLoading = false
-                            }
-                        }
-                    },
+                    onClick = { viewModel.submit() },
                     enabled = !isLoading,
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF93051B)),
                     shape = RoundedCornerShape(0.dp),

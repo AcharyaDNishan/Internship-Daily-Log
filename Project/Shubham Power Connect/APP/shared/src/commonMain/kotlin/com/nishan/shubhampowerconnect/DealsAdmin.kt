@@ -121,21 +121,12 @@ fun ManageDeals(
     val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(reloadKey) {
-        try {
-            deals = listAllDeals(adminUid)
-        } catch (e: Exception) {
-            errorMessage = e.message ?: "Could not load the deals."
+        when (val result = DealsRepository.listAllDeals(adminUid)) {
+            is AppResult.Success -> deals = result.value
+            is AppResult.Failure -> errorMessage = result.error.message
         }
-        products = try {
-            listProducts()
-        } catch (e: Exception) {
-            emptyList()
-        }
-        categories = try {
-            listCategories()
-        } catch (e: Exception) {
-            emptyList()
-        }
+        products = CatalogAdminRepository.listProducts().getOrDefault(emptyList())
+        categories = CatalogAdminRepository.listCategories().getOrDefault(emptyList())
         isLoading = false
     }
 
@@ -435,33 +426,32 @@ fun ManageDeals(
                             isSaving = true
                             errorMessage = null
                             successMessage = null
-                            try {
-                                createDeal(
-                                    adminUid = adminUid,
-                                    title = title,
-                                    scope = scope,
-                                    discountType = discountType,
-                                    discountValue = value,
-                                    startsAt = start,
-                                    endsAt = endOfDay,
-                                    productIds = selectedProductIds.toList(),
-                                    categoryIds = selectedCategoryIds.toList(),
-                                )
-                                title = ""
-                                discountValue = ""
-                                startMillis = null
-                                endMillis = null
-                                selectedProductIds = emptySet()
-                                selectedCategoryIds = emptySet()
-                                productQuery = ""
-                                isActive = true
-                                successMessage = "Deal added."
-                                reloadKey++
-                            } catch (e: Exception) {
-                                errorMessage = e.message ?: "Could not save the deal."
-                            } finally {
-                                isSaving = false
+                            when (val result = DealsRepository.createDeal(
+                                adminUid = adminUid,
+                                title = title,
+                                scope = scope,
+                                discountType = discountType,
+                                discountValue = value,
+                                startsAt = start,
+                                endsAt = endOfDay,
+                                productIds = selectedProductIds.toList(),
+                                categoryIds = selectedCategoryIds.toList(),
+                            )) {
+                                is AppResult.Success -> {
+                                    title = ""
+                                    discountValue = ""
+                                    startMillis = null
+                                    endMillis = null
+                                    selectedProductIds = emptySet()
+                                    selectedCategoryIds = emptySet()
+                                    productQuery = ""
+                                    isActive = true
+                                    successMessage = "Deal added."
+                                    reloadKey++
+                                }
+                                is AppResult.Failure -> errorMessage = result.error.message
                             }
+                            isSaving = false
                         }
                     },
                     enabled = !isSaving,
@@ -647,14 +637,11 @@ private fun DealAdminRow(
                             scope.launch {
                                 isBusy = true
                                 errorMessage = null
-                                try {
-                                    setDealActive(adminUid, deal.id, !deal.isActive)
-                                    onChanged()
-                                } catch (e: Exception) {
-                                    errorMessage = e.message ?: "Could not change the deal."
-                                } finally {
-                                    isBusy = false
+                                when (val result = DealsRepository.setDealActive(adminUid, deal.id, !deal.isActive)) {
+                                    is AppResult.Success -> onChanged()
+                                    is AppResult.Failure -> errorMessage = result.error.message
                                 }
+                                isBusy = false
                             }
                         }
                         .padding(vertical = 6.dp),
@@ -668,14 +655,11 @@ private fun DealAdminRow(
                             scope.launch {
                                 isBusy = true
                                 errorMessage = null
-                                try {
-                                    deleteDeal(adminUid, deal.id)
-                                    onChanged()
-                                } catch (e: Exception) {
-                                    errorMessage = e.message ?: "Could not delete the deal."
-                                } finally {
-                                    isBusy = false
+                                when (val result = DealsRepository.deleteDeal(adminUid, deal.id)) {
+                                    is AppResult.Success -> onChanged()
+                                    is AppResult.Failure -> errorMessage = result.error.message
                                 }
+                                isBusy = false
                             }
                         }
                         .padding(vertical = 6.dp),

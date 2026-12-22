@@ -127,4 +127,26 @@ class SessionStoreTest {
 
         assertNull(SessionStore.load(storage, nowMillis = start - day))
     }
+
+    @Test
+    fun liveAccessTokenSkipsServerResume() {
+        val session = tokenSession(accessExpiresAt = start + hour)
+
+        assertEquals(false, SessionStore.needsServerRefresh(session, start + 30 * 60 * 1000L))
+        assertEquals(true, SessionStore.needsServerRefresh(session, start + hour))
+    }
+
+    @Test
+    fun tokenlessSessionNeverCallsServer() {
+        val session = SavedSession("user_1", "9800000001", Roles.CUSTOMER, savedAtMillis = start)
+
+        assertEquals(false, SessionStore.needsServerRefresh(session, start + hour))
+    }
+
+    @Test
+    fun sessionWithRefreshTokenButNoAccessTokenRefreshesOnServer() {
+        val session = tokenSession().copy(accessToken = "", accessExpiresAtMillis = 0L)
+
+        assertEquals(true, SessionStore.needsServerRefresh(session, start))
+    }
 }

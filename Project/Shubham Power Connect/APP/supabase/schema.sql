@@ -7,6 +7,518 @@
 create schema if not exists extensions;
 create extension if not exists pgcrypto with schema extensions;
 
+-- 0. Rate limiting -------------------------------------------------------
+--
+-- Public RPCs and the send-push Edge Function are reachable with the
+-- publishable key, so the sensitive ones count calls per caller and scope in
+-- a fixed window. Over the limit they stop before any lookup, write or
+-- password check runs.
+--
+-- PostgREST puts the request headers in the `request.headers` setting, which
+-- gives the client IP behind Supabase. Outside PostgREST (local SQL tests) the
+-- IP falls back to 'local'.
+
+create table if not exists public.request_rate_limits (
+    scope text not null,
+    identity text not null,
+    window_start bigint not null,
+    hit_count integer not null,
+    expires_at bigint not null,
+    primary key (scope, identity)
+);
+
+create index if not exists request_rate_limits_expires_idx
+    on public.request_rate_limits (expires_at);
+
+alter table public.request_rate_limits enable row level security;
+revoke all on table public.request_rate_limits from anon, authenticated;
+
+create or replace function public.request_client_ip()
+returns text
+language plpgsql
+stable
+as $$
+declare
+    v_headers jsonb;
+    v_ip text;
+begin
+    begin
+        v_headers := coalesce(nullif(current_setting('request.headers', true), ''), '{}')::jsonb;
+    exception when others then
+        v_headers := '{}'::jsonb;
+    end;
+    v_ip := coalesce(
+        nullif(trim(v_headers ->> 'cf-connecting-ip'), ''),
+        nullif(trim(split_part(coalesce(v_headers ->> 'x-forwarded-for', ''), ',', 1)), ''),
+        nullif(trim(v_headers ->> 'x-real-ip'), ''),
+        'local'
+    );
+    return left(v_ip, 128);
+end;
+$$;
+
+revoke all on function public.request_client_ip() from public, anon, authenticated;
+
+-- Counts one hit and returns true while the caller is under the limit.
+-- Returns false when the fixed window is used up. Internal helper: clients
+-- cannot call it directly.
+create or replace function public.rate_limit_hit(
+    p_scope text,
+    p_identity text,
+    p_limit integer,
+    p_window_seconds integer
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+    v_limit integer := greatest(coalesce(p_limit, 1), 1);
+    v_window integer := greatest(coalesce(p_window_seconds, 60), 1);
+    v_count integer;
+begin
+    insert into public.request_rate_limits as rl (
+        scope, identity, window_start, hit_count, expires_at
+    ) values (
+        left(coalesce(p_scope, ''), 80),
+        left(coalesce(p_identity, ''), 200),
+        v_now,
+        1,
+        v_now + v_window * 1000::bigint
+    )
+    on conflict (scope, identity) do update
+    set window_start = case when rl.expires_at <= v_now then v_now else rl.window_start end,
+        hit_count = case when rl.expires_at <= v_now then 1 else rl.hit_count + 1 end,
+        expires_at = case when rl.expires_at <= v_now
+                          then v_now + v_window * 1000::bigint
+                          else rl.expires_at end
+    returning rl.hit_count into v_count;
+
+    -- Drop old buckets so the table does not grow without a bound.
+    delete from public.request_rate_limits
+    where expires_at < v_now - 60 * 60 * 1000::bigint;
+
+    return v_count <= v_limit;
+end;
+$$;
+
+-- Same check for the RPCs: raises when the caller is over the limit.
+create or replace function public.enforce_rate_limit(
+    p_scope text,
+    p_identity text,
+    p_limit integer,
+    p_window_seconds integer
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    if not public.rate_limit_hit(p_scope, p_identity, p_limit, p_window_seconds) then
+        raise exception 'Too many requests. Please wait a moment and try again.';
+    end if;
+end;
+$$;
+
+revoke all on function public.rate_limit_hit(text, text, integer, integer) from public, anon, authenticated;
+revoke all on function public.enforce_rate_limit(text, text, integer, integer) from public, anon, authenticated;
+
+-- The send-push Edge Function calls rate_limit_hit with the service key.
+do $$
+begin
+    if exists (select 1 from pg_roles where rolname = 'service_role') then
+        grant execute on function public.rate_limit_hit(text, text, integer, integer) to service_role;
+    end if;
+end
+$$;
+
+-- 0a. Login attempt protection -------------------------------------------
+--
+-- Besides the fixed-window call limits, failed passwords are counted per
+-- account and per client. After 5 failures an account is locked for 15
+-- minutes, from every IP address. A successful sign-in clears the account
+-- failure count. These helpers are internal; clients cannot call them.
+
+create or replace function public.login_is_locked(p_phone text, p_ip text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+    select exists (
+        select 1
+        from public.request_rate_limits rl
+        where rl.expires_at > (extract(epoch from now()) * 1000)::bigint
+          and (
+              (rl.scope = 'login:fail:account'
+                  and rl.identity = left(coalesce(p_phone, ''), 64)
+                  and rl.hit_count >= 5)
+              or
+              (rl.scope = 'login:fail:ip'
+                  and rl.identity = left(coalesce(p_ip, ''), 128)
+                  and rl.hit_count >= 20)
+          )
+    );
+$$;
+
+create or replace function public.login_record_failure(p_phone text, p_ip text)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    perform public.rate_limit_hit(
+        'login:fail:account', left(coalesce(p_phone, ''), 64), 5, 900
+    );
+    perform public.rate_limit_hit(
+        'login:fail:ip', left(coalesce(p_ip, ''), 128), 20, 900
+    );
+end;
+$$;
+
+create or replace function public.login_clear_failures(p_phone text)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    delete from public.request_rate_limits
+    where scope = 'login:fail:account'
+      and identity = left(coalesce(p_phone, ''), 64);
+end;
+$$;
+
+revoke all on function public.login_is_locked(text, text) from public, anon, authenticated;
+revoke all on function public.login_record_failure(text, text) from public, anon, authenticated;
+revoke all on function public.login_clear_failures(text) from public, anon, authenticated;
+
+-- 0b. Input validation --------------------------------------------------
+--
+-- Internal guards for arguments that come from the app or the network. They
+-- trim text, reject control characters and enforce length, format and range.
+-- Clients cannot call them directly.
+
+create or replace function public.valid_text(
+    p_value text,
+    p_max_length integer,
+    p_label text,
+    p_allow_newlines boolean default false
+)
+returns text
+language plpgsql
+immutable
+as $$
+declare
+    v_value text := trim(coalesce(p_value, ''));
+begin
+    if char_length(v_value) > greatest(coalesce(p_max_length, 1), 1) then
+        raise exception '% is too long (maximum % characters).', p_label, p_max_length;
+    end if;
+
+    if p_allow_newlines then
+        if regexp_replace(
+            v_value, '[' || chr(9) || chr(10) || chr(13) || ']', '', 'g'
+        ) ~ '[[:cntrl:]]' then
+            raise exception '% contains invalid characters.', p_label;
+        end if;
+    elsif v_value ~ '[[:cntrl:]]' then
+        raise exception '% contains invalid characters.', p_label;
+    end if;
+
+    return v_value;
+end;
+$$;
+
+create or replace function public.valid_id(
+    p_value text,
+    p_label text default 'ID'
+)
+returns text
+language plpgsql
+immutable
+as $$
+declare
+    v_value text := trim(coalesce(p_value, ''));
+begin
+    if v_value = '' then
+        raise exception 'Missing %.', p_label;
+    end if;
+    if char_length(v_value) > 128
+       or v_value !~ '^[A-Za-z0-9_][A-Za-z0-9_.:@+-]*$' then
+        raise exception 'Invalid %.', p_label;
+    end if;
+    return v_value;
+end;
+$$;
+
+create or replace function public.valid_optional_id(
+    p_value text,
+    p_label text default 'ID'
+)
+returns text
+language plpgsql
+immutable
+as $$
+declare
+    v_value text := trim(coalesce(p_value, ''));
+begin
+    if v_value = '' then
+        return null;
+    end if;
+    return public.valid_id(v_value, p_label);
+end;
+$$;
+
+-- Returns the one canonical E.164 form of a phone number, or null when the
+-- input is not a usable number. Every account lookup and write uses this form,
+-- so 98XXXXXXXX, 098XXXXXXXX, 97798XXXXXXXX and +97798XXXXXXXX are the same
+-- phone identity and cannot create separate accounts.
+create or replace function public.normalize_phone(p_phone text)
+returns text
+language plpgsql
+immutable
+as $$
+declare
+    v_phone text := trim(coalesce(p_phone, ''));
+    v_digits text := regexp_replace(coalesce(p_phone, ''), '[^0-9]', '', 'g');
+begin
+    if v_phone = ''
+       or char_length(v_phone) > 20
+       or v_phone !~ '^\+?[0-9]+$' then
+        return null;
+    end if;
+
+    if left(v_phone, 1) = '+' then
+        return case
+            when char_length(v_digits) between 8 and 15 then '+' || v_digits
+            else null
+        end;
+    elsif left(v_digits, 3) = '977' and char_length(v_digits) = 13 then
+        return '+' || v_digits;
+    elsif char_length(v_digits) = 10 and left(v_digits, 1) = '9' then
+        return '+977' || v_digits;
+    elsif char_length(v_digits) = 11 and left(v_digits, 2) = '09' then
+        return '+977' || substring(v_digits from 2);
+    elsif char_length(v_digits) between 11 and 15 then
+        return '+' || v_digits;
+    end if;
+
+    return null;
+end;
+$$;
+
+create or replace function public.valid_phone(p_phone text)
+returns text
+language plpgsql
+immutable
+as $$
+declare
+    v_phone text := public.normalize_phone(p_phone);
+begin
+    if v_phone is null then
+        raise exception 'Enter a valid phone number, e.g. 98XXXXXXXX';
+    end if;
+
+    return v_phone;
+end;
+$$;
+
+create or replace function public.valid_password(
+    p_password text,
+    p_min_length integer default 1
+)
+returns text
+language plpgsql
+immutable
+as $$
+declare
+    v_password text := coalesce(p_password, '');
+begin
+    if trim(v_password) = '' then
+        raise exception 'Please set a password';
+    end if;
+
+    if char_length(v_password) < greatest(coalesce(p_min_length, 1), 1) then
+        raise exception 'Password must be at least % characters long.', p_min_length;
+    end if;
+
+    -- bcrypt only uses the first 72 bytes, so longer passwords add no strength.
+    if octet_length(v_password) > 72 then
+        raise exception 'Password is too long (maximum 72 bytes).';
+    end if;
+
+    if v_password ~ '[[:cntrl:]]' then
+        raise exception 'Password contains invalid characters.';
+    end if;
+
+    return v_password;
+end;
+$$;
+
+create or replace function public.valid_url(
+    p_url text,
+    p_label text,
+    p_required boolean default false
+)
+returns text
+language plpgsql
+immutable
+as $$
+declare
+    v_url text := trim(coalesce(p_url, ''));
+begin
+    if v_url = '' then
+        if p_required then
+            raise exception 'Add a % first.', p_label;
+        end if;
+        return '';
+    end if;
+
+    if char_length(v_url) > 2048 then
+        raise exception '% is too long (maximum 2048 characters).', p_label;
+    end if;
+
+    if v_url ~ '[[:cntrl:]]' or v_url ~ '[[:space:]]'
+       or v_url !~* '^https://[^/?#[:space:]]+' then
+        raise exception 'Enter a valid % URL.', p_label;
+    end if;
+
+    return v_url;
+end;
+$$;
+
+create or replace function public.valid_amount(
+    p_value numeric,
+    p_label text,
+    p_max numeric default 9999999999.99
+)
+returns numeric
+language plpgsql
+immutable
+as $$
+declare
+    v_value numeric := coalesce(p_value, 0);
+begin
+    if v_value::text in ('NaN', 'Infinity', '-Infinity')
+       or v_value < 0 or v_value > p_max then
+        raise exception '% must be between 0 and %.', p_label, p_max;
+    end if;
+    return v_value;
+end;
+$$;
+
+revoke all on function public.valid_text(text, integer, text, boolean) from public, anon, authenticated;
+revoke all on function public.valid_id(text, text) from public, anon, authenticated;
+revoke all on function public.valid_optional_id(text, text) from public, anon, authenticated;
+revoke all on function public.normalize_phone(text) from public, anon, authenticated;
+revoke all on function public.valid_phone(text) from public, anon, authenticated;
+revoke all on function public.valid_password(text, integer) from public, anon, authenticated;
+revoke all on function public.valid_url(text, text, boolean) from public, anon, authenticated;
+revoke all on function public.valid_amount(numeric, text, numeric) from public, anon, authenticated;
+
+-- 0c. Authenticated API requests -----------------------------------------
+--
+-- The app has no Supabase Auth session, so it sends its session access token
+-- in the `x-app-access-token` request header. PostgREST copies client headers
+-- into the `request.headers` setting, and the guards below check that token
+-- against the hashed, live, unrevoked row in public.user_sessions and that the
+-- account is active. The caller id must match the session owner, so a client
+-- can no longer act as another user or admin by changing the id argument.
+--
+-- Direct database sessions (owner, migrations and local SQL tests) have no
+-- PostgREST headers and are already trusted.
+
+create or replace function public.request_access_token()
+returns text
+language plpgsql
+stable
+as $$
+declare
+    v_headers text := nullif(current_setting('request.headers', true), '');
+    v_token text;
+begin
+    if v_headers is null then
+        return '';
+    end if;
+    begin
+        v_token := trim(coalesce((v_headers::jsonb ->> 'x-app-access-token'), ''));
+    exception when others then
+        v_token := '';
+    end;
+    if char_length(v_token) > 128 or v_token ~ '[[:cntrl:]]' then
+        return '';
+    end if;
+    return v_token;
+end;
+$$;
+
+create or replace function public.require_session_user()
+returns text
+language plpgsql
+stable
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+    v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+    v_token text;
+    v_user_id text;
+begin
+    if nullif(current_setting('request.headers', true), '') is null then
+        return null;
+    end if;
+
+    v_token := public.request_access_token();
+    if v_token = '' then
+        raise exception 'Please sign in again.';
+    end if;
+
+    select s.user_id into v_user_id
+    from public.user_sessions s
+    join public.users u on u.id = s.user_id
+    where s.access_token_hash = encode(digest(v_token, 'sha256'), 'hex')
+      and s.revoked_at is null
+      and s.access_expires_at > v_now
+      and u.account_status = 'ACTIVE'
+    limit 1;
+
+    if v_user_id is null then
+        raise exception 'Your session has expired. Please log in again.';
+    end if;
+
+    return v_user_id;
+end;
+$$;
+
+create or replace function public.assert_authenticated(p_user_id text)
+returns void
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_user_id text := public.require_session_user();
+begin
+    if v_user_id is null then
+        return;
+    end if;
+    if p_user_id is distinct from v_user_id then
+        raise exception 'You cannot act for another account.';
+    end if;
+end;
+$$;
+
+revoke all on function public.request_access_token() from public, anon, authenticated;
+revoke all on function public.require_session_user() from public, anon, authenticated;
+revoke all on function public.assert_authenticated(text) from public, anon, authenticated;
+
 -- 1. Users ---------------------------------------------------------------
 
 create table if not exists public.users (
@@ -26,6 +538,8 @@ create table if not exists public.users (
 );
 
 create index if not exists users_phone_number_idx on public.users (phone_number);
+create unique index if not exists users_phone_identity_key
+    on public.users (public.normalize_phone(phone_number));
 create index if not exists users_vat_number_idx on public.users (vat_number);
 
 -- The table may already exist from an earlier run, so add the location columns here too.
@@ -61,6 +575,28 @@ alter table public.users
 alter table public.users enable row level security;
 revoke all on table public.users from anon, authenticated;
 
+-- Store every phone number in the same canonical form, so later lookups and the
+-- unique identity index always see one value per real phone number.
+create or replace function public.normalize_user_phone()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    new.phone_number := public.valid_phone(new.phone_number);
+    return new;
+end;
+$$;
+
+revoke all on function public.normalize_user_phone() from public, anon, authenticated;
+
+drop trigger if exists users_normalize_phone on public.users;
+create trigger users_normalize_phone
+before insert or update of phone_number on public.users
+for each row
+execute function public.normalize_user_phone();
+
 -- 2. Signup --------------------------------------------------------------
 
 create or replace function public.register_user(
@@ -75,34 +611,52 @@ set search_path = public, extensions, pg_temp
 as $$
 declare
     v_phone text := trim(coalesce(p_phone, ''));
-    v_id text := coalesce(
-        nullif(trim(p_id), ''),
-        'user_' || right(regexp_replace(v_phone, '\D', '', 'g'), 10)
-    );
+    v_id text;
+    v_password text;
 begin
-    if length(regexp_replace(v_phone, '\D', '', 'g')) < 10 then
-        raise exception 'Enter a valid phone number, e.g. 98XXXXXXXX';
-    end if;
+    perform public.enforce_rate_limit(
+        'register_user:ip', public.request_client_ip(), 10, 600
+    );
+    perform public.enforce_rate_limit(
+        'register_user:phone',
+        public.request_client_ip() || '|' || left(v_phone, 64),
+        5,
+        600
+    );
 
-    if coalesce(trim(p_password), '') = '' then
-        raise exception 'Please set a password';
-    end if;
+    v_phone := public.valid_phone(p_phone);
+    v_id := public.valid_id(
+        coalesce(
+            nullif(trim(p_id), ''),
+            'user_' || right(regexp_replace(v_phone, '\D', '', 'g'), 10)
+        ),
+        'user ID'
+    );
+    v_password := public.valid_password(p_password, 8);
 
     if exists (
         select 1 from public.users u
-        where u.id = v_id or u.phone_number = v_phone
+        where u.id = v_id
+           or public.normalize_phone(u.phone_number) = v_phone
     ) then
         raise exception 'An account with this phone number already exists.';
     end if;
 
-    insert into public.users (id, phone_number, role, password_hash, created_at)
-    values (
-        v_id,
-        v_phone,
-        'CUSTOMER',
-        crypt(p_password, gen_salt('bf')),
-        (extract(epoch from now()) * 1000)::bigint
-    );
+    begin
+        insert into public.users (id, phone_number, role, password_hash, created_at)
+        values (
+            v_id,
+            v_phone,
+            'CUSTOMER',
+            crypt(v_password, gen_salt('bf')),
+            (extract(epoch from now()) * 1000)::bigint
+        );
+    exception when unique_violation then
+        -- Two signups for the same phone can pass the check above at the same
+        -- time. The unique index catches that race, and the client gets the
+        -- same readable message instead of a raw database error.
+        raise exception 'An account with this phone number already exists.';
+    end;
 
     return query select u.id, u.phone_number from public.users u where u.id = v_id;
 end;
@@ -122,13 +676,57 @@ language plpgsql
 security definer
 set search_path = public, extensions, pg_temp
 as $$
+declare
+    v_ip text := public.request_client_ip();
+    v_phone text;
+    v_password text;
+    v_user public.users%rowtype;
+    v_hash text;
+    v_computed text;
 begin
-    return query
-    select u.id, u.phone_number, u.role
+    v_phone := public.valid_phone(p_phone);
+    v_password := public.valid_password(p_password, 1);
+
+    perform public.enforce_rate_limit('verify_login:ip', v_ip, 60, 300);
+    perform public.enforce_rate_limit(
+        'verify_login:phone',
+        v_ip || '|' || left(v_phone, 64),
+        10,
+        300
+    );
+    perform public.enforce_rate_limit(
+        'login:account', left(v_phone, 64), 20, 900
+    );
+
+    if public.login_is_locked(v_phone, v_ip) then
+        raise exception 'Too many failed sign-in attempts. Please wait 15 minutes and try again.';
+    end if;
+
+    select * into v_user
     from public.users u
-    where u.phone_number = trim(coalesce(p_phone, ''))
-      and u.password_hash <> ''
-      and u.password_hash = crypt(coalesce(p_password, ''), u.password_hash);
+    where public.normalize_phone(u.phone_number) = v_phone
+    limit 1;
+
+    -- Run bcrypt even when the phone number is unknown, so response time
+    -- does not reveal which accounts exist.
+    v_hash := case
+        when v_user.id is not null and v_user.password_hash <> ''
+            then v_user.password_hash
+        else '$2a$06$' || repeat('a', 53)
+    end;
+    v_computed := crypt(v_password, v_hash);
+
+    if v_user.id is null
+       or v_user.password_hash = ''
+       or v_computed <> v_hash then
+        perform public.login_record_failure(v_phone, v_ip);
+        return;
+    end if;
+
+    perform public.login_clear_failures(v_phone);
+
+    return query
+    select v_user.id, v_user.phone_number, v_user.role;
 end;
 $$;
 
@@ -158,17 +756,45 @@ as $$
 declare
     v_vat text := trim(coalesce(p_vat, ''));
     v_company text;
+    v_id text;
+    v_name text;
+    v_company_input text;
+    v_location text;
+    v_photo_url text;
 begin
+    v_id := public.valid_id(p_id, 'user ID');
+    perform public.enforce_rate_limit(
+        'save_profile',
+        public.request_client_ip() || '|' || v_id,
+        60,
+        60
+    );
+
+    v_name := public.valid_text(p_name, 120, 'Name');
+    perform public.assert_authenticated(v_id);
+
+    v_company_input := public.valid_text(p_company, 160, 'Company name');
+    v_location := public.valid_text(p_location, 300, 'Location', true);
+    v_photo_url := public.valid_url(p_photo_url, 'profile picture');
+
+    if p_latitude is null or p_longitude is null
+       or p_latitude::text in ('NaN', 'Infinity', '-Infinity')
+       or p_longitude::text in ('NaN', 'Infinity', '-Infinity')
+       or p_latitude < -90 or p_latitude > 90
+       or p_longitude < -180 or p_longitude > 180 then
+        raise exception 'Set a valid delivery location first.';
+    end if;
+
     if v_vat <> '' and v_vat !~ '^[0-9]{9}$' then
         raise exception 'VAT number must be exactly 9 digits.';
     end if;
 
     -- The VAT number and company name the row will have once this save lands.
     select coalesce(nullif(v_vat, ''), u.vat_number),
-           coalesce(nullif(trim(p_company), ''), u.company_name)
+           coalesce(nullif(v_company_input, ''), u.company_name)
     into v_vat, v_company
     from public.users u
-    where u.id = p_id;
+    where u.id = v_id;
 
     -- A VAT number belongs to one company. Another account may only reuse it
     -- when it reports that same company name; otherwise the profile is not saved.
@@ -176,21 +802,21 @@ begin
         select 1
         from public.users o
         where o.vat_number = v_vat
-          and o.id <> p_id
+          and o.id <> v_id
           and lower(trim(o.company_name)) <> lower(trim(coalesce(v_company, '')))
     ) then
         raise exception 'This VAT number is already registered to a different company.';
     end if;
 
     update public.users u
-    set representative_name = coalesce(nullif(trim(p_name), ''), u.representative_name),
-        company_name = coalesce(nullif(trim(p_company), ''), u.company_name),
+    set representative_name = coalesce(nullif(v_name, ''), u.representative_name),
+        company_name = coalesce(nullif(v_company_input, ''), u.company_name),
         vat_number = coalesce(nullif(v_vat, ''), u.vat_number),
-        location_address = coalesce(nullif(trim(p_location), ''), u.location_address),
+        location_address = coalesce(nullif(v_location, ''), u.location_address),
         location_latitude = case when coalesce(p_latitude, 0) <> 0 then p_latitude else u.location_latitude end,
         location_longitude = case when coalesce(p_longitude, 0) <> 0 then p_longitude else u.location_longitude end,
-        photo_url = coalesce(nullif(trim(p_photo_url), ''), u.photo_url)
-    where u.id = p_id;
+        photo_url = coalesce(nullif(v_photo_url, ''), u.photo_url)
+    where u.id = v_id;
 end;
 $$;
 
@@ -211,17 +837,22 @@ returns table (
     location_longitude double precision,
     photo_url text
 )
-language sql
+language plpgsql
 stable
 security definer
 set search_path = public, pg_temp
 as $$
+begin
+    perform public.assert_authenticated(p_id);
+
+    return query
     select u.id, u.phone_number, u.role,
            u.representative_name, u.company_name, u.vat_number,
            u.location_address, u.location_latitude, u.location_longitude,
            u.photo_url
     from public.users u
     where u.id = p_id;
+end;
 $$;
 
 -- 5. Admin accounts -----------------------------------------------------
@@ -243,8 +874,11 @@ set search_path = public, extensions, pg_temp
 as $$
 declare
     v_phone text := trim(coalesce(p_phone, ''));
-    v_id text := 'user_' || right(regexp_replace(v_phone, '\D', '', 'g'), 10);
+    v_id text;
+    v_password text;
 begin
+    perform public.assert_authenticated(p_admin_id);
+
     if not exists (
         select 1 from public.users u
         where u.id = p_admin_id and u.role = 'ADMIN' and u.account_status = 'ACTIVE'
@@ -252,29 +886,32 @@ begin
         raise exception 'Only an admin can create admin accounts.';
     end if;
 
-    if length(regexp_replace(v_phone, '\D', '', 'g')) < 10 then
-        raise exception 'Enter a valid phone number, e.g. 98XXXXXXXX';
-    end if;
+    perform public.enforce_rate_limit('create_admin', p_admin_id, 10, 3600);
 
-    if coalesce(trim(p_password), '') = '' then
-        raise exception 'Please set a password';
-    end if;
+    v_phone := public.valid_phone(p_phone);
+    v_id := 'user_' || right(regexp_replace(v_phone, '\D', '', 'g'), 10);
+    v_password := public.valid_password(p_password, 8);
 
     if exists (
         select 1 from public.users u
-        where u.id = v_id or u.phone_number = v_phone
+        where u.id = v_id
+           or public.normalize_phone(u.phone_number) = v_phone
     ) then
         raise exception 'An account with this phone number already exists.';
     end if;
 
-    insert into public.users (id, phone_number, role, password_hash, created_at)
-    values (
-        v_id,
-        v_phone,
-        'ADMIN',
-        crypt(p_password, gen_salt('bf')),
-        (extract(epoch from now()) * 1000)::bigint
-    );
+    begin
+        insert into public.users (id, phone_number, role, password_hash, created_at)
+        values (
+            v_id,
+            v_phone,
+            'ADMIN',
+            crypt(v_password, gen_salt('bf')),
+            (extract(epoch from now()) * 1000)::bigint
+        );
+    exception when unique_violation then
+        raise exception 'An account with this phone number already exists.';
+    end;
 
     return query select u.id, u.phone_number, u.role from public.users u where u.id = v_id;
 end;
@@ -340,6 +977,8 @@ security definer
 set search_path = public, pg_temp
 as $$
 begin
+    perform public.assert_authenticated(p_id);
+
     if not exists (
         select 1 from public.users u
         where u.id = p_id and u.role = 'ADMIN' and u.account_status = 'ACTIVE'
@@ -416,7 +1055,8 @@ security definer
 set search_path = public, pg_temp
 as $$
 declare
-    v_name text := trim(coalesce(p_name, ''));
+    v_name text := public.valid_text(p_name, 100, 'Brand name');
+    v_country text := public.valid_text(p_country, 100, 'Country');
 begin
     perform public.assert_admin(p_admin_id);
 
@@ -429,7 +1069,7 @@ begin
     end if;
 
     insert into public.brands (name, country_of_origin)
-    values (v_name, trim(coalesce(p_country, '')));
+    values (v_name, v_country);
 end;
 $$;
 
@@ -445,7 +1085,9 @@ security definer
 set search_path = public, pg_temp
 as $$
 declare
-    v_name text := trim(coalesce(p_name, ''));
+    v_name text := public.valid_text(p_name, 100, 'Brand name');
+    v_country text := public.valid_text(p_country, 100, 'Country');
+    v_id text := public.valid_id(p_id, 'brand ID');
 begin
     perform public.assert_admin(p_admin_id);
 
@@ -453,21 +1095,21 @@ begin
         raise exception 'Enter a brand name.';
     end if;
 
-    if not exists (select 1 from public.brands b where b.id = p_id) then
+    if not exists (select 1 from public.brands b where b.id = v_id) then
         raise exception 'Brand not found.';
     end if;
 
     if exists (
         select 1 from public.brands b
-        where lower(b.name) = lower(v_name) and b.id <> p_id
+        where lower(b.name) = lower(v_name) and b.id <> v_id
     ) then
         raise exception 'A brand with this name already exists.';
     end if;
 
     update public.brands
     set name = v_name,
-        country_of_origin = trim(coalesce(p_country, ''))
-    where id = p_id;
+        country_of_origin = v_country
+    where id = v_id;
 end;
 $$;
 
@@ -481,10 +1123,12 @@ language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+    v_id text := public.valid_id(p_id, 'brand ID');
 begin
     perform public.assert_admin(p_admin_id);
 
-    update public.brands set is_active = coalesce(p_is_active, true) where id = p_id;
+    update public.brands set is_active = coalesce(p_is_active, true) where id = v_id;
 
     if not found then
         raise exception 'Brand not found.';
@@ -506,9 +1150,9 @@ security definer
 set search_path = public, pg_temp
 as $$
 declare
-    v_name text := trim(coalesce(p_name, ''));
+    v_name text := public.valid_text(p_name, 100, 'Category name');
     v_exclusive boolean := coalesce(p_is_brand_exclusive, false);
-    v_brand_id text := nullif(trim(coalesce(p_brand_id, '')), '');
+    v_brand_id text := public.valid_optional_id(p_brand_id, 'brand ID');
 begin
     perform public.assert_admin(p_admin_id);
 
@@ -549,9 +1193,10 @@ security definer
 set search_path = public, pg_temp
 as $$
 declare
-    v_name text := trim(coalesce(p_name, ''));
+    v_name text := public.valid_text(p_name, 100, 'Category name');
     v_exclusive boolean := coalesce(p_is_brand_exclusive, false);
-    v_brand_id text := nullif(trim(coalesce(p_brand_id, '')), '');
+    v_brand_id text := public.valid_optional_id(p_brand_id, 'brand ID');
+    v_id text := public.valid_id(p_id, 'category ID');
 begin
     perform public.assert_admin(p_admin_id);
 
@@ -559,7 +1204,7 @@ begin
         raise exception 'Enter a category name.';
     end if;
 
-    if not exists (select 1 from public.categories c where c.id = p_id) then
+    if not exists (select 1 from public.categories c where c.id = v_id) then
         raise exception 'Category not found.';
     end if;
 
@@ -576,7 +1221,7 @@ begin
 
     if exists (
         select 1 from public.categories c
-        where lower(c.name) = lower(v_name) and c.id <> p_id
+        where lower(c.name) = lower(v_name) and c.id <> v_id
     ) then
         raise exception 'A category with this name already exists.';
     end if;
@@ -585,7 +1230,7 @@ begin
     set name = v_name,
         is_brand_exclusive = v_exclusive,
         associated_brand_id = v_brand_id
-    where id = p_id;
+    where id = v_id;
 end;
 $$;
 
@@ -599,10 +1244,12 @@ language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+    v_id text := public.valid_id(p_id, 'category ID');
 begin
     perform public.assert_admin(p_admin_id);
 
-    update public.categories set is_active = coalesce(p_is_active, true) where id = p_id;
+    update public.categories set is_active = coalesce(p_is_active, true) where id = v_id;
 
     if not found then
         raise exception 'Category not found.';
@@ -624,9 +1271,9 @@ security definer
 set search_path = public, pg_temp
 as $$
 declare
-    v_name text := trim(coalesce(p_name, ''));
+    v_name text := public.valid_text(p_name, 100, 'Grade name');
     v_exclusive boolean := coalesce(p_is_brand_exclusive, false);
-    v_brand_id text := nullif(trim(coalesce(p_brand_id, '')), '');
+    v_brand_id text := public.valid_optional_id(p_brand_id, 'brand ID');
 begin
     perform public.assert_admin(p_admin_id);
 
@@ -667,9 +1314,10 @@ security definer
 set search_path = public, pg_temp
 as $$
 declare
-    v_name text := trim(coalesce(p_name, ''));
+    v_name text := public.valid_text(p_name, 100, 'Grade name');
     v_exclusive boolean := coalesce(p_is_brand_exclusive, false);
-    v_brand_id text := nullif(trim(coalesce(p_brand_id, '')), '');
+    v_brand_id text := public.valid_optional_id(p_brand_id, 'brand ID');
+    v_id text := public.valid_id(p_id, 'grade ID');
 begin
     perform public.assert_admin(p_admin_id);
 
@@ -677,7 +1325,7 @@ begin
         raise exception 'Enter a grade name.';
     end if;
 
-    if not exists (select 1 from public.grades g where g.id = p_id) then
+    if not exists (select 1 from public.grades g where g.id = v_id) then
         raise exception 'Grade not found.';
     end if;
 
@@ -694,7 +1342,7 @@ begin
 
     if exists (
         select 1 from public.grades g
-        where lower(g.name) = lower(v_name) and g.id <> p_id
+        where lower(g.name) = lower(v_name) and g.id <> v_id
     ) then
         raise exception 'A grade with this name already exists.';
     end if;
@@ -703,7 +1351,7 @@ begin
     set name = v_name,
         is_brand_exclusive = v_exclusive,
         associated_brand_id = v_brand_id
-    where id = p_id;
+    where id = v_id;
 end;
 $$;
 
@@ -717,10 +1365,12 @@ language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+    v_id text := public.valid_id(p_id, 'grade ID');
 begin
     perform public.assert_admin(p_admin_id);
 
-    update public.grades set is_active = coalesce(p_is_active, true) where id = p_id;
+    update public.grades set is_active = coalesce(p_is_active, true) where id = v_id;
 
     if not found then
         raise exception 'Grade not found.';
@@ -906,11 +1556,13 @@ security definer
 set search_path = public, pg_temp
 as $$
 declare
-    v_name text := trim(coalesce(p_name, ''));
-    v_brand_id text := nullif(trim(coalesce(p_brand_id, '')), '');
-    v_category_id text := nullif(trim(coalesce(p_category_id, '')), '');
-    v_grade_id text := nullif(trim(coalesce(p_grade_id, '')), '');
-    v_price numeric := coalesce(p_price, 0);
+    v_name text := public.valid_text(p_name, 150, 'Product name');
+    v_description text := public.valid_text(p_description, 2000, 'Description', true);
+    v_brand_id text := public.valid_optional_id(p_brand_id, 'brand ID');
+    v_category_id text := public.valid_optional_id(p_category_id, 'category ID');
+    v_grade_id text := public.valid_optional_id(p_grade_id, 'grade ID');
+    v_price numeric := public.valid_amount(p_price, 'Price');
+    v_image_url text := public.valid_url(p_image_url, 'product image');
     v_stock integer := coalesce(p_stock_quantity, 0);
     v_product_id text;
 begin
@@ -920,12 +1572,8 @@ begin
         raise exception 'Enter a product name.';
     end if;
 
-    if v_price < 0 then
-        raise exception 'Price cannot be negative.';
-    end if;
-
-    if v_stock < 0 then
-        raise exception 'Stock cannot be negative.';
+    if v_stock < 0 or v_stock > 1000000 then
+        raise exception 'Stock must be between 0 and 1000000.';
     end if;
 
     perform public.assert_product_relations(v_brand_id, v_category_id, v_grade_id);
@@ -935,12 +1583,12 @@ begin
     )
     values (
         v_name,
-        trim(coalesce(p_description, '')),
+        v_description,
         v_brand_id,
         v_category_id,
         v_grade_id,
         v_price,
-        trim(coalesce(p_image_url, ''))
+        v_image_url
     )
     returning id into v_product_id;
 
@@ -966,11 +1614,14 @@ security definer
 set search_path = public, pg_temp
 as $$
 declare
-    v_name text := trim(coalesce(p_name, ''));
-    v_brand_id text := nullif(trim(coalesce(p_brand_id, '')), '');
-    v_category_id text := nullif(trim(coalesce(p_category_id, '')), '');
-    v_grade_id text := nullif(trim(coalesce(p_grade_id, '')), '');
-    v_price numeric := coalesce(p_price, 0);
+    v_name text := public.valid_text(p_name, 150, 'Product name');
+    v_description text := public.valid_text(p_description, 2000, 'Description', true);
+    v_brand_id text := public.valid_optional_id(p_brand_id, 'brand ID');
+    v_category_id text := public.valid_optional_id(p_category_id, 'category ID');
+    v_grade_id text := public.valid_optional_id(p_grade_id, 'grade ID');
+    v_price numeric := public.valid_amount(p_price, 'Price');
+    v_image_url text := public.valid_url(p_image_url, 'product image');
+    v_id text := public.valid_id(p_id, 'product ID');
 begin
     perform public.assert_admin(p_admin_id);
 
@@ -978,25 +1629,21 @@ begin
         raise exception 'Enter a product name.';
     end if;
 
-    if not exists (select 1 from public.products p where p.id = p_id) then
+    if not exists (select 1 from public.products p where p.id = v_id) then
         raise exception 'Product not found.';
-    end if;
-
-    if v_price < 0 then
-        raise exception 'Price cannot be negative.';
     end if;
 
     perform public.assert_product_relations(v_brand_id, v_category_id, v_grade_id);
 
     update public.products
     set name = v_name,
-        description = trim(coalesce(p_description, '')),
+        description = v_description,
         brand_id = v_brand_id,
         category_id = v_category_id,
         grade_id = v_grade_id,
         price = v_price,
-        image_url = trim(coalesce(p_image_url, ''))
-    where id = p_id;
+        image_url = v_image_url
+    where id = v_id;
 end;
 $$;
 
@@ -1010,10 +1657,12 @@ language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+    v_id text := public.valid_id(p_id, 'product ID');
 begin
     perform public.assert_admin(p_admin_id);
 
-    update public.products set is_active = coalesce(p_is_active, true) where id = p_id;
+    update public.products set is_active = coalesce(p_is_active, true) where id = v_id;
 
     if not found then
         raise exception 'Product not found.';
@@ -1031,19 +1680,21 @@ language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+    v_product_id text := public.valid_id(p_product_id, 'product ID');
 begin
     perform public.assert_admin(p_admin_id);
 
-    if not exists (select 1 from public.products p where p.id = p_product_id) then
+    if not exists (select 1 from public.products p where p.id = v_product_id) then
         raise exception 'Product not found.';
     end if;
 
-    if p_quantity is null or p_quantity < 0 then
-        raise exception 'Stock cannot be negative.';
+    if p_quantity is null or p_quantity < 0 or p_quantity > 1000000 then
+        raise exception 'Stock must be between 0 and 1000000.';
     end if;
 
     insert into public.inventory (product_id, stock_quantity, updated_at)
-    values (p_product_id, p_quantity, (extract(epoch from now()) * 1000)::bigint)
+    values (v_product_id, p_quantity, (extract(epoch from now()) * 1000)::bigint)
     on conflict (product_id) do update
         set stock_quantity = excluded.stock_quantity,
             updated_at = excluded.updated_at;
@@ -1138,15 +1789,20 @@ returns table (
     image_url text,
     issued_at bigint
 )
-language sql
+language plpgsql
 stable
 security definer
 set search_path = public, pg_temp
 as $$
+begin
+    perform public.assert_authenticated(p_user_id);
+
+    return query
     select i.id, i.invoice_number, i.title, i.amount, i.image_url, i.issued_at
     from public.invoices i
     where i.user_id = p_user_id
     order by i.issued_at desc, i.created_at desc;
+end;
 $$;
 
 create or replace function public.create_invoice(
@@ -1164,28 +1820,34 @@ security definer
 set search_path = public, pg_temp
 as $$
 declare
-    v_amount numeric := coalesce(p_amount, 0);
+    v_user_id text := public.valid_id(p_user_id, 'customer ID');
+    v_number text := public.valid_text(p_invoice_number, 80, 'Invoice number');
+    v_title text := public.valid_text(p_title, 160, 'Invoice title');
+    v_amount numeric := public.valid_amount(p_amount, 'Invoice amount');
+    v_image_url text := public.valid_url(p_image_url, 'invoice image');
+    v_issued_at bigint;
 begin
     perform public.assert_admin(p_admin_id);
 
-    if not exists (select 1 from public.users u where u.id = p_user_id) then
+    if not exists (select 1 from public.users u where u.id = v_user_id) then
         raise exception 'Customer not found.';
     end if;
 
-    if v_amount < 0 then
-        raise exception 'Invoice amount cannot be negative.';
+    if p_issued_at is not null and (p_issued_at < 0 or p_issued_at > 9999999999999) then
+        raise exception 'Enter a valid invoice date.';
     end if;
+    v_issued_at := coalesce(nullif(p_issued_at, 0), (extract(epoch from now()) * 1000)::bigint);
 
     insert into public.invoices (
         user_id, invoice_number, title, amount, image_url, issued_at
     )
     values (
-        p_user_id,
-        trim(coalesce(p_invoice_number, '')),
-        trim(coalesce(p_title, '')),
+        v_user_id,
+        v_number,
+        v_title,
         v_amount,
-        trim(coalesce(p_image_url, '')),
-        coalesce(nullif(p_issued_at, 0), (extract(epoch from now()) * 1000)::bigint)
+        v_image_url,
+        v_issued_at
     );
 end;
 $$;
@@ -1334,17 +1996,22 @@ returns table (
     ordered_at bigint,
     completed_at bigint
 )
-language sql
+language plpgsql
 stable
 security definer
 set search_path = public, pg_temp
 as $$
+begin
+    perform public.assert_authenticated(p_user_id);
+
+    return query
     select o.id, o.order_number, o.status, o.total, o.summary,
            o.delivery_zone, o.delivery_address, o.delivery_fee,
            o.invoice_url, o.bilty_url, o.ordered_at, o.completed_at
     from public.orders o
     where o.user_id = p_user_id
     order by o.ordered_at desc, o.id desc;
+end;
 $$;
 
 drop function if exists public.list_orders_for_admin(text, bigint, bigint);
@@ -1373,16 +2040,23 @@ stable
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+    v_from bigint := coalesce(p_from, 0);
+    v_to bigint := coalesce(p_to, 0);
 begin
     perform public.assert_admin(p_admin_id);
+
+    if v_from < 0 or v_to < 0 or v_to < v_from then
+        raise exception 'Invalid order date range.';
+    end if;
 
     return query
         select o.id, o.order_number, o.status, o.total, o.summary,
                o.delivery_zone, o.delivery_address, o.delivery_fee,
                o.invoice_url, o.bilty_url, o.ordered_at, o.completed_at
         from public.orders o
-        where o.ordered_at >= coalesce(p_from, 0)
-          and o.ordered_at < coalesce(p_to, 0)
+        where o.ordered_at >= v_from
+          and o.ordered_at < v_to
           and o.status <> 'COMPLETED'
         order by o.ordered_at asc, o.id asc;
 end;
@@ -1419,9 +2093,12 @@ security definer
 set search_path = public, pg_temp
 as $$
 declare
+    v_term text := public.valid_text(p_search, 100, 'Search text');
     v_search text := '%' || lower(trim(coalesce(p_search, ''))) || '%';
 begin
     perform public.assert_admin(p_admin_id);
+
+    v_search := '%' || lower(v_term) || '%';
 
     return query
         select o.id, o.order_number, o.status, o.total, o.summary,
@@ -1435,7 +2112,7 @@ begin
                u.phone_number as customer_phone
         from public.orders o
         join public.users u on u.id = o.user_id
-        where trim(coalesce(p_search, '')) = ''
+        where v_term = ''
            or lower(o.order_number) like v_search
            or lower(o.summary) like v_search
            or lower(coalesce(u.company_name, '')) like v_search
@@ -1476,14 +2153,35 @@ declare
     v_number text;
     v_now bigint := (extract(epoch from now()) * 1000)::bigint;
     v_items_total numeric := 0;
-    v_delivery_fee numeric := round(coalesce(p_delivery_fee, 0), 2);
+    v_delivery_fee numeric;
+    v_delivery_zone text;
+    v_delivery_address text;
+    v_user_id text;
     v_total numeric;
     v_summary text := '';
     v_item record;
     v_stock integer;
     v_requested integer;
 begin
-    if not exists (select 1 from public.users u where u.id = p_user_id) then
+    v_user_id := trim(coalesce(p_user_id, ''));
+    perform public.enforce_rate_limit(
+        'place_order',
+        public.request_client_ip() || '|' || left(v_user_id, 128),
+        20,
+        60
+    );
+
+    v_user_id := public.valid_id(p_user_id, 'user ID');
+    perform public.assert_authenticated(v_user_id);
+    v_delivery_zone := public.valid_text(p_delivery_zone, 40, 'Delivery zone');
+    v_delivery_address := public.valid_text(p_delivery_address, 300, 'Delivery address', true);
+    v_delivery_fee := round(public.valid_amount(p_delivery_fee, 'Delivery fee'), 2);
+
+    if v_delivery_zone not in ('', 'InsideValley', 'OutsideValley') then
+        raise exception 'Choose a delivery zone.';
+    end if;
+
+    if not exists (select 1 from public.users u where u.id = v_user_id) then
         raise exception 'Customer not found.';
     end if;
 
@@ -1493,8 +2191,28 @@ begin
         raise exception 'Your cart is empty.';
     end if;
 
-    if v_delivery_fee < 0 then
-        raise exception 'Delivery fee cannot be negative.';
+    if jsonb_array_length(p_items) > 100 then
+        raise exception 'Your cart has too many items.';
+    end if;
+
+    if exists (
+        select 1 from jsonb_array_elements(p_items) e
+        where jsonb_typeof(e) <> 'object'
+           or jsonb_typeof(e -> 'product_id') <> 'string'
+           or (e ->> 'product_id') !~ '^[A-Za-z0-9_][A-Za-z0-9_.:@+-]*$'
+           or char_length(e ->> 'product_id') > 128
+    ) then
+        raise exception 'Invalid product in your cart.';
+    end if;
+
+    if exists (
+        select 1 from jsonb_array_elements(p_items) e
+        where jsonb_typeof(e -> 'quantity') <> 'number'
+           or (e ->> 'quantity') !~ '^[0-9]{1,7}$'
+           or (e ->> 'quantity')::integer < 1
+           or (e ->> 'quantity')::integer > 1000000
+    ) then
+        raise exception 'Order quantities must be whole numbers from 1 to 1000000.';
     end if;
 
     -- Reject duplicate products and malformed quantities up front.
@@ -1504,13 +2222,6 @@ begin
         having count(*) > 1
     ) then
         raise exception 'Each product may appear only once in an order.';
-    end if;
-
-    if exists (
-        select 1 from jsonb_array_elements(p_items) e
-        where coalesce((e ->> 'quantity')::integer, 0) <= 0
-    ) then
-        raise exception 'Order quantities must be positive.';
     end if;
 
     v_requested := jsonb_array_length(p_items);
@@ -1536,12 +2247,12 @@ begin
     values (
         v_id,
         v_number,
-        p_user_id,
+        v_user_id,
         'ORDER_RECEIVED',
         0,
         '',
-        trim(coalesce(p_delivery_zone, '')),
-        trim(coalesce(p_delivery_address, '')),
+        v_delivery_zone,
+        v_delivery_address,
         v_delivery_fee,
         v_now,
         v_now
@@ -1629,16 +2340,25 @@ declare
     v_now bigint := (extract(epoch from now()) * 1000)::bigint;
     v_current text;
     v_next text;
+    v_order_id text := public.valid_id(p_order_id, 'order ID');
+    v_status text := upper(trim(coalesce(p_status, '')));
 begin
     perform public.assert_admin(p_admin_id);
 
-    if p_status = 'COMPLETED' then
+    if v_status not in (
+        'ORDER_RECEIVED', 'PAYMENT_PENDING', 'PACKING',
+        'ON_DELIVERY_ROUTE', 'DELIVERED', 'COMPLETED'
+    ) then
+        raise exception 'Unknown order status.';
+    end if;
+
+    if v_status = 'COMPLETED' then
         raise exception 'Only the customer can complete a delivered order.';
     end if;
 
     select o.status into v_current
       from public.orders o
-     where o.id = p_order_id
+     where o.id = v_order_id
        for update;
 
     if v_current is null then
@@ -1647,7 +2367,7 @@ begin
 
     -- Asking for payment is a side step: it may be applied to any order that
     -- is not delivered yet, and it comes back to the normal chain at PACKING.
-    if p_status = 'PAYMENT_PENDING' then
+    if v_status = 'PAYMENT_PENDING' then
         if v_current in ('DELIVERED', 'COMPLETED') then
             raise exception 'Payment cannot be requested after delivery.';
         end if;
@@ -1658,7 +2378,7 @@ begin
         update public.orders
            set status = 'PAYMENT_PENDING',
                updated_at = v_now
-         where id = p_order_id;
+         where id = v_order_id;
         return;
     end if;
 
@@ -1677,14 +2397,14 @@ begin
         raise exception 'This order is already completed.';
     end if;
 
-    if p_status is distinct from v_next then
+    if v_status is distinct from v_next then
         raise exception 'Order status must move from % to %.', v_current, v_next;
     end if;
 
     update public.orders
        set status = v_next,
            updated_at = v_now
-     where id = p_order_id;
+     where id = v_order_id;
 end;
 $$;
 
@@ -1700,13 +2420,16 @@ set search_path = public, pg_temp
 as $$
 declare
     v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+    v_user_id text := public.valid_id(p_user_id, 'user ID');
+    v_order_id text := public.valid_id(p_order_id, 'order ID');
 begin
+    perform public.assert_authenticated(v_user_id);
     update public.orders
        set status = 'COMPLETED',
            completed_at = v_now,
            updated_at = v_now
-     where id = p_order_id
-       and user_id = p_user_id
+     where id = v_order_id
+       and user_id = v_user_id
        and status = 'DELIVERED';
 
     if not found then
@@ -1732,15 +2455,19 @@ stable
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+    v_user_id text := public.valid_id(p_user_id, 'user ID');
+    v_order_id text := public.valid_id(p_order_id, 'order ID');
 begin
+    perform public.assert_authenticated(v_user_id);
     if not exists (
         select 1 from public.orders o
-        where o.id = p_order_id
+        where o.id = v_order_id
           and (
-              o.user_id = p_user_id
+              o.user_id = v_user_id
               or exists (
                   select 1 from public.users u
-                  where u.id = p_user_id
+                  where u.id = v_user_id
                     and u.role = 'ADMIN'
                     and u.account_status = 'ACTIVE'
               )
@@ -1753,7 +2480,7 @@ begin
         select oi.product_id, oi.product_name, oi.unit_price,
                oi.quantity, oi.line_total
         from public.order_items oi
-        where oi.order_id = p_order_id
+        where oi.order_id = v_order_id
         order by oi.product_name asc;
 end;
 $$;
@@ -1768,13 +2495,16 @@ language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+    v_order_id text := public.valid_id(p_order_id, 'order ID');
+    v_url text := public.valid_url(p_invoice_url, 'invoice image');
 begin
     perform public.assert_admin(p_admin_id);
 
     update public.orders
-       set invoice_url = trim(coalesce(p_invoice_url, '')),
+       set invoice_url = v_url,
            updated_at = (extract(epoch from now()) * 1000)::bigint
-     where id = p_order_id;
+     where id = v_order_id;
 
     if not found then
         raise exception 'Order not found.';
@@ -1792,13 +2522,16 @@ language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+    v_order_id text := public.valid_id(p_order_id, 'order ID');
+    v_url text := public.valid_url(p_bilty_url, 'bilty image');
 begin
     perform public.assert_admin(p_admin_id);
 
     update public.orders
-       set bilty_url = trim(coalesce(p_bilty_url, '')),
+       set bilty_url = v_url,
            updated_at = (extract(epoch from now()) * 1000)::bigint
-     where id = p_order_id;
+     where id = v_order_id;
 
     if not found then
         raise exception 'Order not found.';
@@ -1975,6 +2708,10 @@ declare
     v_inside boolean;
     v_fee numeric;
 begin
+    perform public.enforce_rate_limit(
+        'quote_delivery', public.request_client_ip(), 120, 60
+    );
+
     if p_latitude is null or p_longitude is null
        or p_latitude < -90 or p_latitude > 90
        or p_longitude < -180 or p_longitude > 180
@@ -2040,11 +2777,13 @@ as $$
 declare
     v_lat double precision;
     v_lng double precision;
+    v_user_id text := public.valid_id(p_user_id, 'user ID');
 begin
+    perform public.assert_authenticated(v_user_id);
     select u.location_latitude, u.location_longitude
       into v_lat, v_lng
       from public.users u
-     where u.id = p_user_id;
+     where u.id = v_user_id;
 
     if not found then
         raise exception 'Customer not found.';
@@ -2062,6 +2801,134 @@ grant execute on function public.haversine_km(double precision, double precision
 grant execute on function public.is_inside_kathmandu_valley(double precision, double precision) to anon, authenticated;
 grant execute on function public.quote_delivery(double precision, double precision, boolean) to anon, authenticated;
 grant execute on function public.quote_delivery_for_user(text, boolean) to anon, authenticated;
+
+-- Updates the single delivery settings row. Admin only. The valley boundary
+-- is a JSON array of [latitude, longitude] points, at least three of them.
+create or replace function public.update_delivery_settings(
+    p_admin_id text,
+    p_delivery_rate_per_km numeric,
+    p_minimum_delivery_fee numeric,
+    p_business_latitude double precision,
+    p_business_longitude double precision,
+    p_valley_boundary jsonb
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_rate numeric := public.valid_amount(p_delivery_rate_per_km, 'Delivery rate per km', 99999999.99);
+    v_min_fee numeric := public.valid_amount(p_minimum_delivery_fee, 'Minimum delivery fee', 99999999.99);
+    v_count integer;
+    v_i integer;
+    v_point jsonb;
+    v_lat double precision;
+    v_lng double precision;
+    v_updated_at bigint := (extract(epoch from now()) * 1000)::bigint;
+begin
+    perform public.assert_admin(p_admin_id);
+
+    if p_delivery_rate_per_km is null or p_minimum_delivery_fee is null then
+        raise exception 'Delivery rate and minimum fee are required.';
+    end if;
+
+    if p_business_latitude is null or p_business_longitude is null
+       or p_business_latitude::text in ('NaN', 'Infinity', '-Infinity')
+       or p_business_longitude::text in ('NaN', 'Infinity', '-Infinity')
+       or p_business_latitude < -90 or p_business_latitude > 90
+       or p_business_longitude < -180 or p_business_longitude > 180
+       or (p_business_latitude = 0 and p_business_longitude = 0) then
+        raise exception 'Set a valid headquarters location.';
+    end if;
+
+    if p_valley_boundary is null or jsonb_typeof(p_valley_boundary) <> 'array'
+       or jsonb_array_length(p_valley_boundary) < 3 then
+        raise exception 'Valley boundary must be a list of at least 3 points.';
+    end if;
+
+    v_count := jsonb_array_length(p_valley_boundary);
+    if v_count > 500 then
+        raise exception 'Valley boundary has too many points (maximum 500).';
+    end if;
+
+    for v_i in 0 .. v_count - 1 loop
+        v_point := p_valley_boundary -> v_i;
+        if jsonb_typeof(v_point) <> 'array'
+           or jsonb_array_length(v_point) <> 2
+           or jsonb_typeof(v_point -> 0) <> 'number'
+           or jsonb_typeof(v_point -> 1) <> 'number' then
+            raise exception 'Each valley boundary point needs a latitude and a longitude.';
+        end if;
+        v_lat := (v_point ->> 0)::double precision;
+        v_lng := (v_point ->> 1)::double precision;
+        if v_lat < -90 or v_lat > 90 or v_lng < -180 or v_lng > 180 then
+            raise exception 'Each valley boundary point needs a latitude and a longitude.';
+        end if;
+    end loop;
+
+    update public.delivery_settings
+       set delivery_rate_per_km = v_rate,
+           minimum_delivery_fee = v_min_fee,
+           business_latitude = p_business_latitude,
+           business_longitude = p_business_longitude,
+           valley_boundary = p_valley_boundary,
+           updated_at = v_updated_at
+     where setting_id = 'default';
+
+    if not found then
+        insert into public.delivery_settings (
+            setting_id, delivery_rate_per_km, minimum_delivery_fee,
+            business_latitude, business_longitude, valley_boundary, updated_at
+        )
+        values (
+            'default', v_rate, v_min_fee,
+            p_business_latitude, p_business_longitude, p_valley_boundary, v_updated_at
+        );
+    end if;
+end;
+$$;
+
+grant execute on function public.update_delivery_settings(text, numeric, numeric, double precision, double precision, jsonb) to anon, authenticated;
+
+-- Admin-only read of the delivery settings, used by the admin settings screen.
+create or replace function public.get_delivery_settings(p_admin_id text)
+returns table (
+    delivery_rate_per_km numeric,
+    minimum_delivery_fee numeric,
+    business_latitude double precision,
+    business_longitude double precision,
+    valley_boundary jsonb
+)
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    perform public.assert_admin(p_admin_id);
+
+    return query
+    select ds.delivery_rate_per_km,
+           ds.minimum_delivery_fee,
+           ds.business_latitude,
+           ds.business_longitude,
+           ds.valley_boundary
+      from public.delivery_settings ds
+     where ds.setting_id = 'default';
+
+    if not found then
+        return query
+        select 50::numeric,
+               0::numeric,
+               27.69017327651295::double precision,
+               85.27912908697715::double precision,
+               '[]'::jsonb;
+    end if;
+end;
+$$;
+
+grant execute on function public.get_delivery_settings(text) to anon, authenticated;
 
 -- 14. Deals and promotional banners ---------------------------------------
 --
@@ -2325,13 +3192,14 @@ security definer
 set search_path = public, pg_temp
 as $$
 declare
-    v_title text := trim(coalesce(p_title, ''));
+    v_title text := public.valid_text(p_title, 120, 'Deal title');
     v_scope text := upper(trim(coalesce(p_scope, '')));
     v_type text := upper(trim(coalesce(p_discount_type, '')));
     v_value numeric := coalesce(p_discount_value, 0);
     v_starts bigint := coalesce(p_starts_at, 0);
     v_ends bigint := coalesce(p_ends_at, 0);
     v_deal_id text;
+    v_id text;
 begin
     perform public.assert_admin(p_admin_id);
 
@@ -2347,7 +3215,8 @@ begin
         raise exception 'Discount type must be PERCENT or FLAT.';
     end if;
 
-    if v_value <= 0 then
+    if v_value <= 0 or v_value::text in ('NaN', 'Infinity', '-Infinity')
+       or v_value > 9999999999.99 then
         raise exception 'Discount value must be greater than zero.';
     end if;
 
@@ -2355,7 +3224,8 @@ begin
         raise exception 'Percent discount cannot be more than 100.';
     end if;
 
-    if v_starts <= 0 or v_ends <= 0 then
+    if v_starts <= 0 or v_ends <= 0
+       or v_starts > 9999999999999 or v_ends > 9999999999999 then
         raise exception 'Choose a start date and an end date for the deal.';
     end if;
 
@@ -2363,12 +3233,38 @@ begin
         raise exception 'The end date must be after the start date.';
     end if;
 
-    if v_scope = 'PRODUCT' and coalesce(array_length(p_product_ids, 1), 0) = 0 then
-        raise exception 'Choose at least one product for the deal.';
-    end if;
-
-    if v_scope = 'CATEGORY' and coalesce(array_length(p_category_ids, 1), 0) = 0 then
-        raise exception 'Choose at least one category for the deal.';
+    if v_scope = 'PRODUCT' then
+        if p_product_ids is null or coalesce(array_length(p_product_ids, 1), 0) = 0 then
+            raise exception 'Choose at least one product for the deal.';
+        end if;
+        if array_length(p_product_ids, 1) > 100 then
+            raise exception 'A deal can include at most 100 products.';
+        end if;
+        foreach v_id in array p_product_ids loop
+            v_id := public.valid_optional_id(v_id, 'product ID');
+            if v_id is null then
+                raise exception 'Invalid product ID.';
+            end if;
+            if not exists (select 1 from public.products p where p.id = v_id) then
+                raise exception 'Product not found.';
+            end if;
+        end loop;
+    else
+        if p_category_ids is null or coalesce(array_length(p_category_ids, 1), 0) = 0 then
+            raise exception 'Choose at least one category for the deal.';
+        end if;
+        if array_length(p_category_ids, 1) > 100 then
+            raise exception 'A deal can include at most 100 categories.';
+        end if;
+        foreach v_id in array p_category_ids loop
+            v_id := public.valid_optional_id(v_id, 'category ID');
+            if v_id is null then
+                raise exception 'Invalid category ID.';
+            end if;
+            if not exists (select 1 from public.categories c where c.id = v_id) then
+                raise exception 'Category not found.';
+            end if;
+        end loop;
     end if;
 
     insert into public.deals (
@@ -2383,15 +3279,11 @@ begin
         insert into public.deal_products (deal_id, product_id)
         select distinct v_deal_id, trim(pid)
         from unnest(p_product_ids) as pid
-        where coalesce(trim(pid), '') <> ''
-          and exists (select 1 from public.products p where p.id = trim(pid))
         on conflict do nothing;
     else
         insert into public.deal_categories (deal_id, category_id)
         select distinct v_deal_id, trim(cid)
         from unnest(p_category_ids) as cid
-        where coalesce(trim(cid), '') <> ''
-          and exists (select 1 from public.categories c where c.id = trim(cid))
         on conflict do nothing;
     end if;
 end;
@@ -2407,12 +3299,14 @@ language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+    v_id text := public.valid_id(p_id, 'deal ID');
 begin
     perform public.assert_admin(p_admin_id);
 
     update public.deals
        set is_active = coalesce(p_is_active, false)
-     where id = p_id;
+     where id = v_id;
 
     if not found then
         raise exception 'Deal not found.';
@@ -2429,15 +3323,17 @@ language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+    v_id text := public.valid_id(p_id, 'deal ID');
 begin
     perform public.assert_admin(p_admin_id);
 
     -- Banners keep working after their deal is gone, just without a link.
     update public.promotional_banners
        set deal_id = ''
-     where deal_id = p_id;
+     where deal_id = v_id;
 
-    delete from public.deals where id = p_id;
+    delete from public.deals where id = v_id;
 
     if not found then
         raise exception 'Deal not found.';
@@ -2533,12 +3429,20 @@ security definer
 set search_path = public, pg_temp
 as $$
 declare
-    v_deal_id text := trim(coalesce(p_deal_id, ''));
+    v_title text := public.valid_text(p_title, 120, 'Banner title');
+    v_subtitle text := public.valid_text(p_subtitle, 200, 'Banner subtitle');
+    v_image_url text := public.valid_url(p_image_url, 'banner image');
+    v_deal_id text := coalesce(public.valid_optional_id(p_deal_id, 'deal ID'), '');
+    v_sort_order integer := coalesce(p_sort_order, 0);
 begin
     perform public.assert_admin(p_admin_id);
 
-    if trim(coalesce(p_image_url, '')) = '' then
+    if v_image_url = '' then
         raise exception 'Add a banner image.';
+    end if;
+
+    if v_sort_order < -10000 or v_sort_order > 10000 then
+        raise exception 'Sort order must be between -10000 and 10000.';
     end if;
 
     if v_deal_id <> '' and not exists (select 1 from public.deals d where d.id = v_deal_id) then
@@ -2549,12 +3453,12 @@ begin
         title, subtitle, image_url, deal_id, is_active, sort_order
     )
     values (
-        trim(coalesce(p_title, '')),
-        trim(coalesce(p_subtitle, '')),
-        trim(p_image_url),
+        v_title,
+        v_subtitle,
+        v_image_url,
         v_deal_id,
         coalesce(p_is_active, true),
-        coalesce(p_sort_order, 0)
+        v_sort_order
     );
 end;
 $$;
@@ -2570,7 +3474,8 @@ security definer
 set search_path = public, pg_temp
 as $$
 declare
-    v_deal_id text := trim(coalesce(p_deal_id, ''));
+    v_deal_id text := coalesce(public.valid_optional_id(p_deal_id, 'deal ID'), '');
+    v_id text := public.valid_id(p_id, 'banner ID');
 begin
     perform public.assert_admin(p_admin_id);
 
@@ -2580,7 +3485,7 @@ begin
 
     update public.promotional_banners
        set deal_id = v_deal_id
-     where id = p_id;
+     where id = v_id;
 
     if not found then
         raise exception 'Banner not found.';
@@ -2598,12 +3503,14 @@ language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+    v_id text := public.valid_id(p_id, 'banner ID');
 begin
     perform public.assert_admin(p_admin_id);
 
     update public.promotional_banners
        set is_active = coalesce(p_is_active, false)
-     where id = p_id;
+     where id = v_id;
 
     if not found then
         raise exception 'Banner not found.';
@@ -2620,10 +3527,12 @@ language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+    v_id text := public.valid_id(p_id, 'banner ID');
 begin
     perform public.assert_admin(p_admin_id);
 
-    delete from public.promotional_banners where id = p_id;
+    delete from public.promotional_banners where id = v_id;
 
     if not found then
         raise exception 'Banner not found.';
@@ -2708,7 +3617,10 @@ declare
     v_now bigint := (extract(epoch from now()) * 1000)::bigint;
     v_user_id text;
     v_expires bigint := v_now + 15 * 60 * 1000;
+    v_code text := trim(coalesce(p_code, ''));
 begin
+    perform public.assert_authenticated(p_admin_id);
+
     if not exists (
         select 1 from public.users u
         where u.id = p_admin_id and u.role = 'ADMIN' and u.account_status = 'ACTIVE'
@@ -2716,11 +3628,17 @@ begin
         raise exception 'Only an admin can start a password reset.';
     end if;
 
-    if coalesce(trim(p_code), '') !~ '^[0-9]{6}$' then
+    perform public.enforce_rate_limit('create_password_reset', p_admin_id, 20, 600);
+
+    v_phone := public.valid_phone(p_phone);
+
+    if v_code !~ '^[0-9]{6}$' then
         raise exception 'Reset code must be exactly 6 digits.';
     end if;
 
-    select u.id into v_user_id from public.users u where u.phone_number = v_phone;
+    select u.id into v_user_id
+    from public.users u
+    where public.normalize_phone(u.phone_number) = v_phone;
     if v_user_id is null then
         raise exception 'No account found for this phone number.';
     end if;
@@ -2731,7 +3649,7 @@ begin
     where r.user_id = v_user_id and r.used_at is null;
 
     insert into public.password_resets (user_id, code_hash, created_at, expires_at)
-    values (v_user_id, crypt(trim(p_code), gen_salt('bf')), v_now, v_expires);
+    values (v_user_id, crypt(v_code, gen_salt('bf')), v_now, v_expires);
 
     return query select v_phone, v_expires;
 end;
@@ -2745,7 +3663,7 @@ create or replace function public.reset_password_with_code(
     p_code text,
     p_new_password text
 )
-returns void
+returns table (error_message text)
 language plpgsql
 security definer
 set search_path = public, extensions, pg_temp
@@ -2755,14 +3673,33 @@ declare
     v_now bigint := (extract(epoch from now()) * 1000)::bigint;
     v_user_id text;
     v_reset_id text;
+    v_code text := trim(coalesce(p_code, ''));
+    v_new_password text;
 begin
-    if coalesce(trim(p_new_password), '') = '' then
-        raise exception 'Please set a new password';
-    end if;
+    perform public.enforce_rate_limit(
+        'reset_password:ip', public.request_client_ip(), 30, 900
+    );
+    perform public.enforce_rate_limit(
+        'reset_password:phone',
+        public.request_client_ip() || '|' || left(v_phone, 64),
+        10,
+        900
+    );
 
-    select u.id into v_user_id from public.users u where u.phone_number = v_phone;
+    v_phone := public.valid_phone(p_phone);
+    if v_code !~ '^[0-9]{6}$' then
+        raise exception 'Reset code must be exactly 6 digits.';
+    end if;
+    v_new_password := public.valid_password(p_new_password, 8);
+
+    select u.id into v_user_id
+    from public.users u
+    where public.normalize_phone(u.phone_number) = v_phone;
     if v_user_id is null then
-        raise exception 'No account found for this phone number.';
+        -- Return instead of raising, so the attempt stays counted in the
+        -- rate limit table. A raised error rolls the count back.
+        return query select 'No account found for this phone number.'::text;
+        return;
     end if;
 
     select r.id into v_reset_id
@@ -2770,12 +3707,13 @@ begin
     where r.user_id = v_user_id
       and r.used_at is null
       and r.expires_at > v_now
-      and r.code_hash = crypt(trim(coalesce(p_code, '')), r.code_hash)
+      and r.code_hash = crypt(v_code, r.code_hash)
     order by r.created_at desc
     limit 1;
 
     if v_reset_id is null then
-        raise exception 'That reset code is invalid or has expired. Ask Shubham Power for a new code.';
+        return query select 'That reset code is invalid or has expired. Ask Shubham Power for a new code.'::text;
+        return;
     end if;
 
     -- Claim the code atomically so two simultaneous submits cannot both use it.
@@ -2784,12 +3722,22 @@ begin
     where r.id = v_reset_id and r.used_at is null;
 
     if not found then
-        raise exception 'That reset code is invalid or has expired. Ask Shubham Power for a new code.';
+        return query select 'That reset code is invalid or has expired. Ask Shubham Power for a new code.'::text;
+        return;
     end if;
 
     update public.users u
-    set password_hash = crypt(trim(p_new_password), gen_salt('bf'))
+    set password_hash = crypt(v_new_password, gen_salt('bf'))
     where u.id = v_user_id;
+
+    -- A password reset ends every signed-in session for this account, so an
+    -- old device cannot keep using tokens issued with the old password.
+    update public.user_sessions s
+    set revoked_at = v_now
+    where s.user_id = v_user_id
+      and s.revoked_at is null;
+
+    return query select ''::text;
 end;
 $$;
 
@@ -2821,6 +3769,37 @@ create unique index if not exists user_sessions_refresh_key on public.user_sessi
 alter table public.user_sessions enable row level security;
 revoke all on table public.user_sessions from anon, authenticated;
 
+-- Removing or suspending an account cuts its access at once. The guards above
+-- already reject tokens of a non-ACTIVE account, and deleting the user cascades
+-- to this table. This trigger also marks every live session revoked, so the
+-- refresh token dies and an old session cannot return if the account is made
+-- ACTIVE again later.
+create or replace function public.revoke_sessions_on_account_change()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+begin
+    update public.user_sessions s
+    set revoked_at = v_now
+    where s.user_id = new.id
+      and s.revoked_at is null;
+    return new;
+end;
+$$;
+
+revoke all on function public.revoke_sessions_on_account_change() from public, anon, authenticated;
+
+drop trigger if exists users_deactivate_revokes_sessions on public.users;
+create trigger users_deactivate_revokes_sessions
+after update of account_status on public.users
+for each row
+when (new.account_status is distinct from 'ACTIVE')
+execute function public.revoke_sessions_on_account_change();
+
 -- Login: verifies the password and starts a new session.
 drop function if exists public.issue_session(text, text);
 
@@ -2835,7 +3814,8 @@ returns table (
     access_token text,
     refresh_token text,
     access_expires_at bigint,
-    refresh_expires_at bigint
+    refresh_expires_at bigint,
+    error_message text
 )
 language plpgsql
 security definer
@@ -2843,22 +3823,68 @@ set search_path = public, extensions, pg_temp
 as $$
 declare
     v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+    v_ip text := public.request_client_ip();
     v_user public.users%rowtype;
     v_access text := encode(gen_random_bytes(32), 'hex');
     v_refresh text := encode(gen_random_bytes(32), 'hex');
+    v_phone text;
+    v_password text;
+    v_hash text;
+    v_computed text;
 begin
-    select * into v_user
-    from public.users u
-    where u.phone_number = trim(coalesce(p_phone, ''))
-      and u.password_hash <> ''
-      and u.password_hash = crypt(coalesce(p_password, ''), u.password_hash);
+    v_phone := public.valid_phone(p_phone);
+    v_password := public.valid_password(p_password, 1);
 
-    if v_user.id is null then
-        raise exception 'Incorrect phone number or password.';
+    perform public.enforce_rate_limit('issue_session:ip', v_ip, 60, 300);
+    perform public.enforce_rate_limit(
+        'issue_session:phone',
+        v_ip || '|' || left(v_phone, 64),
+        10,
+        300
+    );
+    perform public.enforce_rate_limit(
+        'login:account', left(v_phone, 64), 20, 900
+    );
+
+    if public.login_is_locked(v_phone, v_ip) then
+        raise exception 'Too many failed sign-in attempts. Please wait 15 minutes and try again.';
     end if;
 
+    select * into v_user
+    from public.users u
+    where public.normalize_phone(u.phone_number) = v_phone
+    limit 1;
+
+    -- Run bcrypt even when the phone number is unknown, so response time
+    -- does not reveal which accounts exist.
+    v_hash := case
+        when v_user.id is not null and v_user.password_hash <> ''
+            then v_user.password_hash
+        else '$2a$06$' || repeat('a', 53)
+    end;
+    v_computed := crypt(v_password, v_hash);
+
+    if v_user.id is null
+       or v_user.password_hash = ''
+       or v_computed <> v_hash then
+        perform public.login_record_failure(v_phone, v_ip);
+        -- Return the error as data instead of raising it, so the failed
+        -- attempt stays counted in the rate limit table.
+        return query select
+            ''::text, ''::text, ''::text, ''::text, ''::text,
+            0::bigint, 0::bigint,
+            'Incorrect phone number or password.'::text;
+        return;
+    end if;
+
+    perform public.login_clear_failures(v_phone);
+
     if coalesce(v_user.account_status, 'ACTIVE') <> 'ACTIVE' then
-        raise exception 'This account is not active. Contact Shubham Power.';
+        return query select
+            ''::text, ''::text, ''::text, ''::text, ''::text,
+            0::bigint, 0::bigint,
+            'This account is not active. Contact Shubham Power.'::text;
+        return;
     end if;
 
     insert into public.user_sessions (
@@ -2880,7 +3906,8 @@ begin
         v_access,
         v_refresh,
         v_now + 60::bigint * 60 * 1000,
-        v_now + 30::bigint * 24 * 60 * 60 * 1000;
+        v_now + 30::bigint * 24 * 60 * 60 * 1000,
+        ''::text;
 end;
 $$;
 
@@ -2908,20 +3935,29 @@ declare
     v_session public.user_sessions%rowtype;
     v_user public.users%rowtype;
     v_new_access text := encode(gen_random_bytes(32), 'hex');
-    v_access text := nullif(trim(coalesce(p_access_token, '')), '');
-    v_access_hash text := encode(digest(trim(coalesce(p_access_token, '')), 'sha256'), 'hex');
+    v_access text;
+    v_access_hash text;
     v_access_expires bigint;
+    v_raw_access text := public.valid_text(p_access_token, 128, 'access token');
+    v_raw_refresh text := public.valid_text(p_refresh_token, 128, 'refresh token');
 begin
+    perform public.enforce_rate_limit(
+        'resume_session', public.request_client_ip(), 120, 300
+    );
+
+    v_access := nullif(v_raw_access, '');
+    v_access_hash := encode(digest(v_raw_access, 'sha256'), 'hex');
+
     select * into v_session
     from public.user_sessions s
     where s.revoked_at is null
       and (
-        (coalesce(p_access_token, '') <> ''
-            and s.access_token_hash = encode(digest(p_access_token, 'sha256'), 'hex')
+        (v_raw_access <> ''
+            and s.access_token_hash = encode(digest(v_raw_access, 'sha256'), 'hex')
             and s.access_expires_at > v_now)
         or
-        (coalesce(p_refresh_token, '') <> ''
-            and s.refresh_token_hash = encode(digest(p_refresh_token, 'sha256'), 'hex')
+        (v_raw_refresh <> ''
+            and s.refresh_token_hash = encode(digest(v_raw_refresh, 'sha256'), 'hex')
             and s.refresh_expires_at > v_now)
       )
     limit 1;
@@ -2961,7 +3997,9 @@ begin
 end;
 $$;
 
--- Logout: the session stops working immediately.
+-- Logout: the session stops working immediately. The client sends its
+-- refresh token, and may also send its live access token in the request
+-- header, so either secret can revoke the session.
 drop function if exists public.revoke_session(text);
 
 create or replace function public.revoke_session(p_refresh_token text)
@@ -2970,11 +4008,25 @@ language plpgsql
 security definer
 set search_path = public, extensions, pg_temp
 as $$
+declare
+    v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+    v_refresh text := public.valid_text(p_refresh_token, 128, 'refresh token');
+    v_access text := public.request_access_token();
 begin
+    perform public.enforce_rate_limit(
+        'revoke_session', public.request_client_ip(), 60, 300
+    );
+
     update public.user_sessions s
-    set revoked_at = (extract(epoch from now()) * 1000)::bigint
+    set revoked_at = v_now
     where s.revoked_at is null
-      and s.refresh_token_hash = encode(digest(coalesce(p_refresh_token, ''), 'sha256'), 'hex');
+      and (
+        s.refresh_token_hash = encode(digest(v_refresh, 'sha256'), 'hex')
+        or (
+          v_access <> ''
+          and s.access_token_hash = encode(digest(v_access, 'sha256'), 'hex')
+        )
+      );
 end;
 $$;
 
@@ -3005,16 +4057,23 @@ revoke all on table public.company_blacklist from anon, authenticated;
 -- tapped. Only the representative name and phone number are exposed.
 create or replace function public.list_company_members(p_company text)
 returns table (representative_name text, phone_number text)
-language sql
+language plpgsql
 stable
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+    v_company text := public.valid_text(p_company, 160, 'Company name');
+begin
+    perform public.require_session_user();
+
+    return query
     select u.representative_name, u.phone_number
     from public.users u
-    where coalesce(trim(p_company), '') <> ''
-      and lower(trim(u.company_name)) = lower(trim(p_company))
+    where v_company <> ''
+      and lower(trim(u.company_name)) = lower(v_company)
     order by nullif(trim(u.representative_name), ''), u.phone_number;
+end;
 $$;
 
 -- Home screen gate: is this user's company blacklisted, and why?
@@ -3028,10 +4087,13 @@ as $$
 declare
     v_company text;
     v_reason text;
+    v_user_id text := public.valid_id(p_id, 'user ID');
 begin
+    perform public.assert_authenticated(v_user_id);
+
     select u.company_name into v_company
     from public.users u
-    where u.id = p_id;
+    where u.id = v_user_id;
 
     if coalesce(trim(v_company), '') = '' then
         return query select coalesce(v_company, ''), false, '';
@@ -3090,8 +4152,8 @@ security definer
 set search_path = public, pg_temp
 as $$
 declare
-    v_company text := trim(coalesce(p_company, ''));
-    v_reason text := trim(coalesce(p_reason, ''));
+    v_company text := public.valid_text(p_company, 160, 'Company name');
+    v_reason text := public.valid_text(p_reason, 500, 'Reason', true);
 begin
     perform public.assert_admin(p_admin_id);
 
@@ -3137,11 +4199,13 @@ language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+    v_company text := public.valid_text(p_company, 160, 'Company name');
 begin
     perform public.assert_admin(p_admin_id);
 
     delete from public.company_blacklist b
-    where b.company_key = lower(trim(coalesce(p_company, '')));
+    where b.company_key = lower(v_company);
 end;
 $$;
 
@@ -3201,8 +4265,12 @@ stable
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+    v_user_id text := public.valid_id(p_user_id, 'user ID');
 begin
-    if not exists (select 1 from public.users u where u.id = p_user_id) then
+    perform public.assert_authenticated(v_user_id);
+
+    if not exists (select 1 from public.users u where u.id = v_user_id) then
         raise exception 'Sign in again to open your chats.';
     end if;
 
@@ -3213,14 +4281,14 @@ begin
            (select count(*)
             from public.messages m
             join public.conversations c on c.id = m.conversation_id
-            where c.customer_id = p_user_id
+            where c.customer_id = v_user_id
               and c.admin_id = u.id
-              and m.sender_id <> p_user_id
+              and m.sender_id <> v_user_id
               and m.read_at = 0)
     from public.users u
     where u.role = 'ADMIN'
       and u.account_status = 'ACTIVE'
-      and u.id <> p_user_id
+      and u.id <> v_user_id
     order by nullif(trim(u.representative_name), '') nulls last, u.phone_number;
 end;
 $$;
@@ -3239,14 +4307,27 @@ declare
     v_customer text;
     v_admin text;
     v_id uuid;
+    v_caller text := trim(coalesce(p_user_id, ''));
+    v_partner text := trim(coalesce(p_partner_id, ''));
 begin
-    if p_user_id = p_partner_id then
+    perform public.enforce_rate_limit(
+        'start_conversation',
+        public.request_client_ip() || '|' || left(v_caller, 128),
+        60,
+        60
+    );
+
+    v_caller := public.valid_id(p_user_id, 'user ID');
+    v_partner := public.valid_id(p_partner_id, 'partner ID');
+    perform public.assert_authenticated(v_caller);
+
+    if v_caller = v_partner then
         raise exception 'You cannot chat with yourself.';
     end if;
 
     select u.role into v_caller_role
     from public.users u
-    where u.id = p_user_id and u.account_status = 'ACTIVE';
+    where u.id = v_caller and u.account_status = 'ACTIVE';
 
     if v_caller_role is null then
         raise exception 'Sign in again to open your chats.';
@@ -3254,21 +4335,21 @@ begin
 
     select u.role into v_partner_role
     from public.users u
-    where u.id = p_partner_id and u.account_status = 'ACTIVE';
+    where u.id = v_partner and u.account_status = 'ACTIVE';
 
     if v_partner_role is null then
         raise exception 'That account is not available for chat.';
     end if;
 
     if v_caller_role = 'ADMIN' then
-        v_admin := p_user_id;
-        v_customer := p_partner_id;
+        v_admin := v_caller;
+        v_customer := v_partner;
     else
         if v_partner_role <> 'ADMIN' then
             raise exception 'You can only message an admin.';
         end if;
-        v_admin := p_partner_id;
-        v_customer := p_user_id;
+        v_admin := v_partner;
+        v_customer := v_caller;
     end if;
 
     insert into public.conversations (customer_id, admin_id)
@@ -3300,7 +4381,11 @@ stable
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+    v_user_id text := public.valid_id(p_user_id, 'user ID');
 begin
+    perform public.assert_authenticated(v_user_id);
+
     return query
     select c.id,
            p.id,
@@ -3311,7 +4396,7 @@ begin
            coalesce(u.n, 0)
     from public.conversations c
     join public.users p
-      on p.id = case when c.customer_id = p_user_id then c.admin_id else c.customer_id end
+      on p.id = case when c.customer_id = v_user_id then c.admin_id else c.customer_id end
     left join lateral (
         select ms.body
         from public.messages ms
@@ -3323,10 +4408,10 @@ begin
         select count(*) as n
         from public.messages ms
         where ms.conversation_id = c.id
-          and ms.sender_id <> p_user_id
+          and ms.sender_id <> v_user_id
           and ms.read_at = 0
     ) u on true
-    where c.customer_id = p_user_id or c.admin_id = p_user_id
+    where c.customer_id = v_user_id or c.admin_id = v_user_id
     order by c.last_message_at desc;
 end;
 $$;
@@ -3342,11 +4427,15 @@ stable
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+    v_user_id text := public.valid_id(p_user_id, 'user ID');
 begin
+    perform public.assert_authenticated(v_user_id);
+
     if not exists (
         select 1 from public.conversations c
         where c.id = p_conversation_id
-          and (c.customer_id = p_user_id or c.admin_id = p_user_id)
+          and (c.customer_id = v_user_id or c.admin_id = v_user_id)
     ) then
         raise exception 'This chat does not belong to you.';
     end if;
@@ -3371,13 +4460,25 @@ security definer
 set search_path = public, pg_temp
 as $$
 declare
-    v_body text := trim(coalesce(p_body, ''));
+    v_body text;
     v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+    v_user_id text := trim(coalesce(p_user_id, ''));
 begin
+    perform public.enforce_rate_limit(
+        'send_chat_message',
+        public.request_client_ip() || '|' || left(v_user_id, 128),
+        30,
+        60
+    );
+
+    v_user_id := public.valid_id(p_user_id, 'user ID');
+    perform public.assert_authenticated(v_user_id);
+    v_body := public.valid_text(p_body, 2000, 'Message', true);
+
     if not exists (
         select 1 from public.conversations c
         where c.id = p_conversation_id
-          and (c.customer_id = p_user_id or c.admin_id = p_user_id)
+          and (c.customer_id = v_user_id or c.admin_id = v_user_id)
     ) then
         raise exception 'This chat does not belong to you.';
     end if;
@@ -3387,7 +4488,7 @@ begin
     end if;
 
     insert into public.messages (conversation_id, sender_id, body, created_at)
-    values (p_conversation_id, p_user_id, v_body, v_now);
+    values (p_conversation_id, v_user_id, v_body, v_now);
 
     update public.conversations c
     set last_message_at = v_now
@@ -3438,11 +4539,14 @@ set search_path = public, pg_temp
 as $$
 declare
     v_count integer;
+    v_user_id text := public.valid_id(p_user_id, 'user ID');
 begin
+    perform public.assert_authenticated(v_user_id);
+
     if not exists (
         select 1 from public.conversations c
         where c.id = p_conversation_id
-          and (c.customer_id = p_user_id or c.admin_id = p_user_id)
+          and (c.customer_id = v_user_id or c.admin_id = v_user_id)
     ) then
         raise exception 'This chat does not belong to you.';
     end if;
@@ -3450,7 +4554,7 @@ begin
     update public.messages m
     set read_at = (extract(epoch from now()) * 1000)::bigint
     where m.conversation_id = p_conversation_id
-      and m.sender_id <> p_user_id
+      and m.sender_id <> v_user_id
       and m.read_at = 0;
 
     get diagnostics v_count = row_count;
@@ -3462,18 +4566,24 @@ $$;
 -- given, otherwise in all of their chats together.
 create or replace function public.unread_count(p_user_id text, p_conversation_id uuid default null)
 returns bigint
-language sql
+language plpgsql
 stable
 security definer
 set search_path = public, pg_temp
 as $$
-    select count(*)
-    from public.messages m
-    join public.conversations c on c.id = m.conversation_id
-    where m.read_at = 0
-      and m.sender_id <> p_user_id
-      and (c.customer_id = p_user_id or c.admin_id = p_user_id)
-      and (p_conversation_id is null or m.conversation_id = p_conversation_id);
+begin
+    perform public.assert_authenticated(p_user_id);
+
+    return (
+        select count(*)
+        from public.messages m
+        join public.conversations c on c.id = m.conversation_id
+        where m.read_at = 0
+          and m.sender_id <> p_user_id
+          and (c.customer_id = p_user_id or c.admin_id = p_user_id)
+          and (p_conversation_id is null or m.conversation_id = p_conversation_id)
+    );
+end;
 $$;
 
 grant execute on function public.chat_admins(text) to anon, authenticated;
@@ -3545,15 +4655,20 @@ revoke all on table public.payment_settings from anon, authenticated;
 -- payment needs it. An empty string means the admin has not uploaded one yet.
 create or replace function public.get_payment_qr()
 returns table (qr_url text)
-language sql
+language plpgsql
 stable
 security definer
 set search_path = public, pg_temp
 as $$
+begin
+    perform public.require_session_user();
+
+    return query
     select coalesce(
         (select ps.qr_url from public.payment_settings ps where ps.setting_id),
         ''
     ) as qr_url;
+end;
 $$;
 
 create or replace function public.set_payment_qr(
@@ -3566,7 +4681,7 @@ security definer
 set search_path = public, pg_temp
 as $$
 declare
-    v_url text := trim(coalesce(p_qr_url, ''));
+    v_url text := public.valid_url(p_qr_url, 'payment QR image');
 begin
     perform public.assert_admin(p_admin_id);
 
@@ -3640,15 +4755,19 @@ stable
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+    v_user_id text := public.valid_id(p_user_id, 'user ID');
 begin
-    if not exists (select 1 from public.users u where u.id = p_user_id) then
+    perform public.assert_authenticated(v_user_id);
+
+    if not exists (select 1 from public.users u where u.id = v_user_id) then
         raise exception 'Sign in again to see your notifications.';
     end if;
 
     return query
     select n.id, n.title, n.body, n.kind, n.order_id, n.conversation_id, n.is_read, n.created_at
     from public.notifications n
-    where n.user_id = p_user_id
+    where n.user_id = v_user_id
     order by n.created_at desc
     limit 100;
 end;
@@ -3667,10 +4786,13 @@ set search_path = public, pg_temp
 as $$
 declare
     v_count integer;
+    v_user_id text := public.valid_id(p_user_id, 'user ID');
 begin
+    perform public.assert_authenticated(v_user_id);
+
     update public.notifications n
     set is_read = true
-    where n.user_id = p_user_id
+    where n.user_id = v_user_id
       and n.is_read = false
       and (p_notification_id is null or n.id = p_notification_id);
 
@@ -3681,15 +4803,21 @@ $$;
 
 create or replace function public.unread_notification_count(p_user_id text)
 returns bigint
-language sql
+language plpgsql
 stable
 security definer
 set search_path = public, pg_temp
 as $$
-    select count(*)
-    from public.notifications n
-    where n.user_id = p_user_id
-      and n.is_read = false;
+begin
+    perform public.assert_authenticated(p_user_id);
+
+    return (
+        select count(*)
+        from public.notifications n
+        where n.user_id = p_user_id
+          and n.is_read = false
+    );
+end;
 $$;
 
 -- Admin side: send one notification to one user.
@@ -3708,24 +4836,41 @@ set search_path = public, pg_temp
 as $$
 declare
     v_id uuid;
+    v_user_id text;
+    v_title text;
+    v_body text;
+    v_kind text;
+    v_order_id text;
 begin
     perform public.assert_admin(p_admin_id);
 
-    if not exists (select 1 from public.users u where u.id = p_user_id) then
+    perform public.enforce_rate_limit('send_notification', p_admin_id, 60, 60);
+
+    v_user_id := public.valid_id(p_user_id, 'user ID');
+    v_title := public.valid_text(p_title, 120, 'Title');
+    v_body := public.valid_text(p_body, 1000, 'Message', true);
+    v_kind := upper(trim(coalesce(p_kind, 'GENERAL')));
+    v_order_id := coalesce(public.valid_optional_id(p_order_id, 'order ID'), '');
+
+    if v_kind !~ '^[A-Z_]{1,30}$' then
+        raise exception 'Invalid notification kind.';
+    end if;
+
+    if not exists (select 1 from public.users u where u.id = v_user_id) then
         raise exception 'That user does not exist.';
     end if;
 
-    if trim(coalesce(p_title, '')) = '' and trim(coalesce(p_body, '')) = '' then
+    if v_title = '' and v_body = '' then
         raise exception 'Write a title or a message.';
     end if;
 
     insert into public.notifications (user_id, title, body, kind, order_id)
     values (
-        p_user_id,
-        trim(coalesce(p_title, '')),
-        trim(coalesce(p_body, '')),
-        upper(trim(coalesce(p_kind, 'GENERAL'))),
-        trim(coalesce(p_order_id, ''))
+        v_user_id,
+        v_title,
+        v_body,
+        v_kind,
+        v_order_id
     )
     returning id into v_id;
 
@@ -3751,10 +4896,13 @@ set search_path = public, pg_temp
 as $$
 declare
     v_changed integer;
+    v_user_id text := public.valid_id(p_user_id, 'user ID');
 begin
+    perform public.assert_authenticated(v_user_id);
+
     update public.notifications n
        set is_read = true
-     where n.user_id = p_user_id
+     where n.user_id = v_user_id
        and n.id = p_notification_id;
 
     get diagnostics v_changed = row_count;
@@ -4006,9 +5154,21 @@ set search_path = public, pg_temp
 as $$
 declare
     v_platform text := upper(trim(coalesce(p_platform, '')));
-    v_token text := trim(coalesce(p_token, ''));
+    v_token text;
+    v_user_id text := trim(coalesce(p_user_id, ''));
 begin
-    if not exists (select 1 from public.users u where u.id = p_user_id) then
+    perform public.enforce_rate_limit(
+        'register_device_token',
+        public.request_client_ip() || '|' || left(v_user_id, 128),
+        30,
+        60
+    );
+
+    v_user_id := public.valid_id(p_user_id, 'user ID');
+    perform public.assert_authenticated(v_user_id);
+    v_token := public.valid_text(p_token, 4096, 'Device token');
+
+    if not exists (select 1 from public.users u where u.id = v_user_id) then
         raise exception 'Sign in again to register this device.';
     end if;
 
@@ -4020,13 +5180,17 @@ begin
         raise exception 'Missing device token.';
     end if;
 
+    if v_token !~ '^[A-Za-z0-9:_.-]+$' then
+        raise exception 'Invalid device token.';
+    end if;
+
     delete from public.device_tokens d
     where d.platform = v_platform
       and d.token = v_token
-      and d.user_id <> p_user_id;
+      and d.user_id <> v_user_id;
 
     insert into public.device_tokens (user_id, platform, token, updated_at)
-    values (p_user_id, v_platform, v_token, (extract(epoch from now()) * 1000)::bigint)
+    values (v_user_id, v_platform, v_token, (extract(epoch from now()) * 1000)::bigint)
     on conflict (user_id, platform) do update
         set token = excluded.token,
             updated_at = excluded.updated_at;
@@ -4043,12 +5207,100 @@ language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+    v_user_id text := trim(coalesce(p_user_id, ''));
+    v_token text;
 begin
+    perform public.enforce_rate_limit(
+        'unregister_device_token',
+        public.request_client_ip() || '|' || left(v_user_id, 128),
+        30,
+        60
+    );
+
+    v_user_id := public.valid_id(p_user_id, 'user ID');
+    perform public.assert_authenticated(v_user_id);
+    v_token := public.valid_text(p_token, 4096, 'Device token');
+
     delete from public.device_tokens d
-    where d.user_id = p_user_id
-      and d.token = trim(coalesce(p_token, ''));
+    where d.user_id = v_user_id
+      and d.token = v_token;
 end;
 $$;
 
 grant execute on function public.register_device_token(text, text, text) to anon, authenticated;
 grant execute on function public.unregister_device_token(text, text) to anon, authenticated;
+
+-- 22. Push webhook --------------------------------------------------------
+--
+-- Each new notification row is sent to the send-push Edge Function. That
+-- function looks up the user's device tokens and sends FCM/APNs pushes. FCM
+-- and APNs show the phone notification by themselves, so the notification
+-- arrives even when the app is not running.
+--
+-- The Authorization header uses a server-side secret key. That key is stored in
+-- Supabase Vault as `send_push_service_key`; it is never written in this schema
+-- or shipped in the app. If the secret is missing, pushes are skipped. The
+-- Firebase and Apple credentials stay in the Edge Function secrets.
+
+create or replace function public.notify_push_webhook()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_service_key text;
+begin
+    begin
+        select s.decrypted_secret
+          into v_service_key
+          from vault.decrypted_secrets s
+         where s.name = 'send_push_service_key'
+         limit 1;
+    exception when others then
+        v_service_key := null;
+    end;
+    if v_service_key is null or v_service_key = '' then
+        return new;
+    end if;
+    perform net.http_post(
+        'https://iikqpwbshgseoyrjeogb.supabase.co/functions/v1/send-push',
+        jsonb_build_object(
+            'type', 'INSERT',
+            'table', 'notifications',
+            'schema', 'public',
+            'record', to_jsonb(new)
+        ),
+        '{}'::jsonb,
+        jsonb_build_object(
+            'Content-Type', 'application/json',
+            'Authorization', 'Bearer ' || v_service_key
+        ),
+        5000
+    );
+    return new;
+end;
+$$;
+
+revoke all on function public.notify_push_webhook() from public, anon, authenticated;
+
+-- pg_net is part of Supabase; a plain local database may not have it, so the
+-- trigger is made only where the net.http_post function exists.
+do $$
+begin
+    if exists (
+        select 1
+          from pg_proc p
+          join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname = 'net'
+           and p.proname = 'http_post'
+    ) then
+        drop trigger if exists notifications_push_webhook on public.notifications;
+        create trigger notifications_push_webhook
+            after insert on public.notifications
+            for each row
+            execute function public.notify_push_webhook();
+    end if;
+end;
+$$;

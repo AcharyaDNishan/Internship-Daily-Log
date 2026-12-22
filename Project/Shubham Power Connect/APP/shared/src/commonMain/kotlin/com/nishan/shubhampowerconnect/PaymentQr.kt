@@ -82,13 +82,11 @@ fun PaymentQrSection(modifier: Modifier = Modifier) {
     LaunchedEffect(reloadKey) {
         isLoading = true
         error = null
-        try {
-            qrUrl = loadPaymentQr()
-        } catch (e: Exception) {
-            error = e.message ?: "Could not load the payment QR code."
-        } finally {
-            isLoading = false
+        when (val result = PaymentRepository.loadQrUrl()) {
+            is AppResult.Success -> qrUrl = result.value
+            is AppResult.Failure -> error = result.error.message
         }
+        isLoading = false
     }
 
     Column(
@@ -160,7 +158,6 @@ fun ManagePaymentQr(
     back: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
-    val uploader = remember { SupabasePaymentQrUploader() }
     var qrUrl by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(true) }
     var isSaving by remember { mutableStateOf(false) }
@@ -175,29 +172,25 @@ fun ManagePaymentQr(
             isSaving = true
             errorMessage = null
             successMessage = null
-            try {
-                val url = uploader.uploadPaymentQr(bytes)
-                setPaymentQr(adminUid, url)
-                qrUrl = url
-                successMessage = "Payment QR code saved."
-            } catch (e: Exception) {
-                errorMessage = e.message ?: "Could not save the payment QR code."
-            } finally {
-                isSaving = false
+            when (val result = PaymentRepository.uploadAndSetQr(adminUid, bytes)) {
+                is AppResult.Success -> {
+                    qrUrl = result.value
+                    successMessage = "Payment QR code saved."
+                }
+                is AppResult.Failure -> errorMessage = result.error.message
             }
+            isSaving = false
         }
     }
 
     LaunchedEffect(reloadKey) {
         isLoading = true
         errorMessage = null
-        try {
-            qrUrl = loadPaymentQr()
-        } catch (e: Exception) {
-            errorMessage = e.message ?: "Could not load the payment QR code."
-        } finally {
-            isLoading = false
+        when (val result = PaymentRepository.loadQrUrl()) {
+            is AppResult.Success -> qrUrl = result.value
+            is AppResult.Failure -> errorMessage = result.error.message
         }
+        isLoading = false
     }
 
     Column(

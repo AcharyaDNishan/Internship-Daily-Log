@@ -26,9 +26,10 @@ data class SavedSession(
 )
 
 /**
- * Durable slot for the session file. Each platform maps this to a real file
- * (app files directory, home directory, iOS documents); browsers fall back to
- * local storage because they have no filesystem.
+ * Durable slot for the session file. Each platform uses its secure store:
+ * Android Keystore encryption, an iOS protected file excluded from backup, a
+ * user-only desktop file, or browser sessionStorage. Tokens are never kept in
+ * plain text or shared browser storage.
  */
 interface SessionStorage {
     fun read(): String?
@@ -94,5 +95,19 @@ object SessionStore {
             return nowMillis >= session.savedAtMillis && nowMillis < session.refreshExpiresAtMillis
         }
         return nowMillis - session.savedAtMillis in 0 until LIFETIME_MILLIS
+    }
+
+    /**
+     * True when the saved session must call `resume_session` before use.
+     *
+     * Session cache rules:
+     * - A live access token skips the server call.
+     * - An expired access token is renewed with the refresh token.
+     * - Tokenless sessions (older installs) never call the server.
+     * - Expired, corrupt or clock-rolled-back sessions are deleted by [load].
+     */
+    fun needsServerRefresh(session: SavedSession, nowMillis: Long): Boolean {
+        if (session.refreshToken.isBlank()) return false
+        return session.accessToken.isBlank() || nowMillis >= session.accessExpiresAtMillis
     }
 }

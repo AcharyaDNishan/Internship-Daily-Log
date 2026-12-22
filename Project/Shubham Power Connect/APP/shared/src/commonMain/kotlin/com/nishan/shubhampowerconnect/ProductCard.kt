@@ -22,6 +22,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -135,7 +136,8 @@ fun ProductCard(
 ) {
     val inStock = product.stockQuantity > 0
     var quantity by remember(product.id) { mutableStateOf(1) }
-    val inCart = CartStore.quantityOf(product.id)
+    val cart by CartRepository.state.collectAsState()
+    val inCart = cart.items.firstOrNull { it.productId == product.id }?.quantity ?: 0
     Card(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),

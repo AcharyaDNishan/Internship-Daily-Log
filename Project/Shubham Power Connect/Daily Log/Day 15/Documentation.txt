@@ -1,0 +1,7 @@
+Added `update_delivery_settings` RPC (rate, min fee, HQ, valley polygon) with admin check.
+Built an admin settings screen for delivery configuration.
+Introduced `StateFlow`-based repositories for auth, catalog, cart, orders, chat.
+Added ViewModels per screen and move business logic out of composables.
+Replaced direct API calls in screens with repository calls.
+Cache catalog and session data with clear invalidation rules.
+

@@ -1,4 +1,6 @@
 
+import java.util.Properties
+import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -7,6 +9,70 @@ plugins {
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.kotlinSerialization)
+}
+
+// Supabase client configuration comes from the environment or the ignored
+// local.properties file. Never commit these values or use a secret key here.
+val localProperties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+
+fun localOrEnv(name: String): String =
+    System.getenv(name)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: localProperties.getProperty(name)?.trim().orEmpty()
+
+val supabaseUrl = localOrEnv("SUPABASE_URL")
+val supabasePublishableKey = localOrEnv("SUPABASE_PUBLISHABLE_KEY")
+require(supabaseUrl.startsWith("https://")) {
+    "Set SUPABASE_URL to an https:// URL in local.properties or the environment."
+}
+require(supabasePublishableKey.startsWith("sb_publishable_")) {
+    "Set SUPABASE_PUBLISHABLE_KEY to the publishable key in local.properties or the environment. Never use a secret or service_role key in the app."
+}
+
+fun kotlinString(value: String): String =
+    buildString {
+        append('"')
+        for (ch in value) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> append(ch)
+            }
+        }
+        append('"')
+    }
+
+val generatedSupabaseConfigDir = layout.buildDirectory.dir("generated/supabaseConfig/kotlin")
+val generateSupabaseConfig = tasks.register("generateSupabaseConfig") {
+    val url = supabaseUrl
+    val key = supabasePublishableKey
+    val encodedUrl = kotlinString(url)
+    val encodedKey = kotlinString(key)
+    val outputDir = generatedSupabaseConfigDir
+    inputs.property("url", url)
+    inputs.property("publishableKey", key)
+    outputs.dir(outputDir)
+    doLast {
+        val file = outputDir.get()
+            .file("com/nishan/shubhampowerconnect/SupabaseConfig.kt")
+            .asFile
+        file.parentFile.mkdirs()
+        file.writeText(
+            """
+            package com.nishan.shubhampowerconnect
+
+            internal object SupabaseConfig {
+                const val URL: String = $encodedUrl
+                const val PUBLISHABLE_KEY: String = $encodedKey
+            }
+            """.trimIndent() + "\n"
+        )
+    }
 }
 
 kotlin {
@@ -23,6 +89,10 @@ kotlin {
     js {
         browser()
         binaries.executable()
+    }
+    @OptIn(ExperimentalWasmDsl::class)
+    wasmJs {
+        browser()
     }
 
     android {
@@ -45,6 +115,9 @@ kotlin {
         }
     }
     sourceSets {
+        commonMain {
+            kotlin.srcDir(generateSupabaseConfig)
+        }
         // Kexcel publishes no JS artifact, so shared .xlsx handling lives in this
         // intermediate source set and is compiled only into the supported targets.
         val excelMain by creating { dependsOn(commonMain.get()) }
@@ -89,6 +162,10 @@ kotlin {
             implementation(libs.kotlin.test)
         }
         jsMain.dependencies {
+            implementation(libs.wrappers.browser)
+            implementation(libs.ktor.client.js)
+        }
+        wasmJsMain.dependencies {
             implementation(libs.wrappers.browser)
             implementation(libs.ktor.client.js)
         }

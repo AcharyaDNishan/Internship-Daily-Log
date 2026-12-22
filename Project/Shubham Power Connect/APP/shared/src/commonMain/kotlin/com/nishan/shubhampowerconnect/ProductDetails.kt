@@ -10,11 +10,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -22,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
 
 @Composable
 fun ProductDetailScreen(
@@ -32,60 +30,16 @@ fun ProductDetailScreen(
     onReviewsClick: () -> Unit = {},
     onProductClick: (String) -> Unit = {}
 ) {
-    var product by remember(productId) { mutableStateOf<Product?>(null) }
-    var allProducts by remember { mutableStateOf<List<Product>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var addedToCart by remember(productId) { mutableStateOf(false) }
-    var quantity by remember(productId) { mutableStateOf(1) }
-
-    LaunchedEffect(productId) {
-        isLoading = true
-        errorMessage = null
-        try {
-            allProducts = listProducts().filter { it.isActive }
-            product = allProducts.firstOrNull { it.id == productId }
-        } catch (e: Exception) {
-            errorMessage = e.message ?: "Could not load this product."
-        } finally {
-            isLoading = false
-        }
-    }
-
-    LaunchedEffect(productId) {
-        inventoryChanges().collect { change ->
-            if (change.productId == productId) {
-                product = product?.copy(stockQuantity = change.quantity)
-                allProducts = allProducts.map { item ->
-                    if (item.id == change.productId) item.copy(stockQuantity = change.quantity) else item
-                }
-            }
-        }
-    }
-
-    val current = product
-
-    // Stock can drop while the page is open, so keep the picked units sellable.
-    LaunchedEffect(current?.stockQuantity) {
-        val limit = (current?.stockQuantity ?: 1).coerceAtLeast(1)
-        quantity = quantity.coerceIn(1, limit)
-    }
-
-    val sameBrand = remember(current, allProducts) {
-        current?.let { p ->
-            allProducts.filter { it.brandId == p.brandId && it.id != p.id }.take(10)
-        }.orEmpty()
-    }
-    val sameGrade = remember(current, allProducts) {
-        current?.let { p ->
-            allProducts.filter { it.gradeId == p.gradeId && it.id != p.id }.take(10)
-        }.orEmpty()
-    }
-    val sameCategory = remember(current, allProducts) {
-        current?.let { p ->
-            allProducts.filter { it.categoryId == p.categoryId && it.id != p.id }.take(10)
-        }.orEmpty()
-    }
+    val viewModel: ProductDetailViewModel =
+        viewModel(key = "product-$productId") { ProductDetailViewModel(productId) }
+    val state by viewModel.uiState.collectAsState()
+    val current = state.product
+    val isLoading = state.isLoading
+    val errorMessage = state.errorMessage
+    val quantity = state.quantity
+    val sameBrand = state.sameBrand
+    val sameGrade = state.sameGrade
+    val sameCategory = state.sameCategory
 
     Column(
         modifier = modifier
@@ -271,7 +225,7 @@ fun ProductDetailScreen(
                         Spacer(Modifier.size(10.dp))
                         QuantityStepper(
                             value = quantity,
-                            onValueChange = { quantity = it },
+                            onValueChange = viewModel::onQuantityChange,
                             max = current.stockQuantity
                         )
                     }
@@ -279,8 +233,7 @@ fun ProductDetailScreen(
                 }
                 Button(
                     onClick = {
-                        CartStore.add(current, quantity)
-                        addedToCart = true
+                        viewModel.addToCart()
                         onAddToCartClick()
                     },
                     enabled = current.stockQuantity > 0,
@@ -305,10 +258,10 @@ fun ProductDetailScreen(
                         fontWeight = FontWeight.Bold
                     )
                 }
-                if (addedToCart) {
+                if (state.addedToCart) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Added to cart · ${CartStore.itemCount} item(s)",
+                        text = "Added to cart · ${state.cartItemCount} item(s)",
                         color = Color(0xFF2E7D32),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium

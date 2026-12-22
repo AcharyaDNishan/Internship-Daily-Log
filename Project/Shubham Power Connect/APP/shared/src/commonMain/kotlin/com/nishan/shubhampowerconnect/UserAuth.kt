@@ -18,12 +18,6 @@ object Roles {
     const val ADMIN = "ADMIN"
 }
 
-sealed interface LoginResult {
-    data class Success(val session: SavedSession) : LoginResult
-
-    data class Failure(val message: String) : LoginResult
-}
-
 /** Row returned by `issue_session` and `resume_session`. */
 @Serializable
 private data class SessionRow(
@@ -34,6 +28,7 @@ private data class SessionRow(
     @SerialName("refresh_token") val refreshToken: String = "",
     @SerialName("access_expires_at") val accessExpiresAt: Long = 0L,
     @SerialName("refresh_expires_at") val refreshExpiresAt: Long = 0L,
+    @SerialName("error_message") val errorMessage: String = "",
 ) {
     fun toSavedSession(nowMillis: Long = getCurrentTimeMillis()): SavedSession = SavedSession(
         uid = uid,
@@ -104,6 +99,11 @@ private data class ResetPasswordParams(
     @SerialName("p_new_password") val newPassword: String,
 )
 
+@Serializable
+private data class ResetResultRow(
+    @SerialName("error_message") val errorMessage: String = "",
+)
+
 /**
  * Inserts the account into the Supabase `users` table. The password is hashed with
  * bcrypt inside the database (`register_user`), so the plaintext is never stored.
@@ -130,17 +130,17 @@ suspend fun savePasswordCredentials(
  * Calls `issue_session`, which checks the password against the stored bcrypt
  * hash and returns a fresh access/refresh token pair for the new session.
  */
-suspend fun loginWithPassword(phoneNumber: String, password: String): LoginResult {
+suspend fun loginWithPassword(phoneNumber: String, password: String): AppResult<SavedSession> {
     if (password.isEmpty()) {
-        return LoginResult.Failure("Please enter your password")
+        return AppResult.Failure(AppError.validation("Please enter your password"))
     }
     val normalized = normalizePhoneNumber(phoneNumber)
-        ?: return LoginResult.Failure("Enter a valid phone number, e.g. 98XXXXXXXX")
+        ?: return AppResult.Failure(
+            AppError.validation("Enter a valid phone number, e.g. 98XXXXXXXX")
+        )
 
-    return try {
-        LoginResult.Success(issueSession(normalized, password))
-    } catch (e: Exception) {
-        LoginResult.Failure(readableError(e))
+    return appResultOf("Could not reach the account database. Please try again.") {
+        issueSession(normalized, password)
     }
 }
 
@@ -157,8 +157,15 @@ suspend fun issueSession(phoneNumber: String, password: String): SavedSession {
     ).decodeList<SessionRow>()
     val row = rows.firstOrNull()
         ?: throw IllegalStateException("Could not start a session. Please try again.")
+    if (row.accessToken.isBlank()) {
+        throw IllegalStateException(
+            row.errorMessage.ifBlank { "Incorrect phone number or password." }
+        )
+    }
     val now = getCurrentTimeMillis()
-    return row.toSavedSession(now)
+    val session = row.toSavedSession(now)
+    AppSession.setToken(session.accessToken)
+    return session
 }
 
 /**
@@ -172,8 +179,17 @@ suspend fun resumeSession(
     nowMillis: Long = getCurrentTimeMillis(),
 ): SavedSession? {
     val saved = SessionStore.load(storage, nowMillis) ?: return null
-    // Older installs have no tokens; keep their local window working.
-    if (saved.refreshToken.isBlank()) return saved
+    // A session without tokens cannot authenticate an API request.
+    if (saved.accessToken.isBlank() || saved.refreshToken.isBlank()) {
+        SessionStore.clear(storage)
+        AppSession.clear()
+        return null
+    }
+    // Cached session: reuse it while the access token is still valid.
+    if (!SessionStore.needsServerRefresh(saved, nowMillis)) {
+        AppSession.setToken(saved.accessToken)
+        return saved
+    }
 
     return try {
         val rows = supabase.postgrest.rpc(
@@ -192,7 +208,8 @@ suspend fun resumeSession(
                 uid = row.uid,
                 phoneNumber = row.phoneNumber,
                 role = row.role,
-                accessToken = row.accessToken.ifBlank { saved.accessToken },
+                accessToken = row.accessToken,
+                refreshToken = saved.refreshToken,
                 accessExpiresAtMillis = row.accessExpiresAt,
                 refreshExpiresAtMillis = if (row.refreshExpiresAt > 0L) {
                     row.refreshExpiresAt
@@ -200,10 +217,17 @@ suspend fun resumeSession(
                     saved.refreshExpiresAtMillis
                 },
             )
+            if (resumed.accessToken.isBlank()) {
+                SessionStore.clear(storage)
+                AppSession.clear()
+                return null
+            }
+            AppSession.setToken(resumed.accessToken)
             SessionStore.save(storage, resumed, nowMillis)
             resumed
         }
     } catch (e: Exception) {
+        AppSession.clear()
         SessionStore.clear(storage)
         null
     }
@@ -220,6 +244,7 @@ suspend fun revokeSession(storage: SessionStorage) {
             parameters = RevokeParams(refreshToken = refreshToken),
         )
     }
+    AppSession.clear()
 }
 
 /** Saves the company/contact profile fields for [uid] in the `users` table. */
@@ -330,14 +355,18 @@ suspend fun resetPasswordWithCode(
         throw IllegalArgumentException("Please set a new password")
     }
     try {
-        supabase.postgrest.rpc(
+        val rows = supabase.postgrest.rpc(
             function = "reset_password_with_code",
             parameters = ResetPasswordParams(
                 phone = normalizedPhone,
                 code = code,
                 newPassword = newPassword,
             ),
-        )
+        ).decodeList<ResetResultRow>()
+        val message = rows.firstOrNull()?.errorMessage.orEmpty()
+        if (message.isNotBlank()) {
+            throw IllegalStateException(message)
+        }
     } catch (e: Exception) {
         throw IllegalStateException(readableError(e))
     }

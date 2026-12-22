@@ -24,12 +24,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -37,7 +36,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
 
 private val NotifyAccent = Color(0xFF93051B)
 
@@ -52,11 +50,9 @@ object NotificationStore {
             unread = 0L
             return
         }
-        try {
-            unread = unreadNotificationCount(uid)
-        } catch (_: Exception) {
-            // Keep the last known count; the next refresh will correct it.
-        }
+        // Keep the last known count when the call fails; the next refresh
+        // will correct it.
+        NotificationsRepository.unreadCount(uid).onSuccess { unread = it }
     }
 
     fun clear() {
@@ -111,23 +107,12 @@ fun NotificationsScreen(
     back: () -> Unit = {},
     onOpen: (AppNotification) -> Unit = {}
 ) {
-    var items by remember(uid) { mutableStateOf<List<AppNotification>>(emptyList()) }
-    var isLoading by remember(uid) { mutableStateOf(true) }
-    var errorMessage by remember(uid) { mutableStateOf<String?>(null) }
-    var reloadKey by remember { mutableStateOf(0) }
-    val scope = rememberCoroutineScope()
-
-    LaunchedEffect(uid, reloadKey) {
-        isLoading = true
-        errorMessage = null
-        try {
-            items = listNotifications(uid)
-        } catch (e: Exception) {
-            errorMessage = e.message ?: "Could not load your notifications."
-        } finally {
-            isLoading = false
-        }
-    }
+    val viewModel: NotificationsViewModel =
+        viewModel(key = "notifications-$uid") { NotificationsViewModel(uid) }
+    val state by viewModel.uiState.collectAsState()
+    val items = state.items
+    val isLoading = state.isLoading
+    val errorMessage = state.errorMessage
 
     Column(
         modifier = modifier
@@ -155,17 +140,7 @@ fun NotificationsScreen(
                     .padding(horizontal = 8.dp)
             )
             if (items.any { !it.isRead }) {
-                TextButton(onClick = {
-                    scope.launch {
-                        try {
-                            markAllNotificationsRead(uid)
-                            items = items.map { it.copy(isRead = true) }
-                            NotificationStore.refresh(uid)
-                        } catch (e: Exception) {
-                            errorMessage = e.message ?: "Could not update the notifications."
-                        }
-                    }
-                }) {
+                TextButton(onClick = { viewModel.markAllRead() }) {
                     Text("Mark all read", color = NotifyAccent)
                 }
             }
@@ -198,7 +173,7 @@ fun NotificationsScreen(
                         textAlign = TextAlign.Center
                     )
                     Spacer(Modifier.height(8.dp))
-                    TextButton(onClick = { reloadKey++ }) {
+                    TextButton(onClick = { viewModel.reload() }) {
                         Text("Retry", color = NotifyAccent)
                     }
                 }
@@ -232,20 +207,7 @@ fun NotificationsScreen(
                 ) {
                     items(items, key = { it.id }) { item ->
                         NotificationRow(item = item, onTap = {
-                            if (!item.isRead) {
-                                items = items.map {
-                                    if (it.id == item.id) it.copy(isRead = true) else it
-                                }
-                                scope.launch {
-                                    try {
-                                        markNotificationRead(uid, item.id)
-                                        NotificationStore.refresh(uid)
-                                    } catch (_: Exception) {
-                                        // The row is already shown as read; a
-                                        // later reload will tell the truth.
-                                    }
-                                }
-                            }
+                            viewModel.markRead(item)
                             onOpen(item)
                         })
                     }

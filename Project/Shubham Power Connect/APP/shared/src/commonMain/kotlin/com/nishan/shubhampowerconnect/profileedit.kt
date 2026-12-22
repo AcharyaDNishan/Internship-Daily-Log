@@ -71,7 +71,6 @@ fun ProfileEdit(
     var errorMessage by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
-    val profileUploader = rememberProfileUploader()
     val locationFetcher = rememberLocationFetcher()
     val imagePickerLauncher = rememberImagePickerLauncher { bytes ->
         photoBytes = bytes
@@ -84,22 +83,22 @@ fun ProfileEdit(
             isLoadingProfile = false
             return@LaunchedEffect
         }
-        try {
-            val profile = loadProfile(uid)
-            if (profile != null) {
-                name = profile.representativeName
-                cname = profile.companyName
-                vatno = profile.vatNumber
-                location = profile.locationAddress
-                photoUrl = profile.photoUrl
-                latitude = profile.locationLatitude
-                longitude = profile.locationLongitude
+        when (val result = ProfileRepository.loadProfile(uid)) {
+            is AppResult.Success -> {
+                val profile = result.value
+                if (profile != null) {
+                    name = profile.representativeName
+                    cname = profile.companyName
+                    vatno = profile.vatNumber
+                    location = profile.locationAddress
+                    photoUrl = profile.photoUrl
+                    latitude = profile.locationLatitude
+                    longitude = profile.locationLongitude
+                }
             }
-        } catch (e: Exception) {
-            errorMessage = e.message ?: "Could not load your profile."
-        } finally {
-            isLoadingProfile = false
+            is AppResult.Failure -> errorMessage = result.error.message
         }
+        isLoadingProfile = false
     }
 
     Column(
@@ -419,38 +418,42 @@ fun ProfileEdit(
                             }
                             isLoading = true
                             errorMessage = ""
-                            try {
-                                val uidToUse = uid.takeIf { it.isNotBlank() }
-                                val bytes = photoBytes
-                                val finalPhotoUrl =
-                                    if (uidToUse != null && bytes != null && bytes.isNotEmpty()) {
-                                        profileUploader.uploadProfilePhoto(uidToUse, bytes)
-                                    } else {
-                                        photoUrl
-                                    }
-                                photoUrl = finalPhotoUrl
-                                if (uidToUse != null) {
-                                    val coordinates = withTimeoutOrNull(6000) {
-                                        locationFetcher.currentLocation()
-                                    }
-                                    saveProfile(
-                                        uid = uidToUse,
-                                        name = name,
-                                        companyName = cname,
-                                        vatNumber = vatno,
-                                        location = location,
-                                        photoUrl = finalPhotoUrl,
-                                        latitude = coordinates?.latitude ?: latitude,
-                                        longitude = coordinates?.longitude ?: longitude,
-                                    )
+                            val uidToUse = uid.takeIf { it.isNotBlank() }
+                            val bytes = photoBytes
+                            val photoResult =
+                                if (uidToUse != null && bytes != null && bytes.isNotEmpty()) {
+                                    ProfileRepository.uploadPhoto(uidToUse, bytes)
+                                } else {
+                                    AppResult.Success(photoUrl)
                                 }
-                                backtoprofile()
-                            } catch (e: Exception) {
-                                errorMessage = e.message
-                                    ?: "Could not save your profile. Please try again."
-                            } finally {
-                                isLoading = false
+                            val saveResult = when (photoResult) {
+                                is AppResult.Failure -> photoResult
+                                is AppResult.Success -> {
+                                    photoUrl = photoResult.value
+                                    if (uidToUse != null) {
+                                        val coordinates = withTimeoutOrNull(6000) {
+                                            locationFetcher.currentLocation()
+                                        }
+                                        ProfileRepository.saveProfile(
+                                            uid = uidToUse,
+                                            name = name,
+                                            companyName = cname,
+                                            vatNumber = vatno,
+                                            location = location,
+                                            photoUrl = photoResult.value,
+                                            latitude = coordinates?.latitude ?: latitude,
+                                            longitude = coordinates?.longitude ?: longitude,
+                                        )
+                                    } else {
+                                        AppResult.Success(Unit)
+                                    }
+                                }
                             }
+                            when (saveResult) {
+                                is AppResult.Success -> backtoprofile()
+                                is AppResult.Failure -> errorMessage = saveResult.error.message
+                            }
+                            isLoading = false
                         }
                     },
                     enabled = !isLoading && !isLoadingProfile,

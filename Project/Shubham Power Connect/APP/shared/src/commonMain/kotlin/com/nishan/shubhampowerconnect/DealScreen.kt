@@ -19,11 +19,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -47,23 +45,13 @@ fun DealScreen(
     onBack: () -> Unit = {},
     productdt: (String) -> Unit = {},
 ) {
-    var deal by remember { mutableStateOf<Deal?>(null) }
-    var products by remember { mutableStateOf<List<Product>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(dealId) {
-        isLoading = true
-        errorMessage = null
-        try {
-            deal = getDeal(dealId)
-            products = listDealProducts(dealId)
-        } catch (e: Exception) {
-            errorMessage = e.message ?: "Could not load the deal."
-        } finally {
-            isLoading = false
-        }
-    }
+    val viewModel: DealViewModel =
+        viewModel(key = "deal-$dealId") { DealViewModel(dealId) }
+    val state by viewModel.uiState.collectAsState()
+    val deal = state.deal
+    val products = state.products
+    val isLoading = state.isLoading
+    val errorMessage = state.errorMessage
 
     Box(modifier = modifier.fillMaxSize()) {
         HomeScreenBG()

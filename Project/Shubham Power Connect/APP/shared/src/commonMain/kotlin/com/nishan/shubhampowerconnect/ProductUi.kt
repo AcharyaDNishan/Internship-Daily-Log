@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
@@ -127,6 +128,13 @@ fun SearchableDropdown(
                     items(filtered) { option ->
                         Text(
                             option.name,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            autoSize = TextAutoSize.StepBased(
+                                minFontSize = 9.sp,
+                                maxFontSize = 12.sp,
+                                stepSize = 1.sp,
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
@@ -168,7 +176,8 @@ fun Product.toCatalogRow(): CatalogListRow = CatalogListRow(
     isActive = isActive,
 )
 
-suspend fun loadProductRows(): List<CatalogListRow> = listProducts().map { it.toCatalogRow() }
+suspend fun loadProductRows(): AppResult<List<CatalogListRow>> =
+    CatalogAdminRepository.listProducts().map { products -> products.map { it.toCatalogRow() } }
 
 fun categoriesForBrand(categories: List<Category>, brandId: String?): List<Category> =
     categories.filter {
@@ -211,18 +220,15 @@ fun ProductEditDialog(
         .let { list -> if (list.any { it.id == product.gradeId }) list else list + grades.filter { it.id == product.gradeId } }
         .map { DropdownOption(it.id, it.name) }
 
-    fun run(block: suspend () -> Unit, failure: String) {
+    fun run(block: suspend () -> AppResult<*>) {
         scope.launch {
             isLoading = true
             errorMessage = null
-            try {
-                block()
-                onFinished()
-            } catch (e: Exception) {
-                errorMessage = e.message ?: failure
-            } finally {
-                isLoading = false
+            when (val result = block()) {
+                is AppResult.Success -> onFinished()
+                is AppResult.Failure -> errorMessage = result.error.message
             }
+            isLoading = false
         }
     }
 
@@ -306,8 +312,9 @@ fun ProductEditDialog(
                     enabled = !isLoading,
                     onClick = {
                         run(
-                            block = { setProductActive(adminUid, product.id, !product.isActive) },
-                            failure = "Could not change the product status.",
+                            block = {
+                                CatalogAdminRepository.setProductActive(adminUid, product.id, !product.isActive)
+                            },
                         )
                     },
                 ) {
@@ -330,7 +337,7 @@ fun ProductEditDialog(
                         gradeId == null -> errorMessage = "Select a grade."
                         else -> run(
                             block = {
-                                updateProduct(
+                                when (val update = CatalogAdminRepository.updateProduct(
                                     adminUid = adminUid,
                                     id = product.id,
                                     name = name.trim(),
@@ -340,10 +347,12 @@ fun ProductEditDialog(
                                     gradeId = gradeId!!,
                                     price = parsedPrice,
                                     imageUrl = product.imageUrl,
-                                )
-                                setStock(adminUid, product.id, parsedStock!!)
+                                )) {
+                                    is AppResult.Success ->
+                                        CatalogAdminRepository.setStock(adminUid, product.id, parsedStock!!)
+                                    is AppResult.Failure -> update
+                                }
                             },
-                            failure = "Could not update the product.",
                         )
                     }
                 },

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -47,6 +48,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -151,15 +154,14 @@ fun AddCategory(
                         isLoading = true
                         errorMessage = null
                         successMessage = null
-                        try {
-                            createCategory(adminUid, trimmed, false, null)
-                            name = ""
-                            successMessage = "Category saved."
-                        } catch (e: Exception) {
-                            errorMessage = e.message ?: "Could not save the category."
-                        } finally {
-                            isLoading = false
+                        when (val result = CatalogAdminRepository.createCategory(adminUid, trimmed, false, null)) {
+                            is AppResult.Success -> {
+                                name = ""
+                                successMessage = "Category saved."
+                            }
+                            is AppResult.Failure -> errorMessage = result.error.message
                         }
+                        isLoading = false
                     }
                 }
             },
@@ -407,16 +409,15 @@ fun AddBrand(
                         isLoading = true
                         errorMessage = null
                         successMessage = null
-                        try {
-                            createBrand(adminUid, trimmed, country.trim())
-                            name = ""
-                            country = ""
-                            successMessage = "Brand saved."
-                        } catch (e: Exception) {
-                            errorMessage = e.message ?: "Could not save the brand."
-                        } finally {
-                            isLoading = false
+                        when (val result = CatalogAdminRepository.createBrand(adminUid, trimmed, country.trim())) {
+                            is AppResult.Success -> {
+                                name = ""
+                                country = ""
+                                successMessage = "Brand saved."
+                            }
+                            is AppResult.Failure -> errorMessage = result.error.message
                         }
+                        isLoading = false
                     }
                 }
             },
@@ -610,15 +611,14 @@ fun AddGrade(
                         isLoading = true
                         errorMessage = null
                         successMessage = null
-                        try {
-                            createGrade(adminUid, trimmed, false, null)
-                            name = ""
-                            successMessage = "Grade saved."
-                        } catch (e: Exception) {
-                            errorMessage = e.message ?: "Could not save the grade."
-                        } finally {
-                            isLoading = false
+                        when (val result = CatalogAdminRepository.createGrade(adminUid, trimmed, false, null)) {
+                            is AppResult.Success -> {
+                                name = ""
+                                successMessage = "Grade saved."
+                            }
+                            is AppResult.Failure -> errorMessage = result.error.message
                         }
+                        isLoading = false
                     }
                 }
             },
@@ -738,7 +738,6 @@ fun AddProduct(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var successMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val imageUploader = remember { SupabaseProductImageUploader() }
     val imagePickerLauncher = rememberImagePickerLauncher { bytes ->
         if (bytes != null && bytes.isNotEmpty()) {
             photoBytes = bytes
@@ -747,12 +746,18 @@ fun AddProduct(
     }
 
     LaunchedEffect(Unit) {
-        try {
-            brands = listBrands()
-            categories = listCategories()
-            grades = listGrades()
-        } catch (e: Exception) {
-            errorMessage = e.message ?: "Could not load the brand, category and grade lists."
+        val brandsResult = CatalogAdminRepository.listBrands()
+        val categoriesResult = CatalogAdminRepository.listCategories()
+        val gradesResult = CatalogAdminRepository.listGrades()
+        val failure = listOf(brandsResult, categoriesResult, gradesResult)
+            .filterIsInstance<AppResult.Failure>()
+            .firstOrNull()
+        if (failure != null) {
+            errorMessage = failure.error.message
+        } else {
+            brands = (brandsResult as AppResult.Success).value
+            categories = (categoriesResult as AppResult.Success).value
+            grades = (gradesResult as AppResult.Success).value
         }
     }
 
@@ -1133,11 +1138,12 @@ fun AddProduct(
                         isLoading = true
                         errorMessage = null
                         successMessage = null
-                        try {
-                            val imageUrl = photoBytes?.let { bytes ->
-                                imageUploader.uploadProductImage(trimmedName, bytes)
-                            } ?: ""
-                            createProduct(
+                        val imageResult = photoBytes?.let { bytes ->
+                            CatalogAdminRepository.uploadProductImage(trimmedName, bytes)
+                        } ?: AppResult.Success("")
+                        val saveResult = when (imageResult) {
+                            is AppResult.Failure -> imageResult
+                            is AppResult.Success -> CatalogAdminRepository.createProduct(
                                 adminUid = adminUid,
                                 name = trimmedName,
                                 description = desc.trim(),
@@ -1145,23 +1151,25 @@ fun AddProduct(
                                 categoryId = categoryId!!,
                                 gradeId = gradeId!!,
                                 price = parsedPrice,
-                                imageUrl = imageUrl,
+                                imageUrl = imageResult.value,
                                 stockQuantity = parsedStock!!,
                             )
-                            name = ""
-                            price = ""
-                            stock = ""
-                            desc = ""
-                            photoBytes = null
-                            brandId = null
-                            categoryId = null
-                            gradeId = null
-                            successMessage = "Product saved."
-                        } catch (e: Exception) {
-                            errorMessage = e.message ?: "Could not save the product."
-                        } finally {
-                            isLoading = false
                         }
+                        when (saveResult) {
+                            is AppResult.Success -> {
+                                name = ""
+                                price = ""
+                                stock = ""
+                                desc = ""
+                                photoBytes = null
+                                brandId = null
+                                categoryId = null
+                                gradeId = null
+                                successMessage = "Product saved."
+                            }
+                            is AppResult.Failure -> errorMessage = saveResult.error.message
+                        }
+                        isLoading = false
                     }
                 }
             },
@@ -1282,23 +1290,29 @@ fun ViewAllProducts(
             scope.launch {
                 isWorkingSheet = true
                 sheetMessage = null
-                try {
-                    val imported = codec?.decode(bytes).orEmpty()
-                    var updated = 0
-                    var skipped = 0
-                    imported.forEach { row ->
-                        val product = products.firstOrNull { it.id == row.id }
-                            ?: products.firstOrNull { it.name.equals(row.name, ignoreCase = true) }
-                        if (product == null) {
-                            skipped++
-                            return@forEach
-                        }
-                        try {
-                            if (row.stock != product.stockQuantity) {
-                                setStock(adminUid, product.id, row.stock)
+                val decodeResult = appResultOf("Could not read that spreadsheet.") {
+                    codec?.decode(bytes).orEmpty()
+                }
+                when (decodeResult) {
+                    is AppResult.Failure -> sheetMessage = decodeResult.error.message
+                    is AppResult.Success -> {
+                        var updated = 0
+                        var skipped = 0
+                        decodeResult.value.forEach { row ->
+                            val product = products.firstOrNull { it.id == row.id }
+                                ?: products.firstOrNull { it.name.equals(row.name, ignoreCase = true) }
+                            if (product == null) {
+                                skipped++
+                                return@forEach
                             }
-                            if (row.price != product.price) {
-                                updateProduct(
+                            val stockResult = if (row.stock != product.stockQuantity) {
+                                CatalogAdminRepository.setStock(adminUid, product.id, row.stock)
+                            } else {
+                                AppResult.Success(Unit)
+                            }
+                            val priceResult = when {
+                                stockResult is AppResult.Failure -> stockResult
+                                row.price != product.price -> CatalogAdminRepository.updateProduct(
                                     adminUid = adminUid,
                                     id = product.id,
                                     name = product.name,
@@ -1309,22 +1323,18 @@ fun ViewAllProducts(
                                     price = row.price,
                                     imageUrl = product.imageUrl,
                                 )
+                                else -> AppResult.Success(Unit)
                             }
-                            updated++
-                        } catch (_: Exception) {
-                            skipped++
+                            if (priceResult is AppResult.Failure) skipped++ else updated++
                         }
+                        sheetMessage = buildString {
+                            append("Imported $updated product(s) from Excel.")
+                            if (skipped > 0) append(" $skipped row(s) skipped.")
+                        }
+                        reloadKey++
                     }
-                    sheetMessage = buildString {
-                        append("Imported $updated product(s) from Excel.")
-                        if (skipped > 0) append(" $skipped row(s) skipped.")
-                    }
-                    reloadKey++
-                } catch (e: Exception) {
-                    sheetMessage = e.message ?: "Could not read that spreadsheet."
-                } finally {
-                    isWorkingSheet = false
                 }
+                isWorkingSheet = false
             }
         }
     }
@@ -1332,21 +1342,27 @@ fun ViewAllProducts(
     LaunchedEffect(reloadKey) {
         isLoading = true
         errorMessage = null
-        try {
-            products = listProducts()
+        val productsResult = CatalogAdminRepository.listProducts()
+        val brandsResult = CatalogAdminRepository.listBrands()
+        val categoriesResult = CatalogAdminRepository.listCategories()
+        val gradesResult = CatalogAdminRepository.listGrades()
+        val failure = listOf(productsResult, brandsResult, categoriesResult, gradesResult)
+            .filterIsInstance<AppResult.Failure>()
+            .firstOrNull()
+        if (failure != null) {
+            errorMessage = failure.error.message
+        } else {
+            products = (productsResult as AppResult.Success).value
             rows = products.map { it.toCatalogRow() }
-            brands = listBrands()
-            categories = listCategories()
-            grades = listGrades()
-        } catch (e: Exception) {
-            errorMessage = e.message ?: "Could not load products."
-        } finally {
-            isLoading = false
+            brands = (brandsResult as AppResult.Success).value
+            categories = (categoriesResult as AppResult.Success).value
+            grades = (gradesResult as AppResult.Success).value
         }
+        isLoading = false
     }
 
     LaunchedEffect(Unit) {
-        inventoryChanges().collect { change ->
+        CatalogRepository.inventoryChanges().collect { change ->
             products = products.map { product ->
                 if (product.id == change.productId) product.copy(stockQuantity = change.quantity) else product
             }
@@ -1468,16 +1484,19 @@ fun ViewAllBrands(
     LaunchedEffect(reloadKey) {
         isLoading = true
         errorMessage = null
-        try {
-            rows = loadCatalogRows(CatalogKind.BRAND)
-            if (CatalogKind.BRAND.hasBrandAssociation) {
-                brands = listBrands()
+        when (val result = loadCatalogRows(CatalogKind.BRAND)) {
+            is AppResult.Failure -> errorMessage = result.error.message
+            is AppResult.Success -> {
+                rows = result.value
+                if (CatalogKind.BRAND.hasBrandAssociation) {
+                    when (val brandsResult = CatalogAdminRepository.listBrands()) {
+                        is AppResult.Success -> brands = brandsResult.value
+                        is AppResult.Failure -> errorMessage = brandsResult.error.message
+                    }
+                }
             }
-        } catch (e: Exception) {
-            errorMessage = e.message ?: "Could not load brands."
-        } finally {
-            isLoading = false
         }
+        isLoading = false
     }
     val sheetActions = rememberCatalogSheetActions(CatalogKind.BRAND, adminUid, rows, brands) {
         reloadKey++
@@ -1581,16 +1600,19 @@ fun ViewAllGrade(
     LaunchedEffect(reloadKey) {
         isLoading = true
         errorMessage = null
-        try {
-            rows = loadCatalogRows(CatalogKind.GRADE)
-            if (CatalogKind.GRADE.hasBrandAssociation) {
-                brands = listBrands()
+        when (val result = loadCatalogRows(CatalogKind.GRADE)) {
+            is AppResult.Failure -> errorMessage = result.error.message
+            is AppResult.Success -> {
+                rows = result.value
+                if (CatalogKind.GRADE.hasBrandAssociation) {
+                    when (val brandsResult = CatalogAdminRepository.listBrands()) {
+                        is AppResult.Success -> brands = brandsResult.value
+                        is AppResult.Failure -> errorMessage = brandsResult.error.message
+                    }
+                }
             }
-        } catch (e: Exception) {
-            errorMessage = e.message ?: "Could not load grades."
-        } finally {
-            isLoading = false
         }
+        isLoading = false
     }
     val sheetActions = rememberCatalogSheetActions(CatalogKind.GRADE, adminUid, rows, brands) {
         reloadKey++
@@ -1694,16 +1716,19 @@ fun ViewAllCategory(
     LaunchedEffect(reloadKey) {
         isLoading = true
         errorMessage = null
-        try {
-            rows = loadCatalogRows(CatalogKind.CATEGORY)
-            if (CatalogKind.CATEGORY.hasBrandAssociation) {
-                brands = listBrands()
+        when (val result = loadCatalogRows(CatalogKind.CATEGORY)) {
+            is AppResult.Failure -> errorMessage = result.error.message
+            is AppResult.Success -> {
+                rows = result.value
+                if (CatalogKind.CATEGORY.hasBrandAssociation) {
+                    when (val brandsResult = CatalogAdminRepository.listBrands()) {
+                        is AppResult.Success -> brands = brandsResult.value
+                        is AppResult.Failure -> errorMessage = brandsResult.error.message
+                    }
+                }
             }
-        } catch (e: Exception) {
-            errorMessage = e.message ?: "Could not load categories."
-        } finally {
-            isLoading = false
         }
+        isLoading = false
     }
     val sheetActions = rememberCatalogSheetActions(CatalogKind.CATEGORY, adminUid, rows, brands) {
         reloadKey++
@@ -1821,16 +1846,11 @@ fun ManageBanners(
 
     LaunchedEffect(reloadKey) {
         isLoading = true
-        try {
-            banners = listAllBanners(adminUid)
-        } catch (e: Exception) {
-            errorMessage = e.message ?: "Could not load the banners."
+        when (val result = BannersRepository.listAllBanners(adminUid)) {
+            is AppResult.Success -> banners = result.value
+            is AppResult.Failure -> errorMessage = result.error.message
         }
-        deals = try {
-            listAllDeals(adminUid)
-        } catch (e: Exception) {
-            emptyList()
-        }
+        deals = DealsRepository.listAllDeals(adminUid).getOrDefault(emptyList())
         isLoading = false
     }
 
@@ -1971,31 +1991,33 @@ fun ManageBanners(
                                 isSaving = true
                                 errorMessage = null
                                 successMessage = null
-                                try {
-                                    val imageUrl = SupabaseBannerImageUploader()
-                                        .uploadBannerImage(photoBytes!!)
-                                    createBanner(
+                                val imageResult = BannersRepository.uploadBannerImage(photoBytes!!)
+                                val saveResult = when (imageResult) {
+                                    is AppResult.Failure -> imageResult
+                                    is AppResult.Success -> BannersRepository.createBanner(
                                         adminUid = adminUid,
                                         title = title,
                                         subtitle = subtitle,
-                                        imageUrl = imageUrl,
+                                        imageUrl = imageResult.value,
                                         sortOrder = sortOrder.toIntOrNull() ?: 0,
                                         isActive = isActive,
                                         dealId = dealId,
                                     )
-                                    title = ""
-                                    subtitle = ""
-                                    sortOrder = "0"
-                                    dealId = ""
-                                    isActive = true
-                                    photoBytes = null
-                                    successMessage = "Banner added."
-                                    reloadKey++
-                                } catch (e: Exception) {
-                                    errorMessage = e.message ?: "Could not save the banner."
-                                } finally {
-                                    isSaving = false
                                 }
+                                when (saveResult) {
+                                    is AppResult.Success -> {
+                                        title = ""
+                                        subtitle = ""
+                                        sortOrder = "0"
+                                        dealId = ""
+                                        isActive = true
+                                        photoBytes = null
+                                        successMessage = "Banner added."
+                                        reloadKey++
+                                    }
+                                    is AppResult.Failure -> errorMessage = saveResult.error.message
+                                }
+                                isSaving = false
                             }
                         },
                         enabled = !isSaving,
@@ -2139,14 +2161,11 @@ private fun BannerAdminRow(
                             scope.launch {
                                 isBusy = true
                                 errorMessage = null
-                                try {
-                                    setBannerActive(adminUid, banner.id, !banner.isActive)
-                                    onChanged()
-                                } catch (e: Exception) {
-                                    errorMessage = e.message ?: "Could not change the banner."
-                                } finally {
-                                    isBusy = false
+                                when (val result = BannersRepository.setBannerActive(adminUid, banner.id, !banner.isActive)) {
+                                    is AppResult.Success -> onChanged()
+                                    is AppResult.Failure -> errorMessage = result.error.message
                                 }
+                                isBusy = false
                             }
                         }
                         .padding(vertical = 6.dp)
@@ -2160,14 +2179,11 @@ private fun BannerAdminRow(
                             scope.launch {
                                 isBusy = true
                                 errorMessage = null
-                                try {
-                                    deleteBanner(adminUid, banner.id)
-                                    onChanged()
-                                } catch (e: Exception) {
-                                    errorMessage = e.message ?: "Could not delete the banner."
-                                } finally {
-                                    isBusy = false
+                                when (val result = BannersRepository.deleteBanner(adminUid, banner.id)) {
+                                    is AppResult.Success -> onChanged()
+                                    is AppResult.Failure -> errorMessage = result.error.message
                                 }
+                                isBusy = false
                             }
                         }
                         .padding(vertical = 6.dp)
@@ -2197,15 +2213,14 @@ private fun BannerAdminRow(
                                     scope.launch {
                                         isBusy = true
                                         errorMessage = null
-                                        try {
-                                            setBannerDeal(adminUid, banner.id, option.id)
-                                            showDealPicker = false
-                                            onChanged()
-                                        } catch (e: Exception) {
-                                            errorMessage = e.message ?: "Could not link the deal."
-                                        } finally {
-                                            isBusy = false
+                                        when (val result = BannersRepository.setBannerDeal(adminUid, banner.id, option.id)) {
+                                            is AppResult.Success -> {
+                                                showDealPicker = false
+                                                onChanged()
+                                            }
+                                            is AppResult.Failure -> errorMessage = result.error.message
                                         }
+                                        isBusy = false
                                     }
                                 }
                                 .padding(vertical = 10.dp),
@@ -2248,11 +2263,12 @@ fun AddAdmin(
 ){
     var number by remember{ mutableStateOf("") }
     var password by remember{ mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf("") }
     var successMessage by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(
@@ -2264,7 +2280,16 @@ fun AddAdmin(
                     )
                 )
             )
-            .safeDrawingPadding(),
+            .safeDrawingPadding()
+            .imePadding(),
+        contentAlignment = Alignment.Center
+    ){
+    // Scrollable so the Save and Back buttons stay reachable when the keyboard is open.
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ){
@@ -2292,7 +2317,7 @@ fun AddAdmin(
             BasicTextField(
                 value = number,
                 onValueChange = {
-                    number = it.filter(Char::isDigit).take(10)
+                    number = it.filter(Char::isDigit).take(13)
                     errorMessage = ""
                     successMessage = ""
                 },
@@ -2354,6 +2379,11 @@ fun AddAdmin(
                 textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
                 cursorBrush = SolidColor(Color(0xFFEC5F5F)),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                visualTransformation = if (passwordVisible) {
+                    VisualTransformation.None
+                } else {
+                    PasswordVisualTransformation()
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
@@ -2369,18 +2399,32 @@ fun AddAdmin(
                     }
                     .padding(horizontal = 8.dp),
                 decorationBox = { innerTextField ->
-                    Box(
-                        contentAlignment = Alignment.CenterStart,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        if (password.isEmpty()) {
-                            Text(
-                                text = "Password",
-                                fontSize = 14.sp,
-                                color = Color.White
-                            )
+                        Box(
+                            contentAlignment = Alignment.CenterStart,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (password.isEmpty()) {
+                                Text(
+                                    text = "Password",
+                                    fontSize = 14.sp,
+                                    color = Color.White
+                                )
+                            }
+                            innerTextField()
                         }
-                        innerTextField()
+                        Text(
+                            text = if (passwordVisible) "Hide" else "Show",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            modifier = Modifier
+                                .clickable { passwordVisible = !passwordVisible }
+                                .padding(start = 8.dp)
+                        )
                     }
                 }
             )
@@ -2416,16 +2460,15 @@ fun AddAdmin(
                     isLoading = true
                     errorMessage = ""
                     successMessage = ""
-                    try {
-                        createAdminAccount(adminUid, number, password)
-                        successMessage = "Admin account created."
-                        number = ""
-                        password = ""
-                    } catch (e: Exception) {
-                        errorMessage = e.message ?: "Could not create the admin account."
-                    } finally {
-                        isLoading = false
+                    when (val result = AuthRepository.createAdmin(adminUid, number, password)) {
+                        is AppResult.Success -> {
+                            successMessage = "Admin account created."
+                            number = ""
+                            password = ""
+                        }
+                        is AppResult.Failure -> errorMessage = result.error.message
                     }
+                    isLoading = false
                 }
             },
             enabled = !isLoading,
@@ -2481,6 +2524,7 @@ fun AddAdmin(
             )
         }
 
+    }
     }
 }
 
@@ -2649,15 +2693,14 @@ fun ForgetPasswordProcess(
                     successMessage = ""
                     code = ""
                     val generated = generateResetCode()
-                    try {
-                        createPasswordReset(adminUid, number, generated)
-                        code = generated
-                        successMessage = "Valid for 15 minutes. Read this code to the customer."
-                    } catch (e: Exception) {
-                        errorMessage = e.message ?: "Could not create the reset code."
-                    } finally {
-                        isLoading = false
+                    when (val result = AuthRepository.createResetCode(adminUid, number, generated)) {
+                        is AppResult.Success -> {
+                            code = generated
+                            successMessage = "Valid for 15 minutes. Read this code to the customer."
+                        }
+                        is AppResult.Failure -> errorMessage = result.error.message
                     }
+                    isLoading = false
                 }
             },
             enabled = !isLoading,

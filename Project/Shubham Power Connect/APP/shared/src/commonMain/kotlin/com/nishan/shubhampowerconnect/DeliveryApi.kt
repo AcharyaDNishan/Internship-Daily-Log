@@ -69,3 +69,66 @@ suspend fun quoteDeliveryForUser(
     } catch (e: Exception) {
         throw IllegalStateException(readableError(e, "Could not calculate the delivery fee."))
     }
+
+/** The single delivery configuration row, read by the admin settings screen. */
+@Serializable
+data class DeliverySettings(
+    @SerialName("delivery_rate_per_km") val ratePerKm: Double = 50.0,
+    @SerialName("minimum_delivery_fee") val minimumFee: Double = 0.0,
+    @SerialName("business_latitude") val businessLatitude: Double = 0.0,
+    @SerialName("business_longitude") val businessLongitude: Double = 0.0,
+    @SerialName("valley_boundary") val valleyBoundary: List<List<Double>> = emptyList(),
+)
+
+@Serializable
+private data class GetDeliverySettingsParams(
+    @SerialName("p_admin_id") val adminId: String,
+)
+
+@Serializable
+private data class UpdateDeliverySettingsParams(
+    @SerialName("p_admin_id") val adminId: String,
+    @SerialName("p_delivery_rate_per_km") val ratePerKm: Double,
+    @SerialName("p_minimum_delivery_fee") val minimumFee: Double,
+    @SerialName("p_business_latitude") val businessLatitude: Double,
+    @SerialName("p_business_longitude") val businessLongitude: Double,
+    @SerialName("p_valley_boundary") val valleyBoundary: List<List<Double>>,
+)
+
+/** Admin only: loads the delivery rate, minimum fee, headquarters and valley boundary. */
+suspend fun loadDeliverySettings(adminUid: String): DeliverySettings =
+    try {
+        supabase.postgrest
+            .rpc("get_delivery_settings", GetDeliverySettingsParams(adminUid))
+            .decodeList<DeliverySettings>()
+            .firstOrNull()
+            ?: DeliverySettings()
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not load the delivery settings."))
+    }
+
+/** Admin only: saves the delivery settings checked by `update_delivery_settings`. */
+suspend fun updateDeliverySettings(
+    adminUid: String,
+    ratePerKm: Double,
+    minimumFee: Double,
+    businessLatitude: Double,
+    businessLongitude: Double,
+    valleyBoundary: List<List<Double>>,
+) {
+    try {
+        supabase.postgrest.rpc(
+            "update_delivery_settings",
+            UpdateDeliverySettingsParams(
+                adminId = adminUid,
+                ratePerKm = ratePerKm,
+                minimumFee = minimumFee,
+                businessLatitude = businessLatitude,
+                businessLongitude = businessLongitude,
+                valleyBoundary = valleyBoundary,
+            )
+        )
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not save the delivery settings."))
+    }
+}

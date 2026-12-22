@@ -37,11 +37,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,7 +57,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nishan.shubhampowerconnect.ui.ProfilePageBG
 import coil3.compose.AsyncImage
-import kotlinx.coroutines.launch
 import com.nishan.shubhampowerconnect.ui.WaveBG
 import org.jetbrains.compose.resources.painterResource
 import shubhampowerconnect.shared.generated.resources.Res
@@ -87,30 +87,26 @@ fun ProfileScreen(
     onOpenChat: (String) -> Unit = {},
     notifications: () -> Unit = {}
 ) {
-    val scope = rememberCoroutineScope()
-    var profile by remember(uid) { mutableStateOf<UserProfile?>(null) }
-    var isLoading by remember(uid) { mutableStateOf(uid.isNotBlank()) }
-    var errorMessage by remember(uid) { mutableStateOf<String?>(null) }
+    val viewModel: ProfileViewModel =
+        viewModel(key = "profile-$uid") { ProfileViewModel(uid) }
+    val state by viewModel.uiState.collectAsState()
+    val profile = state.profile
+    val isLoading = state.isLoading
+    val errorMessage = state.errorMessage
     var showCompanyMembers by remember(uid) { mutableStateOf(false) }
     val unreadNotifications = NotificationStore.unread
 
-    LaunchedEffect(uid) {
-        NotificationStore.refresh(uid)
-    }
-
-    LaunchedEffect(uid) {
-        if (uid.isBlank()) {
-            isLoading = false
-            return@LaunchedEffect
-        }
-        isLoading = true
-        errorMessage = null
-        try {
-            profile = loadProfile(uid)
-        } catch (e: Exception) {
-            errorMessage = e.message ?: "Could not load your profile."
-        } finally {
-            isLoading = false
+    LaunchedEffect(state.openChatId, state.openChatList) {
+        when {
+            state.openChatId != null -> {
+                val id = state.openChatId ?: return@LaunchedEffect
+                viewModel.consumeChatTarget()
+                onOpenChat(id)
+            }
+            state.openChatList -> {
+                viewModel.consumeChatTarget()
+                chat()
+            }
         }
     }
 
@@ -149,11 +145,6 @@ fun ProfileScreen(
                     Row(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        NotificationBell(
-                            unread = unreadNotifications,
-                            tint = Color.White,
-                            onClick = notifications
-                        )
                         Text(
                             text = "Logout",
                             fontSize = 15.sp,
@@ -393,16 +384,7 @@ fun ProfileScreen(
                                 .height(50.dp)
                                 // Open the customer's own chat. With no chat yet,
                                 // show the list of admins to pick from.
-                                .clickable {
-                                    scope.launch {
-                                        val id = try {
-                                            latestChatId(uid)
-                                        } catch (e: Exception) {
-                                            null
-                                        }
-                                        if (id != null) onOpenChat(id) else chat()
-                                    }
-                                },
+                                .clickable { viewModel.onMessageClick() },
                             Alignment.Center
                         )
                         {

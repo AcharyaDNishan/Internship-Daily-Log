@@ -4,15 +4,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -24,10 +21,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -41,80 +37,34 @@ import com.nishan.shubhampowerconnect.ui.HomeScreenBG
 fun HomeScreen(
     modifier: Modifier = Modifier,
     uid: String = "",
-    phoneNumber: String = "",
     cartv: () -> Unit = {},
     profilev: () -> Unit = {},
     notifications: () -> Unit = {},
     productdt: (String) -> Unit = {},
     dealv: (String) -> Unit = {}
 ) {
-    var products by remember { mutableStateOf<List<Product>>(emptyList()) }
-    var brands by remember { mutableStateOf<List<Brand>>(emptyList()) }
-    var categories by remember { mutableStateOf<List<Category>>(emptyList()) }
-    var grades by remember { mutableStateOf<List<Grade>>(emptyList()) }
-    var banners by remember { mutableStateOf<List<Banner>>(emptyList()) }
+    val viewModel: HomeViewModel = viewModel { HomeViewModel() }
+    val state by viewModel.uiState.collectAsState()
+    val products = state.products
+    val banners = state.banners
+    val deals = state.deals
+    val isLoading = state.isLoading
+    val errorMessage = state.errorMessage
+    val searching = state.searching
+    val dealsOnly = state.dealsOnly
+    val brandOptions = state.brandOptions
+    val categoryOptions = state.categoryOptions
+    val gradeOptions = state.gradeOptions
+    val visibleProducts = state.visibleProducts
 
-    var selectedBrandId by remember { mutableStateOf<String?>(null) }
-    var selectedCategoryId by remember { mutableStateOf<String?>(null) }
-    var selectedGradeId by remember { mutableStateOf<String?>(null) }
-    var searching by remember { mutableStateOf("") }
-
-    var isLoading by remember { mutableStateOf(true) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
     val unreadNotifications = NotificationStore.unread
-
     LaunchedEffect(uid) {
-        NotificationStore.refresh(uid)
+        viewModel.refreshNotifications(uid)
     }
-
+    // Runs again when the screen returns to view: uses the cache while fresh,
+    // and reloads when an admin edit marked it stale.
     LaunchedEffect(Unit) {
-        try {
-            products = listProducts().filter { it.isActive }
-            brands = listBrands().filter { it.isActive }
-            categories = listCategories().filter { it.isActive }
-            grades = listGrades().filter { it.isActive }
-        } catch (e: Exception) {
-            errorMessage = e.message ?: "Could not load products."
-        } finally {
-            isLoading = false
-        }
-    }
-
-    // A banner failure must not hide the catalogue, so it loads on its own.
-    LaunchedEffect(Unit) {
-        banners = try {
-            listActiveBanners()
-        } catch (e: Exception) {
-            emptyList()
-        }
-    }
-
-    // Stock is kept in a separate table, so follow its Realtime changes and patch
-    // the loaded products instead of reloading the whole catalogue.
-    LaunchedEffect(Unit) {
-        inventoryChanges().collect { change ->
-            products = products.map { product ->
-                if (product.id == change.productId) product.copy(stockQuantity = change.quantity) else product
-            }
-        }
-    }
-
-    val brandOptions = listOf(DropdownOption("", "All brands")) +
-        brands.map { DropdownOption(it.id, it.name) }
-    val categoryOptions = listOf(DropdownOption("", "All categories")) +
-        categoriesForBrand(categories, selectedBrandId).map { DropdownOption(it.id, it.name) }
-    val gradeOptions = listOf(DropdownOption("", "All grades")) +
-        gradesForBrand(grades, selectedBrandId).map { DropdownOption(it.id, it.name) }
-
-    val visibleProducts = products.filter { product ->
-        val matchesBrand = selectedBrandId == null || product.brandId == selectedBrandId
-        val matchesCategory = selectedCategoryId == null || product.categoryId == selectedCategoryId
-        val matchesGrade = selectedGradeId == null || product.gradeId == selectedGradeId
-        val query = searching.trim()
-        val matchesSearch = query.isEmpty() ||
-            product.name.contains(query, ignoreCase = true) ||
-            product.brandName.contains(query, ignoreCase = true)
-        matchesBrand && matchesCategory && matchesGrade && matchesSearch
+        viewModel.refreshCatalog()
     }
 
     Scaffold(
@@ -147,7 +97,7 @@ fun HomeScreen(
                 ) {
                     OutlinedTextField(
                         value = searching,
-                        onValueChange = { searching = it },
+                        onValueChange = viewModel::onSearchChange,
                         placeholder = { Text("Search products...") },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
@@ -168,43 +118,64 @@ fun HomeScreen(
                     SearchableDropdown(
                         label = "Brand",
                         options = brandOptions,
-                        selectedId = selectedBrandId ?: "",
+                        selectedId = state.selectedBrandId ?: "",
                         modifier = Modifier.weight(1f),
-                        onSelect = { option ->
-                            selectedBrandId = option.id.ifBlank { null }
-                            val category = categories.firstOrNull { it.id == selectedCategoryId }
-                            if (category != null && category.isBrandExclusive && category.associatedBrandId != selectedBrandId) {
-                                selectedCategoryId = null
-                            }
-                            val grade = grades.firstOrNull { it.id == selectedGradeId }
-                            if (grade != null && grade.isBrandExclusive && grade.associatedBrandId != selectedBrandId) {
-                                selectedGradeId = null
-                            }
-                        },
+                        onSelect = viewModel::onBrandSelect,
                     )
                     SearchableDropdown(
                         label = "Category",
                         options = categoryOptions,
-                        selectedId = selectedCategoryId ?: "",
+                        selectedId = state.selectedCategoryId ?: "",
                         modifier = Modifier.weight(1f),
-                        onSelect = { selectedCategoryId = it.id.ifBlank { null } },
+                        onSelect = viewModel::onCategorySelect,
                     )
                     SearchableDropdown(
                         label = "Grade",
                         options = gradeOptions,
-                        selectedId = selectedGradeId ?: "",
+                        selectedId = state.selectedGradeId ?: "",
                         modifier = Modifier.weight(1f),
-                        onSelect = { selectedGradeId = it.id.ifBlank { null } },
+                        onSelect = viewModel::onGradeSelect,
                     )
+                }
+            }
+
+            if (deals.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .background(
+                                    color = if (dealsOnly) Color(0xFFC41036) else Color(0xFFF3F4F6),
+                                    shape = RoundedCornerShape(20.dp),
+                                )
+                                .clickable { viewModel.toggleDealsOnly() }
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                text = "Deals",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (dealsOnly) Color.White else Color(0xFF374151),
+                            )
+                        }
+                        if (dealsOnly) {
+                            Text(
+                                text = "${deals.size} running",
+                                fontSize = 12.sp,
+                                color = Color(0xFF6B7280),
+                            )
+                        }
+                    }
                 }
             }
 
             // Banners sit under the search/filter row and step out of the way while
             // a search or filter is active so results start right below the controls.
-            val isFiltering = searching.isNotBlank() ||
-                selectedBrandId != null ||
-                selectedCategoryId != null ||
-                selectedGradeId != null
+            val isFiltering = state.isFiltering
             if (banners.isNotEmpty() && !isFiltering) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     PromotionalBannerSlider(
@@ -244,7 +215,7 @@ fun HomeScreen(
             if (!isLoading && error == null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(
-                        text = "Products",
+                        text = if (dealsOnly) "Deals" else "Products",
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF111827),
@@ -255,10 +226,10 @@ fun HomeScreen(
                 if (visibleProducts.isEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Text(
-                            text = if (products.isEmpty()) {
-                                "No products have been added yet."
-                            } else {
-                                "No products match these filters."
+                            text = when {
+                                products.isEmpty() -> "No products have been added yet."
+                                dealsOnly -> "No products are on deal right now."
+                                else -> "No products match these filters."
                             },
                             color = Color.Gray,
                             fontSize = 14.sp,

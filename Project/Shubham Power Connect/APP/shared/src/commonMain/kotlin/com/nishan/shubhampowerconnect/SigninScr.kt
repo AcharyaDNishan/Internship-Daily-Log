@@ -19,10 +19,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -43,8 +42,10 @@ fun SigninScr(
     onPhoneSubmit: (phoneNumber: String) -> Unit = {},
     termsandcon: ()->Unit={}
 ) {
-    var phoneno by remember { mutableStateOf("") }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    val viewModel: SignInPhoneViewModel = viewModel { SignInPhoneViewModel() }
+    val state by viewModel.uiState.collectAsState()
+    val phoneno = state.phone
+    val errorMessage = state.errorMessage
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -71,10 +72,7 @@ fun SigninScr(
             ) {
                 BasicTextField(
                     value = phoneno,
-                    onValueChange = {
-                        phoneno = it
-                        errorMessage = null
-                    },
+                    onValueChange = viewModel::onPhoneChange,
                     singleLine = true,
                     textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
                     cursorBrush = SolidColor(Color(0xFFEC5F5F)),
@@ -127,14 +125,8 @@ fun SigninScr(
                 Spacer(Modifier.size(16.dp))
                 Button(
                     onClick = {
-                        val normalized = normalizePhoneNumber(phoneno)
-                        if (phoneno.isBlank()) {
-                            errorMessage = "Please enter a valid phone number"
-                        } else if (normalized == null) {
-                            errorMessage = "Enter a valid phone number, e.g. 98XXXXXXXX"
-                        } else {
-                            onPhoneSubmit(normalized)
-                        }
+                        val normalized = viewModel.submit()
+                        if (normalized != null) onPhoneSubmit(normalized)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF93051B)),
                     shape = RoundedCornerShape(0.dp),

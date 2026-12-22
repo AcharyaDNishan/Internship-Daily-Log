@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
@@ -148,13 +151,11 @@ fun DeliveryLocationCard(
         val point = state.pin ?: return@LaunchedEffect
         state.quoting = true
         state.quote = null
-        try {
-            state.quote = quoteDelivery(point.latitude, point.longitude, outsideValley = false)
-        } catch (e: Exception) {
-            state.quoteError = e.message ?: "Could not calculate the delivery fee."
-        } finally {
-            state.quoting = false
+        when (val result = DeliveryRepository.quote(point.latitude, point.longitude, outsideValley = false)) {
+            is AppResult.Success -> state.quote = result.value
+            is AppResult.Failure -> state.quoteError = result.error.message
         }
+        state.quoting = false
     }
 
     Column(
@@ -364,6 +365,8 @@ private fun ValleyMapPicker(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier) {
+        var scale by remember { mutableStateOf(1f) }
+        var offset by remember { mutableStateOf(Offset.Zero) }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -371,26 +374,52 @@ private fun ValleyMapPicker(
                 .clip(RoundedCornerShape(8.dp))
                 .background(Color(0xFFE5E7EB))
                 .pointerInput(Unit) {
-                    detectTapGestures { offset ->
-                        onPinChange(
-                            ValleyMap.pointAt(
-                                (offset.x / size.width.toFloat()).toDouble(),
-                                (offset.y / size.height.toFloat()).toDouble()
-                            )
+                    detectTransformGestures { centroid, pan, zoom, _ ->
+                        val oldScale = scale
+                        val newScale = (oldScale * zoom).coerceIn(1f, 5f)
+                        val ratio = newScale / oldScale
+                        // Keep the point under the fingers fixed while zooming.
+                        var newOffset = centroid + (offset - centroid) * ratio + pan
+                        // Keep the map covering the whole box.
+                        val maxX = size.width * (newScale - 1f)
+                        val maxY = size.height * (newScale - 1f)
+                        newOffset = Offset(
+                            newOffset.x.coerceIn(-maxX, 0f),
+                            newOffset.y.coerceIn(-maxY, 0f),
                         )
+                        scale = newScale
+                        offset = newOffset
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures { position ->
+                        val fx = ((position.x - offset.x) / (size.width * scale)).toDouble()
+                        val fy = ((position.y - offset.y) / (size.height * scale)).toDouble()
+                        onPinChange(ValleyMap.pointAt(fx, fy))
                     }
                 }
         ) {
             Image(
                 painter = painterResource(Res.drawable.valley_map),
                 contentDescription = "Map of Kathmandu Valley. Tap to place your delivery pin.",
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offset.x
+                        translationY = offset.y
+                        transformOrigin = TransformOrigin(0f, 0f)
+                    },
                 contentScale = ContentScale.FillBounds
             )
             Canvas(Modifier.fillMaxSize()) {
                 val point = pin ?: return@Canvas
                 val fraction = ValleyMap.fractionOf(point)
-                val center = Offset(fraction.x * size.width, fraction.y * size.height)
+                val center = Offset(
+                    fraction.x * size.width * scale + offset.x,
+                    fraction.y * size.height * scale + offset.y,
+                )
                 drawCircle(Color.White, radius = 10.dp.toPx(), center = center)
                 drawCircle(Color(0xFFC62A4E), radius = 7.dp.toPx(), center = center)
                 drawCircle(Color.White, radius = 2.5.dp.toPx(), center = center)
@@ -401,7 +430,7 @@ private fun ValleyMapPicker(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text("Tap the map to drop your pin", color = Color(0xFF6B7280), fontSize = 10.sp)
+            Text("Pinch to zoom · Tap to drop your pin", color = Color(0xFF6B7280), fontSize = 10.sp)
             Text("© OpenStreetMap contributors", color = Color(0xFF9CA3AF), fontSize = 9.sp)
         }
     }

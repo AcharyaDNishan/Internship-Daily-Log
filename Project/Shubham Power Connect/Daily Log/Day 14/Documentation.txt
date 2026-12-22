@@ -1,5 +1,5 @@
-Configured a Push.
-Added a `device_tokens` table keyed by user and platform.
-Register/refresh tokens on login and app start.
-Added an edge function (or Supabase webhook) that sends push on notification insert.
-Handle tap-to-navigate for order and chat notifications.
+Added a `deals` table (product/category scope, percent or flat, start/end dates) that is connected to the banners.
+Added `active_deals` view and a pricing RPC that applies the best deal.
+Applied deal pricing in cart and order totals (server-side).
+Added a "Deals" section/filter on HomeScreen.
+Add admin CRUD for deals in `AdminPannel

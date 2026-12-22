@@ -28,11 +28,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -40,8 +38,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 private val Maroon = Color(0xFF93051B)
 
@@ -66,14 +62,6 @@ private fun readSuffix(isMine: Boolean, readAt: Long): String = when {
     else -> "  \u2713 sent"
 }
 
-/** One row of the chat list, for either side of the app. */
-private data class ChatListItem(
-    val conversationId: String,
-    val title: String,
-    val subtitle: String,
-    val unread: Long = 0,
-)
-
 /**
  * Chat home. A customer sees the admins they can write to. An admin sees the
  * customers who have written to them.
@@ -86,42 +74,18 @@ fun ChatHomeScreen(
     back: () -> Unit = {},
     onOpenChat: (String) -> Unit = {},
 ) {
-    var items by remember { mutableStateOf<List<ChatListItem>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var busyId by remember { mutableStateOf<String?>(null) }
-    var reloadKey by remember { mutableStateOf(0) }
+    val viewModel: ChatHomeViewModel =
+        viewModel(key = "chathome-$uid-$isAdmin") { ChatHomeViewModel(uid, isAdmin) }
+    val state by viewModel.uiState.collectAsState()
+    val items = state.items
+    val isLoading = state.isLoading
+    val errorMessage = state.errorMessage
+    val busyId = state.busyId
 
-    val scope = rememberCoroutineScope()
-
-    LaunchedEffect(uid, isAdmin, reloadKey) {
-        isLoading = true
-        errorMessage = null
-        try {
-            items = if (isAdmin) {
-                listChatConversations(uid).map { chat ->
-                    ChatListItem(
-                        conversationId = chat.conversationId,
-                        title = chat.partnerName.takeIf { it.isNotBlank() } ?: chat.partnerPhone,
-                        subtitle = chat.lastMessage.ifBlank { "No messages yet." },
-                        unread = chat.unread,
-                    )
-                }
-            } else {
-                listChatAdmins(uid).map { admin ->
-                    ChatListItem(
-                        conversationId = admin.adminId,
-                        title = admin.representativeName.takeIf { it.isNotBlank() } ?: "Admin",
-                        subtitle = admin.phoneNumber,
-                        unread = admin.unread,
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            errorMessage = e.message ?: "Could not load the chat list."
-        } finally {
-            isLoading = false
-        }
+    LaunchedEffect(state.openConversationId) {
+        val id = state.openConversationId ?: return@LaunchedEffect
+        viewModel.consumeOpenConversation()
+        onOpenChat(id)
     }
 
     Column(
@@ -177,7 +141,7 @@ fun ChatHomeScreen(
                 fontSize = 14.sp,
                 modifier = Modifier
                     .padding(5.dp)
-                    .clickable { reloadKey++ }
+                    .clickable { viewModel.reload() }
             )
             Spacer(Modifier.height(8.dp))
         }
@@ -208,21 +172,7 @@ fun ChatHomeScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(enabled = busyId == null) {
-                                if (isAdmin) {
-                                    onOpenChat(item.conversationId)
-                                } else {
-                                    scope.launch {
-                                        busyId = item.conversationId
-                                        try {
-                                            val id = startConversation(uid, item.conversationId)
-                                            onOpenChat(id)
-                                        } catch (e: Exception) {
-                                            errorMessage = e.message ?: "Could not open the chat."
-                                        } finally {
-                                            busyId = null
-                                        }
-                                    }
-                                }
+                                viewModel.openItem(item)
                             },
                         colors = CardDefaults.cardColors(containerColor = Color(0xFFF7F2F3))
                     ) {
@@ -294,67 +244,16 @@ fun ChatScreen(
     conversationId: String = "",
     back: () -> Unit = {},
 ) {
-    var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
-    var partnerName by remember { mutableStateOf("Chat") }
-    var input by remember { mutableStateOf("") }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var isSending by remember { mutableStateOf(false) }
-    var isLoading by remember { mutableStateOf(true) }
-    var retryKey by remember { mutableStateOf(0) }
-
-    val scope = rememberCoroutineScope()
+    val viewModel: ChatRoomViewModel =
+        viewModel(key = "chatroom-$uid-$conversationId") { ChatRoomViewModel(uid, conversationId) }
+    val state by viewModel.uiState.collectAsState()
+    val messages = state.messages
+    val errorMessage = state.errorMessage
+    val isSending = state.isSending
+    val isLoading = state.isLoading
+    val partnerName = state.partnerName
+    val input = state.input
     val listState = rememberLazyListState()
-
-    LaunchedEffect(conversationId) {
-        try {
-            val chat = listChatConversations(uid)
-                .firstOrNull { it.conversationId == conversationId }
-            if (chat != null) {
-                partnerName = chat.partnerName.takeIf { it.isNotBlank() } ?: chat.partnerPhone
-            }
-        } catch (e: Exception) {
-            // The header keeps the default name; the messages below still load.
-        }
-    }
-
-    // Supabase Realtime pushes each new line, so it shows without a refresh.
-    // The loop below stays as a fallback for a dropped connection.
-    LaunchedEffect(conversationId) {
-        try {
-            chatMessageFlow(conversationId).collect { line ->
-                if (messages.none { it.id == line.id }) {
-                    messages = messages + line
-                }
-            }
-        } catch (e: Exception) {
-            // The loop below still brings the lines in.
-        }
-    }
-
-    LaunchedEffect(conversationId, retryKey) {
-        isLoading = true
-        while (true) {
-            try {
-                val fresh = listChatMessages(uid, conversationId)
-                // Tell the server the other person's lines are now on screen,
-                // then reload once so the ticks on my own lines are current.
-                if (fresh.any { it.senderId != uid && it.readAt == 0L }) {
-                    markChatRead(uid, conversationId)
-                    messages = listChatMessages(uid, conversationId)
-                } else {
-                    messages = fresh
-                }
-                errorMessage = null
-            } catch (e: Exception) {
-                if (messages.isEmpty()) {
-                    errorMessage = e.message ?: "Could not load the messages."
-                }
-            } finally {
-                isLoading = false
-            }
-            delay(3000)
-        }
-    }
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
@@ -433,7 +332,7 @@ fun ChatScreen(
                     color = Maroon,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp,
-                    modifier = Modifier.clickable { retryKey++ }
+                    modifier = Modifier                    .clickable { viewModel.retry() }
                 )
             }
         } else
@@ -495,7 +394,7 @@ fun ChatScreen(
         ) {
             OutlinedTextField(
                 value = input,
-                onValueChange = { input = it },
+                onValueChange = viewModel::onInputChange,
                 placeholder = { Text("Type a message") },
                 modifier = Modifier.weight(1f),
                 singleLine = true,
@@ -503,23 +402,7 @@ fun ChatScreen(
             )
             Spacer(Modifier.width(8.dp))
             Button(
-                onClick = {
-                    val text = input.trim()
-                    if (text.isEmpty() || isSending) return@Button
-                    scope.launch {
-                        isSending = true
-                        try {
-                            sendChatMessage(uid, conversationId, text)
-                            input = ""
-                            messages = listChatMessages(uid, conversationId)
-                            errorMessage = null
-                        } catch (e: Exception) {
-                            errorMessage = e.message ?: "Could not send the message."
-                        } finally {
-                            isSending = false
-                        }
-                    }
-                },
+                onClick = { viewModel.send() },
                 enabled = input.isNotBlank() && !isSending,
                 colors = ButtonDefaults.buttonColors(containerColor = Maroon)
             ) {

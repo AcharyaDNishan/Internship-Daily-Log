@@ -1,0 +1,202 @@
+package com.nishan.shubhampowerconnect
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** Busy flags and error text of the action buttons inside an order dialog. */
+data class OrderActionState(
+    val completing: Boolean = false,
+    val savingStatus: Boolean = false,
+    val uploading: Boolean = false,
+    val uploadingBilty: Boolean = false,
+    val actionError: String? = null,
+    val orderItems: List<OrderItem> = emptyList(),
+) {
+    val isBusy: Boolean
+        get() = completing || savingStatus || uploading || uploadingBilty
+}
+
+/** Track order / order management state, including the day filter. */
+data class TrackOrderUiState(
+    val orders: List<Order> = emptyList(),
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null,
+    val dayStart: Long = 0L,
+    val selectedOrder: Order? = null,
+    val action: OrderActionState = OrderActionState(),
+)
+
+/**
+ * Loads orders for Track Order or admin Order Management and runs the order
+ * actions: complete, advance status, and attach invoice/bilty pictures.
+ */
+class TrackOrderViewModel(
+    private val uid: String,
+    private val isAdmin: Boolean,
+    private val initialOrderId: String,
+) : ViewModel() {
+    private val _uiState = MutableStateFlow(
+        TrackOrderUiState(dayStart = orderDayStart(getCurrentTimeMillis()))
+    )
+    val uiState: StateFlow<TrackOrderUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            OrdersRepository.state.collect { state ->
+                _uiState.update {
+                    it.copy(
+                        orders = state.orders,
+                        isLoading = state.isLoading,
+                        errorMessage = state.errorMessage,
+                    )
+                }
+                openRequestedOrder()
+            }
+        }
+        reload()
+    }
+
+    fun retry() = reload()
+
+    fun previousDay() {
+        _uiState.update { it.copy(dayStart = it.dayStart - DAY_MILLIS) }
+        reload()
+    }
+
+    fun nextDay() {
+        _uiState.update { it.copy(dayStart = it.dayStart + DAY_MILLIS) }
+        reload()
+    }
+
+    fun today() {
+        _uiState.update { it.copy(dayStart = orderDayStart(getCurrentTimeMillis())) }
+        reload()
+    }
+
+    fun selectOrder(order: Order?) {
+        _uiState.update {
+            it.copy(
+                selectedOrder = order,
+                action = OrderActionState(),
+            )
+        }
+        if (order != null && !isAdmin) loadItems(order)
+    }
+
+    fun completeSelected() {
+        val order = _uiState.value.selectedOrder ?: return
+        if (_uiState.value.action.isBusy) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(action = it.action.copy(completing = true, actionError = null))
+            }
+            when (val result = OrdersRepository.complete(uid, order.id)) {
+                is AppResult.Success -> finishAction()
+                is AppResult.Failure -> failAction(result.error.message)
+            }
+        }
+    }
+
+    fun advanceSelected(status: String) {
+        val order = _uiState.value.selectedOrder ?: return
+        if (_uiState.value.action.isBusy) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(action = it.action.copy(savingStatus = true, actionError = null))
+            }
+            when (val result = OrdersRepository.advanceStatus(uid, order.id, status)) {
+                is AppResult.Success -> finishAction()
+                is AppResult.Failure -> failAction(result.error.message)
+            }
+        }
+    }
+
+    fun uploadInvoice(bytes: ByteArray) {
+        val order = _uiState.value.selectedOrder ?: return
+        if (_uiState.value.action.isBusy) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(action = it.action.copy(uploading = true, actionError = null))
+            }
+            when (val result = OrdersRepository.uploadInvoice(uid, order.id, bytes)) {
+                is AppResult.Success -> finishAction()
+                is AppResult.Failure -> failAction(result.error.message)
+            }
+        }
+    }
+
+    fun uploadBilty(bytes: ByteArray) {
+        val order = _uiState.value.selectedOrder ?: return
+        if (_uiState.value.action.isBusy) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(action = it.action.copy(uploadingBilty = true, actionError = null))
+            }
+            when (val result = OrdersRepository.uploadBilty(uid, order.id, bytes)) {
+                is AppResult.Success -> finishAction()
+                is AppResult.Failure -> failAction(result.error.message)
+            }
+        }
+    }
+
+    private fun reload() {
+        if (uid.isBlank()) return
+        val dayStart = _uiState.value.dayStart
+        viewModelScope.launch {
+            if (isAdmin) {
+                OrdersRepository.refreshAdminOrdersForDay(uid, dayStart, dayStart + DAY_MILLIS)
+            } else {
+                OrdersRepository.refreshMyOrders(uid)
+            }
+        }
+    }
+
+    private fun loadItems(order: Order) {
+        viewModelScope.launch {
+            val items = OrdersRepository.loadItems(uid, order.id).getOrDefault(emptyList())
+            _uiState.update { state ->
+                if (state.selectedOrder?.id != order.id) {
+                    state
+                } else {
+                    state.copy(action = state.action.copy(orderItems = items))
+                }
+            }
+        }
+    }
+
+    private fun finishAction() {
+        _uiState.update {
+            it.copy(selectedOrder = null, action = OrderActionState())
+        }
+        reload()
+    }
+
+    private fun failAction(message: String) {
+        _uiState.update {
+            it.copy(
+                action = it.action.copy(
+                    completing = false,
+                    savingStatus = false,
+                    uploading = false,
+                    uploadingBilty = false,
+                    actionError = message,
+                )
+            )
+        }
+    }
+
+    // A notification tap asks for one order: open its dialog once it is loaded.
+    private fun openRequestedOrder() {
+        if (initialOrderId.isBlank()) return
+        val state = _uiState.value
+        if (state.selectedOrder != null) return
+        val found = state.orders.firstOrNull { it.id == initialOrderId } ?: return
+        selectOrder(found)
+    }
+}

@@ -21,11 +21,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -41,7 +40,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nishan.shubhampowerconnect.ui.WaveBG
-import kotlinx.coroutines.launch
 
 @Composable
 fun LoginScreen(
@@ -50,12 +48,19 @@ fun LoginScreen(
     onForgotPassword: () -> Unit = {},
     onLoggedIn: (SavedSession) -> Unit = {},
     ) {
-    var phoneno by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var passwordVisible by remember { mutableStateOf(false) }
-    var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
+    val viewModel: LoginViewModel = viewModel { LoginViewModel() }
+    val state by viewModel.uiState.collectAsState()
+    val phoneno = state.phone
+    val password = state.password
+    val passwordVisible = state.passwordVisible
+    val isLoading = state.isLoading
+    val errorMessage = state.errorMessage
+
+    LaunchedEffect(state.loggedInSession) {
+        val session = state.loggedInSession ?: return@LaunchedEffect
+        viewModel.consumeSession()
+        onLoggedIn(session)
+    }
 
 
     Box(
@@ -84,10 +89,7 @@ fun LoginScreen(
             ) {
                 BasicTextField(
                     value = phoneno,
-                    onValueChange = {
-                        phoneno = it
-                        errorMessage = null
-                    },
+                    onValueChange = viewModel::onPhoneChange,
                     singleLine = true,
                     textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
                     cursorBrush = SolidColor(Color(0xFFEC5F5F)),
@@ -125,10 +127,7 @@ fun LoginScreen(
                 Spacer(Modifier.height(1.dp))
                 BasicTextField(
                     value = password,
-                    onValueChange = {
-                        password = it
-                        errorMessage = null
-                    },
+                    onValueChange = viewModel::onPasswordChange,
                     singleLine = true,
                     textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
                     cursorBrush = SolidColor(Color(0xFFEC5F5F)),
@@ -176,7 +175,7 @@ fun LoginScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color(0xFF93051B),
                                 modifier = Modifier
-                                    .clickable { passwordVisible = !passwordVisible }
+                                    .clickable { viewModel.togglePasswordVisibility() }
                                     .padding(start = 8.dp)
                             )
                         }
@@ -192,25 +191,7 @@ fun LoginScreen(
                 }
                 Spacer(Modifier.height(35.dp))
                 Button(
-                    onClick = {
-                        if (phoneno.isBlank()) {
-                            errorMessage = "Please enter your phone number"
-                            return@Button
-                        }
-                        if (password.isBlank()) {
-                            errorMessage = "Please enter your password"
-                            return@Button
-                        }
-                        scope.launch {
-                            isLoading = true
-                            errorMessage = null
-                            when (val result = loginWithPassword(phoneno, password)) {
-                                is LoginResult.Success -> onLoggedIn(result.session)
-                                is LoginResult.Failure -> errorMessage = result.message
-                            }
-                            isLoading = false
-                        }
-                    },
+                    onClick = { viewModel.signIn() },
                     enabled = !isLoading,
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF93051B)),
                     shape = RoundedCornerShape(0.dp),

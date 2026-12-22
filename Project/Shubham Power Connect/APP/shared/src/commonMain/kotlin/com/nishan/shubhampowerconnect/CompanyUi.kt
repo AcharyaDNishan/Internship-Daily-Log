@@ -63,13 +63,11 @@ fun CompanyMembersDialog(
     LaunchedEffect(companyName) {
         isLoading = true
         errorMessage = null
-        try {
-            members = listCompanyMembers(companyName)
-        } catch (e: Exception) {
-            errorMessage = e.message ?: "Could not load the people for this company."
-        } finally {
-            isLoading = false
+        when (val result = CompanyRepository.listCompanyMembers(companyName)) {
+            is AppResult.Success -> members = result.value
+            is AppResult.Failure -> errorMessage = result.error.message
         }
+        isLoading = false
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -263,13 +261,8 @@ fun CompanyBlacklistGate(
         }
         isLoading = true
         // A failed check must not lock the customer out of the shop.
-        status = try {
-            loadCompanyBlacklist(uid)
-        } catch (e: Exception) {
-            null
-        } finally {
-            isLoading = false
-        }
+        status = CompanyRepository.loadBlacklistStatus(uid).getOrNull()
+        isLoading = false
     }
 
     val current = status
@@ -312,13 +305,11 @@ fun ViewCompanies(
     LaunchedEffect(reloadKey, adminUid) {
         isLoading = true
         errorMessage = null
-        try {
-            companies = listCompanies(adminUid)
-        } catch (e: Exception) {
-            errorMessage = e.message ?: "Could not load the companies."
-        } finally {
-            isLoading = false
+        when (val result = CompanyRepository.listCompanies(adminUid)) {
+            is AppResult.Success -> companies = result.value
+            is AppResult.Failure -> errorMessage = result.error.message
         }
+        isLoading = false
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -462,18 +453,15 @@ private fun CompanyBlacklistDialog(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
-    fun run(block: suspend () -> Unit, failure: String) {
+    fun run(block: suspend () -> AppResult<Unit>) {
         scope.launch {
             isWorking = true
             errorMessage = null
-            try {
-                block()
-                onFinished()
-            } catch (e: Exception) {
-                errorMessage = e.message ?: failure
-            } finally {
-                isWorking = false
+            when (val result = block()) {
+                is AppResult.Success -> onFinished()
+                is AppResult.Failure -> errorMessage = result.error.message
             }
+            isWorking = false
         }
     }
 
@@ -517,7 +505,7 @@ private fun CompanyBlacklistDialog(
             if (company.isBlacklisted) {
                 TextButton(
                     onClick = {
-                        run({ liftCompanyBlacklist(adminUid, company.companyName) }, "Could not remove the blacklist.")
+                        run({ CompanyRepository.liftBlacklist(adminUid, company.companyName) })
                     },
                     enabled = !isWorking
                 ) {
@@ -526,10 +514,7 @@ private fun CompanyBlacklistDialog(
             } else {
                 TextButton(
                     onClick = {
-                        run(
-                            { blacklistCompany(adminUid, company.companyName, reason) },
-                            "Could not blacklist the company.",
-                        )
+                        run({ CompanyRepository.blacklistCompany(adminUid, company.companyName, reason) })
                     },
                     enabled = !isWorking && reason.isNotBlank()
                 ) {

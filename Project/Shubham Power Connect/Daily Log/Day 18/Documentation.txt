@@ -1,0 +1,8 @@
+Strict input validation
+Input sanitization
+Secure API handling
+Hide Admin username/password
+Keep API keys secure
+Row-level security
+Keep admin pages hidden from customers
+Analytics visible only to admins

@@ -46,7 +46,8 @@ fun AdminPannel(
     forgetpassword: () -> Unit = {},
     viewcompany: () -> Unit = {},
     messages: () -> Unit = {},
-    paymentqr: () -> Unit = {}
+    paymentqr: () -> Unit = {},
+    deliverysettings: () -> Unit = {}
 ){
     Column(
         modifier = modifier
@@ -345,6 +346,29 @@ fun AdminPannel(
         ){
             Text(
                 text = "Payment QR Code",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color=Color.White
+            )
+        }
+        Spacer(modifier = Modifier.height(35.dp))
+        Button(
+            onClick = deliverysettings,
+            shape = RoundedCornerShape(0.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFFC41036)
+            ),
+            modifier = Modifier
+                .width(275.dp)
+                .height(50.dp)
+                .border(
+                    width = 2.dp,
+                    color = Color.White,
+                    shape = RoundedCornerShape(0.dp)
+                )
+        ){
+            Text(
+                text = "Delivery Settings",
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
                 color=Color.White

@@ -41,20 +41,20 @@ fun rememberCatalogSheetActions(
             scope.launch {
                 isWorking = true
                 message = null
-                try {
-                    val result = importCatalogSheet(kind, adminUid, bytes, rows, brands)
-                    message = buildString {
-                        append("Imported ${result.updated + result.created} ${kind.itemLabel}(s)")
-                        if (result.created > 0) append(", ${result.created} added")
-                        if (result.skipped > 0) append(", ${result.skipped} skipped")
-                        append(".")
+                when (val outcome = importCatalogSheet(kind, adminUid, bytes, rows, brands)) {
+                    is AppResult.Success -> {
+                        val result = outcome.value
+                        message = buildString {
+                            append("Imported ${result.updated + result.created} ${kind.itemLabel}(s)")
+                            if (result.created > 0) append(", ${result.created} added")
+                            if (result.skipped > 0) append(", ${result.skipped} skipped")
+                            append(".")
+                        }
+                        onFinished()
                     }
-                    onFinished()
-                } catch (e: Exception) {
-                    message = e.message ?: "Could not read that spreadsheet."
-                } finally {
-                    isWorking = false
+                    is AppResult.Failure -> message = outcome.error.message
                 }
+                isWorking = false
             }
         }
     }
@@ -99,14 +99,19 @@ suspend fun importCatalogSheet(
     bytes: ByteArray,
     existing: List<CatalogListRow>,
     brands: List<Brand>,
-): CatalogImportResult {
+): AppResult<CatalogImportResult> {
     val codec = catalogSheetCodec()
-        ?: throw IllegalStateException("Spreadsheet import is not available on this device.")
+        ?: return AppResult.Failure(
+            AppError(AppErrorKind.UNKNOWN, "Spreadsheet import is not available on this device.")
+        )
+    val decoded = appResultOf("Could not read that spreadsheet.") { codec.decode(kind, bytes) }
+    if (decoded is AppResult.Failure) return decoded
+    val sheetRows = (decoded as AppResult.Success).value
     var updated = 0
     var created = 0
     var skipped = 0
 
-    codec.decode(kind, bytes).forEach { row ->
+    sheetRows.forEach { row ->
         val name = row.name.trim()
         if (name.isEmpty()) {
             skipped++
@@ -126,45 +131,45 @@ suspend fun importCatalogSheet(
             return@forEach
         }
 
-        try {
-            when (kind) {
-                CatalogKind.BRAND -> {
-                    if (match != null) {
-                        updateBrand(adminUid, match.id, name, row.country)
-                        if (match.isActive != row.active) setBrandActive(adminUid, match.id, row.active)
-                        updated++
-                    } else {
-                        createBrand(adminUid, name, row.country)
-                        created++
-                    }
-                }
-
-                CatalogKind.CATEGORY -> {
-                    if (match != null) {
-                        updateCategory(adminUid, match.id, name, row.exclusive, brandId)
-                        if (match.isActive != row.active) setCategoryActive(adminUid, match.id, row.active)
-                        updated++
-                    } else {
-                        createCategory(adminUid, name, row.exclusive, brandId)
-                        created++
-                    }
-                }
-
-                CatalogKind.GRADE -> {
-                    if (match != null) {
-                        updateGrade(adminUid, match.id, name, row.exclusive, brandId)
-                        if (match.isActive != row.active) setGradeActive(adminUid, match.id, row.active)
-                        updated++
-                    } else {
-                        createGrade(adminUid, name, row.exclusive, brandId)
-                        created++
-                    }
+        val result: AppResult<Unit> = when (kind) {
+            CatalogKind.BRAND -> {
+                if (match != null) {
+                    val update = CatalogAdminRepository.updateBrand(adminUid, match.id, name, row.country)
+                    if (update is AppResult.Failure) update
+                    else if (match.isActive != row.active) CatalogAdminRepository.setBrandActive(adminUid, match.id, row.active)
+                    else update
+                } else {
+                    CatalogAdminRepository.createBrand(adminUid, name, row.country)
                 }
             }
-        } catch (_: Exception) {
-            skipped++
+
+            CatalogKind.CATEGORY -> {
+                if (match != null) {
+                    val update = CatalogAdminRepository.updateCategory(adminUid, match.id, name, row.exclusive, brandId)
+                    if (update is AppResult.Failure) update
+                    else if (match.isActive != row.active) CatalogAdminRepository.setCategoryActive(adminUid, match.id, row.active)
+                    else update
+                } else {
+                    CatalogAdminRepository.createCategory(adminUid, name, row.exclusive, brandId)
+                }
+            }
+
+            CatalogKind.GRADE -> {
+                if (match != null) {
+                    val update = CatalogAdminRepository.updateGrade(adminUid, match.id, name, row.exclusive, brandId)
+                    if (update is AppResult.Failure) update
+                    else if (match.isActive != row.active) CatalogAdminRepository.setGradeActive(adminUid, match.id, row.active)
+                    else update
+                } else {
+                    CatalogAdminRepository.createGrade(adminUid, name, row.exclusive, brandId)
+                }
+            }
+        }
+        when (result) {
+            is AppResult.Success -> if (match != null) updated++ else created++
+            is AppResult.Failure -> skipped++
         }
     }
 
-    return CatalogImportResult(updated = updated, created = created, skipped = skipped)
+    return AppResult.Success(CatalogImportResult(updated = updated, created = created, skipped = skipped))
 }
