@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -2805,20 +2806,34 @@ fun ForgetPasswordProcess(
 
 @Composable
 fun ViewAllUsers(
-    modifier: Modifier= Modifier,
+    modifier: Modifier = Modifier,
+    adminUid: String = "",
     backed: () -> Unit
-){
-    var isempty by remember { mutableStateOf(true) }
+) {
+    var users by remember { mutableStateOf<List<AdminUserRow>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var reloadKey by remember { mutableStateOf(0) }
+
+    LaunchedEffect(reloadKey, adminUid) {
+        isLoading = true
+        errorMessage = null
+        when (val result = AdminUsersRepository.listUsers(adminUid)) {
+            is AppResult.Success -> users = result.value
+            is AppResult.Failure -> errorMessage = result.error.message
+        }
+        isLoading = false
+    }
+
     Column(
-        Modifier
+        modifier
             .fillMaxSize()
             .padding(horizontal = responsiveSidePadding(AppLayout.MaxListWidth))
-    )
-    {
+    ) {
         Spacer(Modifier.size(10.dp))
-        Row() {
+        Row {
             Text(
-                text = "All Users",
+                text = "Users and Admins",
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 30.sp, lineHeight = 45.sp,
                 modifier = Modifier.padding(8.dp)
@@ -2827,53 +2842,108 @@ fun ViewAllUsers(
                 contentAlignment = Alignment.CenterEnd,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Spacer(Modifier.size(10.dp))
                 Text(
                     text = "Back",
                     fontSize = 15.sp, lineHeight = 22.5.sp,
                     color = Color(0xFFB91C1C),
-                    modifier = Modifier.padding(top = 12.dp, end = 8.dp)
+                    modifier = Modifier
+                        .padding(top = 12.dp, end = 8.dp)
                         .clickable(onClick = backed)
                 )
-
-                Spacer(Modifier.size(10.dp))
             }
         }
-        LazyColumn {
-            if(isempty){
-                item{
-                    Box(
-                        Modifier
-                            .background(
-                                Color(0xFFFFFFFF)
-                            )
-                            .padding(12.dp)
-                            .fillMaxWidth()
-                            .height(50.dp),
-                        Alignment.Center
-                    ) {
-                        Text("There are no Users.")
-                    }
-                }
-            } else {
-                item{
-                    //print all the users in the Database
-                    Box(
-                        Modifier
-                            .background(
-                                Color(0xFFFFFFFF)
-                            )
-                            .padding(12.dp)
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .clickable(onClick = { }), //onclick should ask for delete or edit
-                        Alignment.Center
-                    ) {
 
+        val error = errorMessage
+        if (error != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = error,
+                    fontSize = 13.sp, lineHeight = 19.5.sp,
+                    color = Color(0xFFD71935),
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "Retry",
+                    fontSize = 13.sp, lineHeight = 19.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFFB91C1C),
+                    modifier = Modifier
+                        .padding(start = 12.dp)
+                        .clickable { reloadKey++ }
+                )
+            }
+        }
+
+        if (isLoading) {
+            ListSkeleton(rows = 4, contentPadding = AppSpacing.M)
+        } else {
+            LazyColumn(Modifier.padding(12.dp)) {
+                if (users.isEmpty()) {
+                    item {
+                        Text(
+                            text = "There are no users yet.",
+                            fontSize = 14.sp, lineHeight = 21.sp,
+                            color = Color(0xFF6B7280),
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                } else {
+                    items(users) { user ->
+                        val displayName = user.representativeName.trim()
+                            .ifBlank { if (user.role == Roles.ADMIN) "Admin" else "Customer" }
+                        val roleLabel = if (user.role == Roles.ADMIN) "Admin" else "Customer"
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp)
+                                .background(Color.White)
+                                .padding(12.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = displayName,
+                                    fontSize = 16.sp, lineHeight = 24.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF212121),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = roleLabel,
+                                    fontSize = 12.sp, lineHeight = 18.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (user.role == Roles.ADMIN) {
+                                        Color(0xFFB91C1C)
+                                    } else {
+                                        Color(0xFF6B7280)
+                                    }
+                                )
+                            }
+                            Text(
+                                text = user.phoneNumber,
+                                fontSize = 14.sp, lineHeight = 21.sp,
+                                color = Color(0xFF212121)
+                            )
+                            if (user.companyName.isNotBlank()) {
+                                Text(
+                                    text = user.companyName,
+                                    fontSize = 12.sp, lineHeight = 18.sp,
+                                    color = Color(0xFF6B7280)
+                                )
+                            }
+                            if (user.accountStatus != "ACTIVE") {
+                                Text(
+                                    text = "Status: ${user.accountStatus}",
+                                    fontSize = 12.sp, lineHeight = 18.sp,
+                                    color = Color(0xFFD71935)
+                                )
+                            }
+                        }
                     }
                 }
             }
-
         }
     }
 }

@@ -4684,6 +4684,43 @@ grant execute on function public.list_companies(text) to anon, authenticated;
 grant execute on function public.blacklist_company(text, text, text) to anon, authenticated;
 grant execute on function public.lift_company_blacklist(text, text) to anon, authenticated;
 
+-- Admin panel: every customer and admin account, newest first. Passwords are
+-- never included in the result.
+drop function if exists public.list_users_for_admin(text);
+create or replace function public.list_users_for_admin(p_admin_id text)
+returns table (
+    id text,
+    phone_number text,
+    role text,
+    representative_name text,
+    company_name text,
+    account_status text,
+    created_at bigint
+)
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+    perform public.assert_admin(p_admin_id);
+
+    return query
+    select u.id,
+           u.phone_number,
+           u.role,
+           coalesce(u.representative_name, ''),
+           coalesce(u.company_name, ''),
+           u.account_status,
+           u.created_at
+    from public.users u
+    order by case when u.role = 'ADMIN' then 0 else 1 end,
+             lower(coalesce(nullif(trim(u.representative_name), ''), u.phone_number));
+end;
+$$;
+
+grant execute on function public.list_users_for_admin(text) to anon, authenticated;
+
 -- 18. Chat ----------------------------------------------------------------
 --
 -- A customer chats with one admin. A conversation has exactly two
@@ -4839,7 +4876,8 @@ begin
 end;
 $$;
 
--- Every chat of the caller with the other person's name and the last line.
+-- Chats of the caller. A customer sees their own chats. An active admin
+-- sees every customer chat, so any admin can answer a customer message.
 drop function if exists public.chat_conversations(text);
 create or replace function public.chat_conversations(
     p_user_id text,
@@ -4864,8 +4902,14 @@ declare
     v_user_id text := public.valid_id(p_user_id, 'user ID');
     v_limit integer := least(greatest(coalesce(p_limit, 20), 1), 100);
     v_offset integer := greatest(coalesce(p_offset, 0), 0);
+    v_is_admin boolean;
 begin
     perform public.assert_authenticated(v_user_id);
+
+    select exists (
+        select 1 from public.users u
+        where u.id = v_user_id and u.role = 'ADMIN' and u.account_status = 'ACTIVE'
+    ) into v_is_admin;
 
     return query
     select c.id,
@@ -4892,7 +4936,7 @@ begin
           and ms.sender_id <> v_user_id
           and ms.read_at = 0
     ) u on true
-    where c.customer_id = v_user_id or c.admin_id = v_user_id
+    where v_is_admin or c.customer_id = v_user_id or c.admin_id = v_user_id
     order by c.last_message_at desc
     limit v_limit offset v_offset;
 end;
@@ -4925,6 +4969,11 @@ begin
         select 1 from public.conversations c
         where c.id = p_conversation_id
           and (c.customer_id = v_user_id or c.admin_id = v_user_id)
+    ) and not exists (
+        select 1 from public.conversations c
+        join public.users u on u.id = v_user_id
+        where c.id = p_conversation_id
+          and u.role = 'ADMIN' and u.account_status = 'ACTIVE'
     ) then
         raise exception 'This chat does not belong to you.';
     end if;
@@ -4974,6 +5023,11 @@ begin
         select 1 from public.conversations c
         where c.id = p_conversation_id
           and (c.customer_id = v_user_id or c.admin_id = v_user_id)
+    ) and not exists (
+        select 1 from public.conversations c
+        join public.users u on u.id = v_user_id
+        where c.id = p_conversation_id
+          and u.role = 'ADMIN' and u.account_status = 'ACTIVE'
     ) then
         raise exception 'This chat does not belong to you.';
     end if;
@@ -5047,6 +5101,11 @@ begin
         select 1 from public.conversations c
         where c.id = p_conversation_id
           and (c.customer_id = v_user_id or c.admin_id = v_user_id)
+    ) and not exists (
+        select 1 from public.conversations c
+        join public.users u on u.id = v_user_id
+        where c.id = p_conversation_id
+          and u.role = 'ADMIN' and u.account_status = 'ACTIVE'
     ) then
         raise exception 'This chat does not belong to you.';
     end if;
@@ -5071,8 +5130,15 @@ stable
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+    v_is_admin boolean;
 begin
     perform public.assert_authenticated(p_user_id);
+
+    select exists (
+        select 1 from public.users u
+        where u.id = p_user_id and u.role = 'ADMIN' and u.account_status = 'ACTIVE'
+    ) into v_is_admin;
 
     return (
         select count(*)
@@ -5080,7 +5146,7 @@ begin
         join public.conversations c on c.id = m.conversation_id
         where m.read_at = 0
           and m.sender_id <> p_user_id
-          and (c.customer_id = p_user_id or c.admin_id = p_user_id)
+          and (v_is_admin or c.customer_id = p_user_id or c.admin_id = p_user_id)
           and (p_conversation_id is null or m.conversation_id = p_conversation_id)
     );
 end;
@@ -5467,7 +5533,8 @@ create trigger orders_notify_status
     for each row
     execute function public.notify_order_status_change();
 
--- One notification for the other person each time a chat message arrives.
+-- A new customer message notifies every active admin, because any admin
+-- can answer it. An admin reply notifies the customer of the chat.
 create or replace function public.notify_chat_message()
 returns trigger
 language plpgsql
@@ -5475,16 +5542,16 @@ security definer
 set search_path = public, pg_temp
 as $$
 declare
-    v_recipient text;
+    v_customer text;
     v_sender_name text;
     v_body text;
+    v_admin record;
 begin
-    select case when c.customer_id = new.sender_id then c.admin_id else c.customer_id end
-      into v_recipient
+    select c.customer_id into v_customer
       from public.conversations c
      where c.id = new.conversation_id;
 
-    if v_recipient is null or v_recipient = new.sender_id then
+    if v_customer is null then
         return new;
     end if;
 
@@ -5502,14 +5569,32 @@ begin
         v_body := 'You have a new message.';
     end if;
 
-    insert into public.notifications (user_id, title, body, kind, conversation_id)
-    values (
-        v_recipient,
-        'New message from ' || coalesce(v_sender_name, 'User'),
-        v_body,
-        'CHAT',
-        new.conversation_id::text
-    );
+    if new.sender_id = v_customer then
+        for v_admin in
+            select u.id
+              from public.users u
+             where u.role = 'ADMIN'
+               and u.account_status = 'ACTIVE'
+        loop
+            insert into public.notifications (user_id, title, body, kind, conversation_id)
+            values (
+                v_admin.id,
+                'New message from ' || coalesce(v_sender_name, 'User'),
+                v_body,
+                'CHAT',
+                new.conversation_id::text
+            );
+        end loop;
+    else
+        insert into public.notifications (user_id, title, body, kind, conversation_id)
+        values (
+            v_customer,
+            'New message from ' || coalesce(v_sender_name, 'User'),
+            v_body,
+            'CHAT',
+            new.conversation_id::text
+        );
+    end if;
 
     return new;
 end;

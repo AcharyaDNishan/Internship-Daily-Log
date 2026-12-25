@@ -569,6 +569,17 @@ fun App(modifier: Modifier = Modifier) {
                             AdminAccessDenied(onBack = { navController.popBackStack() })
                         }
                     }
+                    composable("viewall") {
+                        if (isAdmin) {
+                            ViewAllUsers(
+                                modifier = screenModifier,
+                                adminUid = userUid,
+                                backed = { navController.popBackStack() },
+                            )
+                        } else {
+                            AdminAccessDenied(onBack = { navController.popBackStack() })
+                        }
+                    }
                     composable("viewallcat") {
                         if (isAdmin) {
                             ViewAllCategory(
