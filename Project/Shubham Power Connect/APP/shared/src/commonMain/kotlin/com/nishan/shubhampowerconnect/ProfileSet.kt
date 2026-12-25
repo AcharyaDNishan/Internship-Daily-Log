@@ -25,6 +25,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,7 +35,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
@@ -46,6 +46,15 @@ import com.nishan.shubhampowerconnect.rememberLocationFetcher
 import com.nishan.shubhampowerconnect.rememberProfileUploader
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
+
+@Serializable
+internal data class ProfileDraft(
+    val companyName: String = "",
+    val vatNumber: String = "",
+    val location: String = "",
+    val name: String = "",
+)
 
 @Composable
 fun ProfileSet(
@@ -54,15 +63,35 @@ fun ProfileSet(
     phoneNumber: String = "",
     home: () -> Unit = {}
 ) {
-    var cname by remember { mutableStateOf("") }
-    var vatno by remember { mutableStateOf("") }
-    var location by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf("") }
+    val draftStorage = rememberDraftStorage()
+    val draftKey = "profile_set_${uid.ifBlank { phoneNumber }}"
+    val draft = remember(draftKey) { DraftStore.load<ProfileDraft>(draftStorage, draftKey) }
+    var cname by remember(draftKey) { mutableStateOf(draft?.companyName.orEmpty()) }
+    var vatno by remember(draftKey) { mutableStateOf(draft?.vatNumber.orEmpty()) }
+    var location by remember(draftKey) { mutableStateOf(draft?.location.orEmpty()) }
+    var name by remember(draftKey) { mutableStateOf(draft?.name.orEmpty()) }
     var photoBytes by remember { mutableStateOf<ByteArray?>(null) }
     var photoUrl by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(cname, vatno, location, name) {
+        if (cname.isBlank() && vatno.isBlank() && location.isBlank() && name.isBlank()) {
+            DraftStore.clear(draftStorage, draftKey)
+        } else {
+            DraftStore.save(
+                draftStorage,
+                draftKey,
+                ProfileDraft(
+                    companyName = cname,
+                    vatNumber = vatno,
+                    location = location,
+                    name = name,
+                ),
+            )
+        }
+    }
     val scrollState = rememberScrollState()
     val locationFetcher = rememberLocationFetcher()
     val imagePickerLauncher = rememberImagePickerLauncher { bytes ->
@@ -71,16 +100,9 @@ fun ProfileSet(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF93051B),
-                        Color(0xFFC41036),
-                        Color(0xFFC62A4E)
-                    )
-                )
-            )
+            .background(Color(0xFFD71935))
             .safeDrawingPadding()
+            .padding(horizontal = responsiveSidePadding(AppLayout.MaxFormWidth))
     ) {
         Spacer(Modifier.height(100.dp))
         Box(
@@ -90,7 +112,7 @@ fun ProfileSet(
                     Color.White,
                     shape = RoundedCornerShape(topStart = 35.dp, topEnd = 35.dp)
                 )
-                .padding(horizontal = 40.dp, vertical = 24.dp)
+                .padding(horizontal = 32.dp, vertical = 24.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -101,9 +123,9 @@ fun ProfileSet(
             ) {
                 Text(
                     text = "Set Profile",
-                    fontSize = 28.sp,
+                    fontSize = 28.sp, lineHeight = 42.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF2D2D2D)
+                    color = Color(0xFF212121)
                 )
                 Spacer(Modifier.height(16.dp))
 
@@ -117,18 +139,18 @@ fun ProfileSet(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color(0xFFF3F3F3), shape = CircleShape)
-                            .border(BorderStroke(2.dp, Color(0xFF93051B)), shape = CircleShape)
+                            .background(Color(0xFFF5F5F5), shape = CircleShape)
+                            .border(BorderStroke(2.dp, Color(0xFFD71935)), shape = CircleShape)
                     ) {
                         if (photoBytes != null) {
                             Text(
                                 text = "🖼️",
-                                fontSize = 30.sp
+                                fontSize = 30.sp, lineHeight = 45.sp
                             )
                         } else {
                             Text(
                                 text = "👤",
-                                fontSize = 34.sp
+                                fontSize = 34.sp, lineHeight = 51.sp
                             )
                         }
                     }
@@ -136,39 +158,39 @@ fun ProfileSet(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(26.dp)
-                            .background(Color(0xFF93051B), shape = CircleShape)
+                            .background(Color(0xFFD71935), shape = CircleShape)
                             .border(BorderStroke(1.5.dp, Color.White), shape = CircleShape)
                     ) {
                         Text(
                             text = "📷",
-                            fontSize = 11.sp,
+                            fontSize = 11.sp, lineHeight = 16.5.sp,
                             color = Color.White
                         )
                     }
                 }
 
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
                     text = if (photoBytes != null) "Change Profile Picture" else "Add Profile Picture",
-                    fontSize = 12.sp,
+                    fontSize = 12.sp, lineHeight = 18.sp,
                     fontWeight = FontWeight.Medium,
-                    color = Color(0xFF93051B),
+                    color = Color(0xFFD71935),
                     modifier = Modifier.clickable { imagePickerLauncher.launch() }
                 )
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(24.dp))
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = "Company:",
-                        fontSize = 14.sp,
+                        fontSize = 14.sp, lineHeight = 21.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.Gray
+                        color = Color(0xFF6B7280)
                     )
                     BasicTextField(
                         value = cname,
                         onValueChange = { cname = it },
                         singleLine = true,
-                        textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
-                        cursorBrush = SolidColor(Color(0xFFEC5F5F)),
+                        textStyle = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, color = Color(0xFF212121)),
+                        cursorBrush = SolidColor(Color(0xFFD71935)),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -177,7 +199,7 @@ fun ProfileSet(
                                 val stroke = 1.5.dp.toPx()
                                 val y = size.height - stroke / 2f
                                 drawLine(
-                                    color = Color.Black,
+                                    color = Color(0xFF212121),
                                     start = Offset(0f, y),
                                     end = Offset(size.width, y),
                                     strokeWidth = stroke
@@ -192,8 +214,8 @@ fun ProfileSet(
                                 if (cname.isEmpty()) {
                                     Text(
                                         text = "Company Name",
-                                        fontSize = 14.sp,
-                                        color = Color.Gray
+                                        fontSize = 14.sp, lineHeight = 21.sp,
+                                        color = Color(0xFF6B7280)
                                     )
                                 }
                                 innerTextField()
@@ -205,16 +227,16 @@ fun ProfileSet(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = "VAT No.:",
-                        fontSize = 14.sp,
+                        fontSize = 14.sp, lineHeight = 21.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.Gray
+                        color = Color(0xFF6B7280)
                     )
                     BasicTextField(
                         value = vatno,
-                        onValueChange = { vatno = it.filter(Char::isDigit).take(9) },
+                        onValueChange = { vatno = it.filter { c -> c in '0'..'9' }.take(9) },
                         singleLine = true,
-                        textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
-                        cursorBrush = SolidColor(Color(0xFFEC5F5F)),
+                        textStyle = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, color = Color(0xFF212121)),
+                        cursorBrush = SolidColor(Color(0xFFD71935)),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -223,7 +245,7 @@ fun ProfileSet(
                                 val stroke = 1.5.dp.toPx()
                                 val y = size.height - stroke / 2f
                                 drawLine(
-                                    color = Color.Black,
+                                    color = Color(0xFF212121),
                                     start = Offset(0f, y),
                                     end = Offset(size.width, y),
                                     strokeWidth = stroke
@@ -238,8 +260,8 @@ fun ProfileSet(
                                 if (vatno.isEmpty()) {
                                     Text(
                                         text = "VAT Number",
-                                        fontSize = 14.sp,
-                                        color = Color.Gray
+                                        fontSize = 14.sp, lineHeight = 21.sp,
+                                        color = Color(0xFF6B7280)
                                     )
                                 }
                                 innerTextField()
@@ -254,16 +276,16 @@ fun ProfileSet(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = "Location:",
-                        fontSize = 14.sp,
+                        fontSize = 14.sp, lineHeight = 21.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.Gray
+                        color = Color(0xFF6B7280)
                     )
                     BasicTextField(
                         value = location,
                         onValueChange = { location = it },
                         singleLine = true,
-                        textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
-                        cursorBrush = SolidColor(Color(0xFFEC5F5F)),
+                        textStyle = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, color = Color(0xFF212121)),
+                        cursorBrush = SolidColor(Color(0xFFD71935)),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -272,7 +294,7 @@ fun ProfileSet(
                                 val stroke = 1.5.dp.toPx()
                                 val y = size.height - stroke / 2f
                                 drawLine(
-                                    color = Color.Black,
+                                    color = Color(0xFF212121),
                                     start = Offset(0f, y),
                                     end = Offset(size.width, y),
                                     strokeWidth = stroke
@@ -287,8 +309,8 @@ fun ProfileSet(
                                 if (location.isEmpty()) {
                                     Text(
                                         text = "Location",
-                                        fontSize = 14.sp,
-                                        color = Color.Gray
+                                        fontSize = 14.sp, lineHeight = 21.sp,
+                                        color = Color(0xFF6B7280)
                                     )
                                 }
                                 innerTextField()
@@ -303,16 +325,16 @@ fun ProfileSet(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = "Name:",
-                        fontSize = 14.sp,
+                        fontSize = 14.sp, lineHeight = 21.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.Gray
+                        color = Color(0xFF6B7280)
                     )
                     BasicTextField(
                         value = name,
                         onValueChange = { name = it },
                         singleLine = true,
-                        textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
-                        cursorBrush = SolidColor(Color(0xFFEC5F5F)),
+                        textStyle = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, color = Color(0xFF212121)),
+                        cursorBrush = SolidColor(Color(0xFFD71935)),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -321,7 +343,7 @@ fun ProfileSet(
                                 val stroke = 1.5.dp.toPx()
                                 val y = size.height - stroke / 2f
                                 drawLine(
-                                    color = Color.Black,
+                                    color = Color(0xFF212121),
                                     start = Offset(0f, y),
                                     end = Offset(size.width, y),
                                     strokeWidth = stroke
@@ -336,8 +358,8 @@ fun ProfileSet(
                                 if (name.isEmpty()) {
                                     Text(
                                         text = "Name",
-                                        fontSize = 14.sp,
-                                        color = Color.Gray
+                                        fontSize = 14.sp, lineHeight = 21.sp,
+                                        color = Color(0xFF6B7280)
                                     )
                                 }
                                 innerTextField()
@@ -350,12 +372,12 @@ fun ProfileSet(
                     Spacer(Modifier.height(12.dp))
                     Text(
                         text = errorMessage,
-                        fontSize = 13.sp,
-                        color = Color(0xFF93051B)
+                        fontSize = 13.sp, lineHeight = 19.5.sp,
+                        color = Color(0xFFD71935)
                     )
                 }
 
-                Spacer(Modifier.height(28.dp))
+                Spacer(Modifier.height(32.dp))
 
                 Button(
                     onClick = {
@@ -397,14 +419,17 @@ fun ProfileSet(
                                 }
                             }
                             when (saveResult) {
-                                is AppResult.Success -> home()
+                                is AppResult.Success -> {
+                                    DraftStore.clear(draftStorage, draftKey)
+                                    home()
+                                }
                                 is AppResult.Failure -> errorMessage = saveResult.error.message
                             }
                             isLoading = false
                         }
                     },
                     enabled = !isLoading,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF93051B)),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD71935)),
                     shape = RoundedCornerShape(0.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -419,7 +444,7 @@ fun ProfileSet(
                     } else {
                         Text(
                             text = "Save Profile",
-                            fontSize = 16.sp,
+                            fontSize = 16.sp, lineHeight = 24.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White
                         )

@@ -522,6 +522,157 @@ revoke all on function public.request_access_token() from public, anon, authenti
 revoke all on function public.require_session_user() from public, anon, authenticated;
 revoke all on function public.assert_authenticated(text) from public, anon, authenticated;
 
+-- 0d. Storage access ------------------------------------------------------
+--
+-- Every Storage bucket is private. Supabase Storage copies the HTTP request
+-- headers into the database, so the helpers below read the same
+-- `x-app-access-token` header as the RPC guards and answer whether the caller
+-- may read or write one object. Storage policies use these helpers; clients
+-- cannot change objects directly.
+
+create or replace function public.storage_session_user()
+returns text
+language plpgsql
+stable
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+    v_headers text := nullif(current_setting('request.headers', true), '');
+    v_token text;
+    v_user_id text;
+    v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+begin
+    if v_headers is null then
+        return null;
+    end if;
+    begin
+        v_token := trim(coalesce((v_headers::jsonb ->> 'x-app-access-token'), ''));
+    exception when others then
+        v_token := '';
+    end;
+    if v_token = '' or char_length(v_token) > 128 or v_token ~ '[[:cntrl:]]' then
+        return null;
+    end if;
+
+    select s.user_id into v_user_id
+    from public.user_sessions s
+    join public.users u on u.id = s.user_id
+    where s.access_token_hash = encode(digest(v_token, 'sha256'), 'hex')
+      and s.revoked_at is null
+      and s.access_expires_at > v_now
+      and u.account_status = 'ACTIVE'
+    limit 1;
+
+    return v_user_id;
+end;
+$$;
+
+create or replace function public.storage_is_admin()
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_user text := public.storage_session_user();
+begin
+    if v_user is null then
+        return false;
+    end if;
+    return exists (
+        select 1 from public.users u
+        where u.id = v_user
+          and u.role = 'ADMIN'
+          and u.account_status = 'ACTIVE'
+    );
+end;
+$$;
+
+create or replace function public.storage_can_read(p_bucket text, p_object text)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_user text := public.storage_session_user();
+    v_object text := coalesce(p_object, '');
+begin
+    if v_user is null then
+        return false;
+    end if;
+
+    -- Shop-wide pictures are visible to every signed-in account.
+    if p_bucket in ('product_images', 'banners') then
+        return true;
+    end if;
+
+    -- A profile picture is readable by its owner and by admins.
+    if p_bucket = 'profile_pictures' then
+        return public.storage_is_admin()
+            or split_part(v_object, '/', 1) = v_user
+            or left(v_object, char_length('profile_pictures/' || v_user || '_'))
+                = 'profile_pictures/' || v_user || '_';
+    end if;
+
+    -- Invoices, bilty pictures and the shop QR code.
+    if p_bucket = 'invoices' then
+        if public.storage_is_admin() then
+            return true;
+        end if;
+        if v_object like 'shop/%' then
+            return true;
+        end if;
+        if v_object like 'orders/%' then
+            return exists (
+                select 1 from public.orders o
+                where o.user_id = v_user
+                  and left(v_object, char_length('orders/' || o.id || '_'))
+                      = 'orders/' || o.id || '_'
+            );
+        end if;
+    end if;
+
+    return false;
+end;
+$$;
+
+create or replace function public.storage_can_write(p_bucket text, p_object text)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_user text := public.storage_session_user();
+begin
+    if v_user is null then
+        return false;
+    end if;
+
+    -- A user may only write inside their own profile folder.
+    if p_bucket = 'profile_pictures' then
+        return split_part(coalesce(p_object, ''), '/', 1) = v_user;
+    end if;
+
+    -- Catalog, banner, invoice and QR pictures are admin-managed.
+    if p_bucket in ('product_images', 'banners', 'invoices') then
+        return public.storage_is_admin();
+    end if;
+
+    return false;
+end;
+$$;
+
+grant execute on function public.storage_session_user() to anon, authenticated;
+grant execute on function public.storage_is_admin() to anon, authenticated;
+grant execute on function public.storage_can_read(text, text) to anon, authenticated;
+grant execute on function public.storage_can_write(text, text) to anon, authenticated;
+
 -- 1. Users ---------------------------------------------------------------
 
 create table if not exists public.users (
@@ -536,6 +687,7 @@ create table if not exists public.users (
     location_latitude double precision not null default 0,
     location_longitude double precision not null default 0,
     photo_url text not null default '',
+    email text not null default '',
     account_status text not null default 'ACTIVE',
     created_at bigint not null default (extract(epoch from now()) * 1000)::bigint
 );
@@ -552,6 +704,7 @@ create index if not exists users_company_name_idx
 -- The table may already exist from an earlier run, so add the location columns here too.
 alter table public.users add column if not exists location_latitude double precision not null default 0;
 alter table public.users add column if not exists location_longitude double precision not null default 0;
+alter table public.users add column if not exists email text not null default '';
 
 -- No column in this table is nullable. Rows written by an earlier version of
 -- this script may still hold NULLs, so fill them with the column default before
@@ -562,6 +715,7 @@ update public.users set company_name = '' where company_name is null;
 update public.users set vat_number = '' where vat_number is null;
 update public.users set location_address = '' where location_address is null;
 update public.users set photo_url = '' where photo_url is null;
+update public.users set email = '' where email is null;
 
 alter table public.users
     alter column password_hash set default '',
@@ -843,7 +997,8 @@ returns table (
     location_address text,
     location_latitude double precision,
     location_longitude double precision,
-    photo_url text
+    photo_url text,
+    email text
 )
 language plpgsql
 stable
@@ -857,9 +1012,44 @@ begin
     select u.id, u.phone_number, u.role,
            u.representative_name, u.company_name, u.vat_number,
            u.location_address, u.location_latitude, u.location_longitude,
-           u.photo_url
+           u.photo_url, u.email
     from public.users u
     where u.id = p_id;
+end;
+$$;
+
+-- Saves or clears the optional email used for order receipts and status mails.
+create or replace function public.set_contact_email(
+    p_user_id text,
+    p_email text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_user_id text := public.valid_id(p_user_id, 'user ID');
+    v_email text := lower(trim(coalesce(p_email, '')));
+begin
+    perform public.enforce_rate_limit(
+        'set_contact_email',
+        public.request_client_ip() || '|' || v_user_id,
+        10,
+        3600
+    );
+    perform public.assert_authenticated(v_user_id);
+
+    if v_email <> '' and (
+        char_length(v_email) > 254
+        or v_email !~ '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
+    ) then
+        raise exception 'Enter a valid email address, for example name@example.com.';
+    end if;
+
+    update public.users u
+       set email = v_email
+     where u.id = v_user_id;
 end;
 $$;
 
@@ -929,7 +1119,52 @@ grant execute on function public.register_user(text, text, text) to anon, authen
 grant execute on function public.verify_login(text, text) to anon, authenticated;
 grant execute on function public.save_profile(text, text, text, text, text, text, double precision, double precision) to anon, authenticated;
 grant execute on function public.get_profile(text) to anon, authenticated;
+grant execute on function public.set_contact_email(text, text) to anon, authenticated;
 grant execute on function public.create_admin(text, text, text) to anon, authenticated;
+
+-- Deletes the caller's account together with its orders, chats, sessions and
+-- other rows. The app asks for confirmation first; the server checks the live
+-- session again and never deletes the last active admin account.
+create or replace function public.delete_account(p_user_id text)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_user_id text := public.valid_id(p_user_id, 'user ID');
+begin
+    perform public.assert_authenticated(v_user_id);
+    perform public.enforce_rate_limit('delete_account', v_user_id, 5, 3600);
+
+    if not exists (select 1 from public.users u where u.id = v_user_id) then
+        raise exception 'Account not found.';
+    end if;
+
+    if exists (
+        select 1 from public.users u
+        where u.id = v_user_id and u.role = 'ADMIN' and u.account_status = 'ACTIVE'
+    ) and not exists (
+        select 1 from public.users u
+        where u.id <> v_user_id and u.role = 'ADMIN' and u.account_status = 'ACTIVE'
+    ) then
+        raise exception 'You cannot delete the last admin account.';
+    end if;
+
+    delete from public.conversations c
+    where c.customer_id = v_user_id or c.admin_id = v_user_id;
+
+    delete from public.orders o where o.user_id = v_user_id;
+
+    delete from public.users u where u.id = v_user_id;
+
+    if not found then
+        raise exception 'Account not found.';
+    end if;
+end;
+$$;
+
+grant execute on function public.delete_account(text) to anon, authenticated;
 
 -- 6. Catalog: brands, categories, grades --------------------------------
 --
@@ -1790,54 +2025,76 @@ grant execute on function public.set_product_active(text, text, boolean) to anon
 grant execute on function public.set_stock(text, text, integer) to anon, authenticated;
 
 -- 8. Profile picture storage --------------------------------------------
+--
+-- Every bucket is private. The app stores the stable object URL and swaps it
+-- for a short-lived signed URL before showing the picture. A user may write
+-- only their own folder; reads are limited to the owner and admins.
 
 insert into storage.buckets (id, name, public)
-values ('profile_pictures', 'profile_pictures', true)
-on conflict (id) do update set public = true;
+values ('profile_pictures', 'profile_pictures', false)
+on conflict (id) do update set public = false;
 
 drop policy if exists "Profile pictures are publicly readable" on storage.objects;
-create policy "Profile pictures are publicly readable"
+drop policy if exists "Profile pictures are readable" on storage.objects;
+drop policy if exists "Profile pictures can be uploaded" on storage.objects;
+drop policy if exists "Profile pictures can be replaced" on storage.objects;
+drop policy if exists "Profile pictures can be deleted" on storage.objects;
+create policy "Profile pictures are readable"
     on storage.objects for select
     to anon, authenticated
-    using (bucket_id = 'profile_pictures');
-
-drop policy if exists "Profile pictures can be uploaded" on storage.objects;
+    using (bucket_id = 'profile_pictures'
+           and public.storage_can_read(bucket_id, name));
 create policy "Profile pictures can be uploaded"
     on storage.objects for insert
     to anon, authenticated
-    with check (bucket_id = 'profile_pictures');
-
-drop policy if exists "Profile pictures can be replaced" on storage.objects;
+    with check (bucket_id = 'profile_pictures'
+                and public.storage_can_write(bucket_id, name));
 create policy "Profile pictures can be replaced"
     on storage.objects for update
     to anon, authenticated
-    using (bucket_id = 'profile_pictures')
-    with check (bucket_id = 'profile_pictures');
+    using (bucket_id = 'profile_pictures'
+           and public.storage_can_write(bucket_id, name))
+    with check (bucket_id = 'profile_pictures'
+                and public.storage_can_write(bucket_id, name));
+create policy "Profile pictures can be deleted"
+    on storage.objects for delete
+    to anon, authenticated
+    using (bucket_id = 'profile_pictures'
+           and public.storage_can_write(bucket_id, name));
 
 -- 9. Product image storage -----------------------------------------------
 
 insert into storage.buckets (id, name, public)
-values ('product_images', 'product_images', true)
-on conflict (id) do update set public = true;
+values ('product_images', 'product_images', false)
+on conflict (id) do update set public = false;
 
 drop policy if exists "Product images are publicly readable" on storage.objects;
-create policy "Product images are publicly readable"
+drop policy if exists "Product images are readable" on storage.objects;
+drop policy if exists "Product images can be uploaded" on storage.objects;
+drop policy if exists "Product images can be replaced" on storage.objects;
+drop policy if exists "Product images can be deleted" on storage.objects;
+create policy "Product images are readable"
     on storage.objects for select
     to anon, authenticated
-    using (bucket_id = 'product_images');
-
-drop policy if exists "Product images can be uploaded" on storage.objects;
+    using (bucket_id = 'product_images'
+           and public.storage_can_read(bucket_id, name));
 create policy "Product images can be uploaded"
     on storage.objects for insert
     to anon, authenticated
-    with check (bucket_id = 'product_images');
-
-drop policy if exists "Product images can be replaced" on storage.objects;
+    with check (bucket_id = 'product_images'
+                and public.storage_can_write(bucket_id, name));
 create policy "Product images can be replaced"
     on storage.objects for update
     to anon, authenticated
-    using (bucket_id = 'product_images')
-    with check (bucket_id = 'product_images');
+    using (bucket_id = 'product_images'
+           and public.storage_can_write(bucket_id, name))
+    with check (bucket_id = 'product_images'
+                and public.storage_can_write(bucket_id, name));
+create policy "Product images can be deleted"
+    on storage.objects for delete
+    to anon, authenticated
+    using (bucket_id = 'product_images'
+           and public.storage_can_write(bucket_id, name));
 
 -- 10. Invoices ------------------------------------------------------------
 --
@@ -1940,34 +2197,43 @@ grant execute on function public.create_invoice(text, text, text, text, numeric,
 -- 11. Invoice image storage ------------------------------------------------
 
 insert into storage.buckets (id, name, public)
-values ('invoices', 'invoices', true)
-on conflict (id) do update set public = true;
+values ('invoices', 'invoices', false)
+on conflict (id) do update set public = false;
 
 drop policy if exists "Invoice images are publicly readable" on storage.objects;
-create policy "Invoice images are publicly readable"
+drop policy if exists "Invoice images are readable" on storage.objects;
+drop policy if exists "Invoice images can be uploaded" on storage.objects;
+drop policy if exists "Invoice images can be replaced" on storage.objects;
+drop policy if exists "Invoice images can be deleted" on storage.objects;
+create policy "Invoice images are readable"
     on storage.objects for select
     to anon, authenticated
-    using (bucket_id = 'invoices');
-
-drop policy if exists "Invoice images can be uploaded" on storage.objects;
+    using (bucket_id = 'invoices'
+           and public.storage_can_read(bucket_id, name));
 create policy "Invoice images can be uploaded"
     on storage.objects for insert
     to anon, authenticated
-    with check (bucket_id = 'invoices');
-
-drop policy if exists "Invoice images can be replaced" on storage.objects;
+    with check (bucket_id = 'invoices'
+                and public.storage_can_write(bucket_id, name));
 create policy "Invoice images can be replaced"
     on storage.objects for update
     to anon, authenticated
-    using (bucket_id = 'invoices')
-    with check (bucket_id = 'invoices');
+    using (bucket_id = 'invoices'
+           and public.storage_can_write(bucket_id, name))
+    with check (bucket_id = 'invoices'
+                and public.storage_can_write(bucket_id, name));
+create policy "Invoice images can be deleted"
+    on storage.objects for delete
+    to anon, authenticated
+    using (bucket_id = 'invoices'
+           and public.storage_can_write(bucket_id, name));
 
 -- 12. Orders --------------------------------------------------------------
 --
 -- One row per customer order. Customers read only their own rows through
 -- list_my_orders. Admins read a day's unfinished orders through
 -- list_orders_for_admin and move them along, or attach the invoice image
--- (kept in the public `invoices` bucket), through admin-checked RPCs.
+-- (kept in the private `invoices` bucket), through admin-checked RPCs.
 
 create table if not exists public.orders (
     id text primary key default gen_random_uuid()::text,
@@ -2001,6 +2267,10 @@ alter table public.orders
     add column if not exists delivery_address text not null default '';
 alter table public.orders
     add column if not exists delivery_fee numeric(12, 2) not null default 0;
+-- Client-generated key that makes a retried place_order call return the same
+-- order instead of creating a duplicate one.
+alter table public.orders
+    add column if not exists idempotency_key text not null default '';
 
 -- Migrate rows written before the status machine existed, then enforce it.
 alter table public.orders drop constraint if exists orders_status_check;
@@ -2030,11 +2300,15 @@ alter table public.orders add constraint orders_status_check
         'PACKING',
         'ON_DELIVERY_ROUTE',
         'DELIVERED',
-        'COMPLETED'
+        'COMPLETED',
+        'REFUNDED'
     ));
 
 create index if not exists orders_user_idx
     on public.orders (user_id, ordered_at desc);
+create unique index if not exists orders_user_idempotency_key
+    on public.orders (user_id, idempotency_key)
+    where idempotency_key <> '';
 
 create index if not exists orders_day_idx
     on public.orders (ordered_at desc, status);
@@ -2045,7 +2319,7 @@ create index if not exists orders_recent_idx
 -- partial index avoids walking completed orders for every date range.
 create index if not exists orders_open_day_idx
     on public.orders (ordered_at, id)
-    where status <> 'COMPLETED';
+    where status not in ('COMPLETED', 'REFUNDED');
 
 alter table public.orders enable row level security;
 revoke all on table public.orders from anon, authenticated;
@@ -2159,7 +2433,7 @@ begin
         from public.orders o
         where o.ordered_at >= v_from
           and o.ordered_at < v_to
-          and o.status <> 'COMPLETED'
+          and o.status not in ('COMPLETED', 'REFUNDED')
         order by o.ordered_at asc, o.id asc
         limit v_limit offset v_offset;
 end;
@@ -2239,12 +2513,15 @@ drop function if exists public.create_order(text, numeric, text, text);
 
 drop function if exists public.place_order(text, jsonb, text, text, numeric);
 
+drop function if exists public.place_order(text, jsonb, text, text, numeric, text);
+
 create or replace function public.place_order(
     p_user_id text,
     p_items jsonb,
     p_delivery_zone text default '',
     p_delivery_address text default '',
-    p_delivery_fee numeric default 0
+    p_delivery_fee numeric default 0,
+    p_idempotency_key text default ''
 )
 returns table (
     id text,
@@ -2268,8 +2545,10 @@ declare
     v_total numeric;
     v_summary text := '';
     v_item record;
+    v_existing record;
     v_stock integer;
     v_requested integer;
+    v_idempotency_key text := trim(coalesce(p_idempotency_key, ''));
 begin
     v_user_id := trim(coalesce(p_user_id, ''));
     perform public.enforce_rate_limit(
@@ -2284,6 +2563,14 @@ begin
     v_delivery_zone := public.valid_text(p_delivery_zone, 40, 'Delivery zone');
     v_delivery_address := public.valid_text(p_delivery_address, 300, 'Delivery address', true);
     v_delivery_fee := round(public.valid_amount(p_delivery_fee, 'Delivery fee'), 2);
+
+    if v_idempotency_key <> '' and (
+        char_length(v_idempotency_key) < 8
+        or char_length(v_idempotency_key) > 128
+        or v_idempotency_key !~ '^[A-Za-z0-9_-]+$'
+    ) then
+        raise exception 'Invalid order request key.';
+    end if;
 
     if v_delivery_zone not in ('', 'InsideValley', 'OutsideValley') then
         raise exception 'Choose a delivery zone.';
@@ -2342,6 +2629,21 @@ begin
         raise exception 'One or more products are no longer available.';
     end if;
 
+    -- A retried request with the same key returns the order it already made,
+    -- so a timeout or double tap cannot reserve stock or create a second order.
+    if v_idempotency_key <> '' then
+        select o.id, o.order_number, o.status, o.total into v_existing
+        from public.orders o
+        where o.user_id = v_user_id
+          and o.idempotency_key = v_idempotency_key
+        limit 1;
+        if v_existing.id is not null then
+            return query
+            select v_existing.id, v_existing.order_number, v_existing.status, v_existing.total;
+            return;
+        end if;
+    end if;
+
     -- The order number uses the shop's local (Nepal) business day so it matches
     -- the date shown in the app. Stored timestamps stay UTC epoch milliseconds.
     v_number := 'ORD-' || to_char(timezone('Asia/Kathmandu', now()), 'YYYYMMDD') || '-' ||
@@ -2349,24 +2651,43 @@ begin
 
     -- The header exists while lines are written; the total and summary are set
     -- after the reservation loop below, all inside this same transaction.
-    insert into public.orders (
-        id, order_number, user_id, status, total, summary,
-        delivery_zone, delivery_address, delivery_fee,
-        ordered_at, updated_at
-    )
-    values (
-        v_id,
-        v_number,
-        v_user_id,
-        'ORDER_RECEIVED',
-        0,
-        '',
-        v_delivery_zone,
-        v_delivery_address,
-        v_delivery_fee,
-        v_now,
-        v_now
-    );
+    begin
+        insert into public.orders (
+            id, order_number, user_id, status, total, summary,
+            delivery_zone, delivery_address, delivery_fee,
+            ordered_at, updated_at, idempotency_key
+        )
+        values (
+            v_id,
+            v_number,
+            v_user_id,
+            'ORDER_RECEIVED',
+            0,
+            '',
+            v_delivery_zone,
+            v_delivery_address,
+            v_delivery_fee,
+            v_now,
+            v_now,
+            v_idempotency_key
+        );
+    exception when unique_violation then
+        -- Two requests with the same key raced each other. The unique index
+        -- stopped the second one before it touched stock; return the winner.
+        if v_idempotency_key <> '' then
+            select o.id, o.order_number, o.status, o.total into v_existing
+            from public.orders o
+            where o.user_id = v_user_id
+              and o.idempotency_key = v_idempotency_key
+            limit 1;
+            if v_existing.id is not null then
+                return query
+                select v_existing.id, v_existing.order_number, v_existing.status, v_existing.total;
+                return;
+            end if;
+        end if;
+        raise;
+    end;
 
     -- Lock every inventory row first, in a stable order.
     perform 1
@@ -2653,7 +2974,7 @@ grant execute on function public.list_my_orders(text, integer, integer) to anon,
 grant execute on function public.list_orders_for_admin(text, bigint, bigint, integer, integer) to anon, authenticated;
 grant execute on function public.list_all_orders_for_admin(text, text, integer, integer) to anon, authenticated;
 grant execute on function public.list_order_items(text, text) to anon, authenticated;
-grant execute on function public.place_order(text, jsonb, text, text, numeric) to anon, authenticated;
+grant execute on function public.place_order(text, jsonb, text, text, numeric, text) to anon, authenticated;
 grant execute on function public.advance_order_status(text, text, text) to anon, authenticated;
 grant execute on function public.complete_order(text, text) to anon, authenticated;
 grant execute on function public.set_order_invoice(text, text, text) to anon, authenticated;
@@ -2807,7 +3128,7 @@ returns table (
     message text
 )
 language plpgsql
-stable
+volatile
 security definer
 set search_path = public, pg_temp
 as $$
@@ -2882,7 +3203,7 @@ returns table (
     message text
 )
 language plpgsql
-stable
+volatile
 security definer
 set search_path = public, pg_temp
 as $$
@@ -3675,27 +3996,36 @@ end;
 $$;
 
 insert into storage.buckets (id, name, public)
-values ('banners', 'banners', true)
-on conflict (id) do update set public = true;
+values ('banners', 'banners', false)
+on conflict (id) do update set public = false;
 
 drop policy if exists "Banner images are publicly readable" on storage.objects;
-create policy "Banner images are publicly readable"
+drop policy if exists "Banner images are readable" on storage.objects;
+drop policy if exists "Banner images can be uploaded" on storage.objects;
+drop policy if exists "Banner images can be replaced" on storage.objects;
+drop policy if exists "Banner images can be deleted" on storage.objects;
+create policy "Banner images are readable"
     on storage.objects for select
     to anon, authenticated
-    using (bucket_id = 'banners');
-
-drop policy if exists "Banner images can be uploaded" on storage.objects;
+    using (bucket_id = 'banners'
+           and public.storage_can_read(bucket_id, name));
 create policy "Banner images can be uploaded"
     on storage.objects for insert
     to anon, authenticated
-    with check (bucket_id = 'banners');
-
-drop policy if exists "Banner images can be replaced" on storage.objects;
+    with check (bucket_id = 'banners'
+                and public.storage_can_write(bucket_id, name));
 create policy "Banner images can be replaced"
     on storage.objects for update
     to anon, authenticated
-    using (bucket_id = 'banners')
-    with check (bucket_id = 'banners');
+    using (bucket_id = 'banners'
+           and public.storage_can_write(bucket_id, name))
+    with check (bucket_id = 'banners'
+                and public.storage_can_write(bucket_id, name));
+create policy "Banner images can be deleted"
+    on storage.objects for delete
+    to anon, authenticated
+    using (bucket_id = 'banners'
+           and public.storage_can_write(bucket_id, name));
 
 
 grant execute on function public.list_active_deals() to anon, authenticated;
@@ -5114,6 +5444,7 @@ begin
         when 'ON_DELIVERY_ROUTE' then 'Your order is on the way.'
         when 'DELIVERED' then 'Your order was delivered. Please confirm it.'
         when 'COMPLETED' then 'Your order is complete. Thank you.'
+        when 'REFUNDED' then 'Your payment was refunded and the order is closed.'
         else 'Your order status is now ' || new.status || '.'
     end;
 
@@ -5407,6 +5738,756 @@ $$;
 grant execute on function public.register_device_token(text, text, text) to anon, authenticated;
 grant execute on function public.unregister_device_token(text, text) to anon, authenticated;
 
+-- 21b. Payments ----------------------------------------------------------
+--
+-- One row per payment attempt for an order. Amounts and statuses are set on
+-- the server, never by the client. A payment moves through:
+--   PENDING -> PAID -> REFUND_PENDING -> REFUNDED
+--   PENDING -> FAILED -> PAID
+-- A retried payment request with the same idempotency key returns the same
+-- row, so a double tap cannot create a second payment.
+
+create table if not exists public.payments (
+    id uuid primary key default gen_random_uuid(),
+    order_id text not null references public.orders (id) on delete cascade,
+    user_id text not null references public.users (id) on delete cascade,
+    idempotency_key text not null,
+    amount numeric(12, 2) not null check (amount >= 0),
+    currency text not null default 'NPR' check (currency = 'NPR'),
+    method text not null default 'BANK_QR' check (method in ('BANK_QR', 'CASH', 'ONLINE')),
+    status text not null default 'PENDING'
+        check (status in ('PENDING', 'PAID', 'FAILED', 'REFUND_PENDING', 'REFUNDED')),
+    provider text not null default 'MANUAL',
+    provider_payment_id text not null default '',
+    reference text not null default '',
+    failure_reason text not null default '',
+    refund_id text not null default '',
+    stock_restored boolean not null default false,
+    created_at bigint not null default (extract(epoch from now()) * 1000)::bigint,
+    updated_at bigint not null default (extract(epoch from now()) * 1000)::bigint
+);
+
+create unique index if not exists payments_order_idempotency_idx
+    on public.payments (order_id, idempotency_key);
+create unique index if not exists payments_provider_payment_idx
+    on public.payments (provider, provider_payment_id)
+    where provider_payment_id <> '';
+create index if not exists payments_order_idx
+    on public.payments (order_id, created_at desc);
+
+create table if not exists public.payment_events (
+    id bigserial primary key,
+    payment_id uuid not null references public.payments (id) on delete cascade,
+    event_type text not null,
+    detail text not null default '',
+    actor_id text not null default '',
+    created_at bigint not null default (extract(epoch from now()) * 1000)::bigint
+);
+create index if not exists payment_events_payment_idx
+    on public.payment_events (payment_id, created_at desc);
+
+-- One row per provider webhook event. The primary key makes a retried webhook
+-- safe: the same event id is applied only once.
+create table if not exists public.payment_webhook_events (
+    event_id text primary key,
+    payment_id uuid not null references public.payments (id) on delete cascade,
+    event_type text not null,
+    received_at bigint not null default (extract(epoch from now()) * 1000)::bigint
+);
+
+alter table public.payments enable row level security;
+revoke all on table public.payments from anon, authenticated;
+alter table public.payment_events enable row level security;
+revoke all on table public.payment_events from anon, authenticated;
+alter table public.payment_webhook_events enable row level security;
+revoke all on table public.payment_webhook_events from anon, authenticated;
+
+-- Enforce the payment state machine even if a function forgets a check.
+create or replace function public.payments_validate_status_change()
+returns trigger
+language plpgsql
+as $$
+begin
+    if new.status is distinct from old.status then
+        if not (
+            (old.status = 'PENDING' and new.status in ('PAID', 'FAILED'))
+            or (old.status = 'FAILED' and new.status = 'PAID')
+            or (old.status = 'PAID' and new.status in ('REFUND_PENDING', 'REFUNDED'))
+            or (old.status = 'REFUND_PENDING' and new.status in ('PAID', 'REFUNDED'))
+        ) then
+            raise exception 'Payment status must move from % to a valid next step.', old.status;
+        end if;
+    end if;
+    return new;
+end;
+$$;
+
+drop trigger if exists payments_status_machine on public.payments;
+create trigger payments_status_machine
+    before update of status on public.payments
+    for each row
+    execute function public.payments_validate_status_change();
+
+-- Customer submits a payment claim after seeing the bank QR. The amount comes
+-- from the order total on the server. A repeated key returns the same payment.
+create or replace function public.submit_payment(
+    p_user_id text,
+    p_order_id text,
+    p_idempotency_key text,
+    p_reference text default '',
+    p_method text default 'BANK_QR'
+)
+returns table (
+    payment_id uuid,
+    status text,
+    amount numeric,
+    method text,
+    reference text,
+    failure_reason text,
+    created_at bigint,
+    updated_at bigint
+)
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+    v_user_id text;
+    v_order_id text;
+    v_key text := trim(coalesce(p_idempotency_key, ''));
+    v_reference text;
+    v_method text := upper(trim(coalesce(p_method, 'BANK_QR')));
+    v_order public.orders%rowtype;
+    v_payment public.payments%rowtype;
+    v_payment_id uuid;
+begin
+    v_user_id := trim(coalesce(p_user_id, ''));
+    perform public.enforce_rate_limit(
+        'submit_payment',
+        public.request_client_ip() || '|' || left(v_user_id, 128),
+        20,
+        60
+    );
+    v_user_id := public.valid_id(p_user_id, 'user ID');
+    perform public.assert_authenticated(v_user_id);
+    v_order_id := public.valid_id(p_order_id, 'order ID');
+    v_reference := public.valid_text(p_reference, 100, 'Payment reference');
+
+    if char_length(v_key) < 8 or char_length(v_key) > 128 or v_key !~ '^[A-Za-z0-9_-]+$' then
+        raise exception 'Invalid payment request key.';
+    end if;
+    if v_method not in ('BANK_QR', 'CASH', 'ONLINE') then
+        raise exception 'Choose a payment method.';
+    end if;
+
+    select o.* into v_order
+    from public.orders o
+    where o.id = v_order_id
+      for update;
+    if v_order.id is null or v_order.user_id <> v_user_id then
+        raise exception 'Order not found.';
+    end if;
+
+    -- Same key: return the row the first request created.
+    select p.* into v_payment
+    from public.payments p
+    where p.order_id = v_order_id and p.idempotency_key = v_key
+    limit 1;
+    if v_payment.id is not null then
+        return query
+        select v_payment.id, v_payment.status, v_payment.amount, v_payment.method,
+               v_payment.reference, v_payment.failure_reason,
+               v_payment.created_at, v_payment.updated_at;
+        return;
+    end if;
+
+    if v_order.status = 'REFUNDED' then
+        raise exception 'This order was refunded and cannot take a new payment.';
+    end if;
+    if exists (
+        select 1 from public.payments p
+        where p.order_id = v_order_id and p.status in ('PENDING', 'PAID', 'REFUND_PENDING')
+    ) then
+        raise exception 'A payment for this order is already being checked.';
+    end if;
+    if v_order.status <> 'PAYMENT_PENDING' then
+        raise exception 'This order is not waiting for payment.';
+    end if;
+    if v_order.total <= 0 then
+        raise exception 'This order has nothing to pay.';
+    end if;
+
+    v_payment_id := gen_random_uuid();
+    insert into public.payments (
+        id, order_id, user_id, idempotency_key, amount, method, reference,
+        status, created_at, updated_at
+    ) values (
+        v_payment_id, v_order_id, v_user_id, v_key, v_order.total, v_method, v_reference,
+        'PENDING', v_now, v_now
+    );
+    insert into public.payment_events (payment_id, event_type, detail, actor_id, created_at)
+    values (v_payment_id, 'CREATED', v_method, v_user_id, v_now);
+
+    return query
+    select p.id, p.status, p.amount, p.method, p.reference,
+           p.failure_reason, p.created_at, p.updated_at
+    from public.payments p where p.id = v_payment_id;
+end;
+$$;
+
+-- Latest payment for one order. The owner or an active admin may read it.
+create or replace function public.get_order_payment(
+    p_actor_id text,
+    p_order_id text
+)
+returns table (
+    payment_id uuid,
+    status text,
+    amount numeric,
+    method text,
+    reference text,
+    failure_reason text,
+    created_at bigint,
+    updated_at bigint
+)
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_actor_id text := public.valid_id(p_actor_id, 'user ID');
+    v_order_id text := public.valid_id(p_order_id, 'order ID');
+    v_owner text;
+    v_is_admin boolean;
+begin
+    perform public.assert_authenticated(v_actor_id);
+
+    select o.user_id into v_owner from public.orders o where o.id = v_order_id;
+    select exists (
+        select 1 from public.users u
+        where u.id = v_actor_id and u.role = 'ADMIN' and u.account_status = 'ACTIVE'
+    ) into v_is_admin;
+    if v_owner is null or (v_owner <> v_actor_id and not v_is_admin) then
+        raise exception 'Order not found.';
+    end if;
+
+    return query
+    select p.id, p.status, p.amount, p.method, p.reference,
+           p.failure_reason, p.created_at, p.updated_at
+    from public.payments p
+    where p.order_id = v_order_id
+    order by p.created_at desc, p.id desc
+    limit 1;
+end;
+$$;
+
+-- Admin confirms the bank transfer arrived. Calling it again is harmless.
+create or replace function public.verify_payment(
+    p_admin_id text,
+    p_payment_id uuid,
+    p_provider_payment_id text default ''
+)
+returns table (
+    payment_id uuid,
+    status text,
+    amount numeric,
+    method text,
+    reference text,
+    failure_reason text,
+    created_at bigint,
+    updated_at bigint
+)
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+    v_admin_id text := public.valid_id(p_admin_id, 'admin ID');
+    v_provider_id text := public.valid_text(p_provider_payment_id, 128, 'Provider payment ID');
+    v_payment public.payments%rowtype;
+    v_order_number text;
+begin
+    perform public.assert_admin(v_admin_id);
+
+    select p.* into v_payment
+    from public.payments p
+    where p.id = p_payment_id
+      for update;
+    if v_payment.id is null then
+        raise exception 'Payment not found.';
+    end if;
+
+    if v_payment.status = 'PAID' then
+        return query
+        select v_payment.id, v_payment.status, v_payment.amount, v_payment.method,
+               v_payment.reference, v_payment.failure_reason,
+               v_payment.created_at, v_payment.updated_at;
+        return;
+    end if;
+    if v_payment.status not in ('PENDING', 'FAILED') then
+        raise exception 'This payment cannot be confirmed now.';
+    end if;
+
+    update public.payments p
+       set status = 'PAID',
+           provider_payment_id = coalesce(nullif(v_provider_id, ''), p.provider_payment_id),
+           failure_reason = '',
+           updated_at = v_now
+     where p.id = v_payment.id;
+    insert into public.payment_events (payment_id, event_type, detail, actor_id, created_at)
+    values (v_payment.id, 'PAID', v_provider_id, v_admin_id, v_now);
+
+    select o.order_number into v_order_number from public.orders o where o.id = v_payment.order_id;
+    insert into public.notifications (user_id, title, body, kind, order_id)
+    values (
+        v_payment.user_id,
+        'Payment received',
+        'We received your payment for order ' || coalesce(v_order_number, '') || '.',
+        'PAYMENT',
+        v_payment.order_id
+    );
+
+    return query
+    select p.id, p.status, p.amount, p.method, p.reference,
+           p.failure_reason, p.created_at, p.updated_at
+    from public.payments p where p.id = v_payment.id;
+end;
+$$;
+
+-- Admin marks a pending payment as failed, so the customer can try again.
+create or replace function public.fail_payment(
+    p_admin_id text,
+    p_payment_id uuid,
+    p_reason text default ''
+)
+returns table (
+    payment_id uuid,
+    status text,
+    amount numeric,
+    method text,
+    reference text,
+    failure_reason text,
+    created_at bigint,
+    updated_at bigint
+)
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+    v_admin_id text := public.valid_id(p_admin_id, 'admin ID');
+    v_reason text := public.valid_text(p_reason, 200, 'Failure reason');
+    v_payment public.payments%rowtype;
+begin
+    perform public.assert_admin(v_admin_id);
+
+    select p.* into v_payment
+    from public.payments p
+    where p.id = p_payment_id
+      for update;
+    if v_payment.id is null then
+        raise exception 'Payment not found.';
+    end if;
+
+    if v_payment.status = 'FAILED' then
+        return query
+        select v_payment.id, v_payment.status, v_payment.amount, v_payment.method,
+               v_payment.reference, v_payment.failure_reason,
+               v_payment.created_at, v_payment.updated_at;
+        return;
+    end if;
+    if v_payment.status <> 'PENDING' then
+        raise exception 'Only a pending payment can be marked as failed.';
+    end if;
+
+    update public.payments p
+       set status = 'FAILED',
+           failure_reason = coalesce(nullif(v_reason, ''), 'Payment was not received.'),
+           updated_at = v_now
+     where p.id = v_payment.id;
+    insert into public.payment_events (payment_id, event_type, detail, actor_id, created_at)
+    values (v_payment.id, 'FAILED', v_reason, v_admin_id, v_now);
+    insert into public.notifications (user_id, title, body, kind, order_id)
+    values (
+        v_payment.user_id,
+        'Payment not received',
+        'We could not confirm your payment. Please check the details and try again.',
+        'PAYMENT',
+        v_payment.order_id
+    );
+
+    return query
+    select p.id, p.status, p.amount, p.method, p.reference,
+           p.failure_reason, p.created_at, p.updated_at
+    from public.payments p where p.id = v_payment.id;
+end;
+$$;
+
+-- Starts a refund before the provider API is called. The row is parked in
+-- REFUND_PENDING so a provider failure can return it to PAID safely.
+create or replace function public.start_refund(
+    p_admin_id text,
+    p_payment_id uuid
+)
+returns table (
+    payment_id uuid,
+    status text,
+    order_id text,
+    amount numeric,
+    currency text,
+    provider text,
+    provider_payment_id text
+)
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+    v_admin_id text := public.valid_id(p_admin_id, 'admin ID');
+    v_payment public.payments%rowtype;
+begin
+    perform public.assert_admin(v_admin_id);
+
+    select p.* into v_payment
+    from public.payments p
+    where p.id = p_payment_id
+      for update;
+    if v_payment.id is null then
+        raise exception 'Payment not found.';
+    end if;
+    if v_payment.status not in ('PAID', 'REFUND_PENDING', 'REFUNDED') then
+        raise exception 'Only a paid payment can be refunded.';
+    end if;
+    if v_payment.status = 'PAID' then
+        update public.payments p
+           set status = 'REFUND_PENDING', updated_at = v_now
+         where p.id = v_payment.id;
+        insert into public.payment_events (payment_id, event_type, actor_id, created_at)
+        values (v_payment.id, 'REFUND_REQUESTED', v_admin_id, v_now);
+        v_payment.status := 'REFUND_PENDING';
+    end if;
+
+    return query
+    select v_payment.id, v_payment.status, v_payment.order_id, v_payment.amount,
+           v_payment.currency, v_payment.provider, v_payment.provider_payment_id;
+end;
+$$;
+
+-- A provider refund call failed: put the payment back to PAID so it can be tried again.
+create or replace function public.fail_refund(
+    p_admin_id text,
+    p_payment_id uuid,
+    p_reason text default ''
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+    v_admin_id text := public.valid_id(p_admin_id, 'admin ID');
+    v_reason text := public.valid_text(p_reason, 200, 'Refund failure reason');
+    v_payment public.payments%rowtype;
+begin
+    perform public.assert_admin(v_admin_id);
+
+    select p.* into v_payment
+    from public.payments p
+    where p.id = p_payment_id
+      for update;
+    if v_payment.id is null then
+        raise exception 'Payment not found.';
+    end if;
+    if v_payment.status = 'REFUND_PENDING' then
+        update public.payments p
+           set status = 'PAID', updated_at = v_now
+         where p.id = v_payment.id;
+        insert into public.payment_events (payment_id, event_type, detail, actor_id, created_at)
+        values (v_payment.id, 'REFUND_FAILED', v_reason, v_admin_id, v_now);
+    end if;
+end;
+$$;
+
+-- Shared refund finalizer. It flips the payment to REFUNDED, closes the order
+-- as REFUNDED, and restores reserved stock once when the goods have not left.
+create or replace function public.finalize_payment_refund(
+    p_payment_id uuid,
+    p_refund_id text,
+    p_actor_id text
+)
+returns table (
+    payment_id uuid,
+    status text,
+    order_id text,
+    order_status text
+)
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+    v_refund_id text := public.valid_text(p_refund_id, 128, 'Refund ID');
+    v_payment public.payments%rowtype;
+    v_order public.orders%rowtype;
+begin
+    select p.* into v_payment
+    from public.payments p
+    where p.id = p_payment_id
+      for update;
+    if v_payment.id is null then
+        raise exception 'Payment not found.';
+    end if;
+
+    if v_payment.status = 'REFUNDED' then
+        select o.* into v_order from public.orders o where o.id = v_payment.order_id;
+        return query select v_payment.id, v_payment.status, v_payment.order_id, v_order.status;
+        return;
+    end if;
+    if v_payment.status not in ('PAID', 'REFUND_PENDING') then
+        raise exception 'Only a paid payment can be refunded.';
+    end if;
+
+    select o.* into v_order
+    from public.orders o
+    where o.id = v_payment.order_id
+      for update;
+
+    -- Return reserved stock only when the order has not been delivered yet.
+    if not v_payment.stock_restored and v_order.status not in ('DELIVERED', 'COMPLETED') then
+        update public.inventory i
+           set stock_quantity = i.stock_quantity + oi.quantity,
+               updated_at = v_now
+          from public.order_items oi
+         where oi.order_id = v_payment.order_id
+           and oi.product_id = i.product_id;
+    end if;
+
+    update public.payments p
+       set status = 'REFUNDED',
+           refund_id = coalesce(nullif(v_refund_id, ''), p.refund_id),
+           stock_restored = true,
+           updated_at = v_now
+     where p.id = v_payment.id;
+
+    update public.orders o
+       set status = 'REFUNDED', updated_at = v_now
+     where o.id = v_payment.order_id
+       and o.status <> 'REFUNDED';
+
+    insert into public.payment_events (payment_id, event_type, detail, actor_id, created_at)
+    values (v_payment.id, 'REFUNDED', v_refund_id, coalesce(p_actor_id, ''), v_now);
+
+    return query
+    select v_payment.id, 'REFUNDED'::text, v_payment.order_id, 'REFUNDED'::text;
+end;
+$$;
+
+revoke all on function public.finalize_payment_refund(uuid, text, text) from public, anon, authenticated;
+
+-- Completes a refund after the provider accepted it, or after the admin sent
+-- the money back for an offline bank payment.
+create or replace function public.complete_refund(
+    p_admin_id text,
+    p_payment_id uuid,
+    p_refund_id text default ''
+)
+returns table (
+    payment_id uuid,
+    status text,
+    amount numeric,
+    method text,
+    reference text,
+    failure_reason text,
+    created_at bigint,
+    updated_at bigint
+)
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_admin_id text := public.valid_id(p_admin_id, 'admin ID');
+begin
+    perform public.assert_admin(v_admin_id);
+    perform 1 from public.finalize_payment_refund(p_payment_id, p_refund_id, v_admin_id);
+    return query
+    select p.id, p.status, p.amount, p.method, p.reference,
+           p.failure_reason, p.created_at, p.updated_at
+    from public.payments p where p.id = p_payment_id;
+end;
+$$;
+
+-- Admin refunds a paid order in one step (offline bank transfer).
+create or replace function public.refund_payment(
+    p_admin_id text,
+    p_payment_id uuid,
+    p_refund_id text default ''
+)
+returns table (
+    payment_id uuid,
+    status text,
+    amount numeric,
+    method text,
+    reference text,
+    failure_reason text,
+    created_at bigint,
+    updated_at bigint
+)
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_admin_id text := public.valid_id(p_admin_id, 'admin ID');
+    v_provider text;
+begin
+    perform public.assert_admin(v_admin_id);
+    select p.provider into v_provider from public.payments p where p.id = p_payment_id;
+    if v_provider is not null and v_provider <> 'MANUAL' then
+        raise exception 'Use the provider refund endpoint for this payment.';
+    end if;
+    perform 1 from public.finalize_payment_refund(p_payment_id, p_refund_id, v_admin_id);
+    return query
+    select p.id, p.status, p.amount, p.method, p.reference,
+           p.failure_reason, p.created_at, p.updated_at
+    from public.payments p where p.id = p_payment_id;
+end;
+$$;
+
+-- Applies a verified provider webhook event. Only the service role may call
+-- this function. The event id is stored once; a retry returns the current row.
+create or replace function public.apply_payment_webhook(
+    p_event_id text,
+    p_event_type text,
+    p_payment_id uuid default null,
+    p_provider_payment_id text default '',
+    p_amount numeric default null,
+    p_currency text default 'NPR',
+    p_refund_id text default '',
+    p_failure_reason text default ''
+)
+returns table (
+    payment_id uuid,
+    status text,
+    order_id text,
+    order_status text
+)
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+    v_event_id text := trim(coalesce(p_event_id, ''));
+    v_event_type text := lower(trim(coalesce(p_event_type, '')));
+    v_provider_id text := public.valid_text(p_provider_payment_id, 128, 'Provider payment ID');
+    v_refund_id text := public.valid_text(p_refund_id, 128, 'Refund ID');
+    v_reason text := public.valid_text(p_failure_reason, 200, 'Failure reason');
+    v_currency text := upper(trim(coalesce(p_currency, '')));
+    v_payment public.payments%rowtype;
+    v_inserted integer := 0;
+    v_order_status text;
+begin
+    if char_length(v_event_id) < 3 or char_length(v_event_id) > 128
+       or v_event_id !~ '^[A-Za-z0-9_.:-]+$' then
+        raise exception 'Invalid webhook event ID.';
+    end if;
+    if v_event_type not in ('payment.paid', 'payment.failed', 'payment.refunded') then
+        raise exception 'Unknown payment event.';
+    end if;
+    if v_currency <> 'NPR' then
+        raise exception 'Payment currency does not match.';
+    end if;
+
+    select p.* into v_payment
+    from public.payments p
+    where (p_payment_id is not null and p.id = p_payment_id)
+       or (v_provider_id <> '' and p.provider_payment_id = v_provider_id)
+    order by case when p_payment_id is not null and p.id = p_payment_id then 0 else 1 end
+    limit 1
+    for update;
+    if v_payment.id is null then
+        raise exception 'Payment not found.';
+    end if;
+    if p_amount is null or p_amount <> v_payment.amount then
+        raise exception 'Payment amount does not match.';
+    end if;
+
+    insert into public.payment_webhook_events (event_id, payment_id, event_type, received_at)
+    values (v_event_id, v_payment.id, v_event_type, v_now)
+    on conflict (event_id) do nothing;
+    get diagnostics v_inserted = row_count;
+    if v_inserted = 0 then
+        select o.status into v_order_status from public.orders o where o.id = v_payment.order_id;
+        return query select v_payment.id, v_payment.status, v_payment.order_id, v_order_status;
+        return;
+    end if;
+
+    if v_event_type = 'payment.paid' then
+        if v_payment.status in ('PENDING', 'FAILED') then
+            update public.payments p
+               set status = 'PAID',
+                   provider_payment_id = coalesce(nullif(v_provider_id, ''), p.provider_payment_id),
+                   failure_reason = '',
+                   updated_at = v_now
+             where p.id = v_payment.id;
+            insert into public.payment_events (payment_id, event_type, detail, actor_id, created_at)
+            values (v_payment.id, 'PAID', v_provider_id, 'webhook', v_now);
+            update public.payments p set provider_payment_id = coalesce(nullif(v_provider_id, ''), p.provider_payment_id)
+             where p.id = v_payment.id;
+        elsif v_payment.status not in ('PAID') then
+            raise exception 'Payment cannot be marked paid.';
+        end if;
+    elsif v_event_type = 'payment.failed' then
+        if v_payment.status = 'PENDING' then
+            update public.payments p
+               set status = 'FAILED',
+                   failure_reason = coalesce(nullif(v_reason, ''), 'Payment failed.'),
+                   updated_at = v_now
+             where p.id = v_payment.id;
+            insert into public.payment_events (payment_id, event_type, detail, actor_id, created_at)
+            values (v_payment.id, 'FAILED', v_reason, 'webhook', v_now);
+        elsif v_payment.status <> 'FAILED' then
+            raise exception 'Payment cannot be marked failed.';
+        end if;
+    else
+        -- payment.refunded
+        if v_payment.status in ('PENDING', 'FAILED') then
+            raise exception 'Payment cannot be refunded.';
+        end if;
+        if v_provider_id <> '' then
+            update public.payments p
+               set provider_payment_id = v_provider_id
+             where p.id = v_payment.id
+               and p.provider_payment_id = '';
+        end if;
+        perform 1 from public.finalize_payment_refund(v_payment.id, v_refund_id, 'webhook');
+    end if;
+
+    select p.status into v_payment.status from public.payments p where p.id = v_payment.id;
+    select o.status into v_order_status from public.orders o where o.id = v_payment.order_id;
+    return query select v_payment.id, v_payment.status, v_payment.order_id, v_order_status;
+end;
+$$;
+
+grant execute on function public.submit_payment(text, text, text, text, text) to anon, authenticated;
+grant execute on function public.get_order_payment(text, text) to anon, authenticated;
+grant execute on function public.verify_payment(text, uuid, text) to anon, authenticated;
+grant execute on function public.fail_payment(text, uuid, text) to anon, authenticated;
+grant execute on function public.start_refund(text, uuid) to anon, authenticated;
+grant execute on function public.fail_refund(text, uuid, text) to anon, authenticated;
+grant execute on function public.complete_refund(text, uuid, text) to anon, authenticated;
+grant execute on function public.refund_payment(text, uuid, text) to anon, authenticated;
+revoke all on function public.apply_payment_webhook(text, text, uuid, text, numeric, text, text, text) from public, anon, authenticated;
+grant execute on function public.apply_payment_webhook(text, text, uuid, text, numeric, text, text, text) to service_role;
+
 -- 22. Push webhook --------------------------------------------------------
 --
 -- Each new notification row is sent to the send-push Edge Function. That
@@ -5480,3 +6561,154 @@ begin
     end if;
 end;
 $$;
+
+-- 23. Email webhook -------------------------------------------------------
+--
+-- Each new notification row is also sent to the send-email Edge Function.
+-- That function looks up the user's optional email and calls the email API.
+-- The secret stays in Supabase Vault as `send_email_service_key`; it falls
+-- back to `send_push_service_key` when both functions share one key. If the
+-- secret or the email API is missing, mail is skipped and nothing fails.
+
+create or replace function public.notify_email_webhook()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_service_key text;
+begin
+    begin
+        select s.decrypted_secret
+          into v_service_key
+          from vault.decrypted_secrets s
+         where s.name = 'send_email_service_key'
+         limit 1;
+    exception when others then
+        v_service_key := null;
+    end;
+    if v_service_key is null or v_service_key = '' then
+        begin
+            select s.decrypted_secret
+              into v_service_key
+              from vault.decrypted_secrets s
+             where s.name = 'send_push_service_key'
+             limit 1;
+        exception when others then
+            v_service_key := null;
+        end;
+    end if;
+    if v_service_key is null or v_service_key = '' then
+        return new;
+    end if;
+    perform net.http_post(
+        'https://iikqpwbshgseoyrjeogb.supabase.co/functions/v1/send-email',
+        jsonb_build_object(
+            'type', 'INSERT',
+            'table', 'notifications',
+            'schema', 'public',
+            'record', to_jsonb(new)
+        ),
+        '{}'::jsonb,
+        jsonb_build_object(
+            'Content-Type', 'application/json',
+            'Authorization', 'Bearer ' || v_service_key
+        ),
+        5000
+    );
+    return new;
+end;
+$$;
+
+revoke all on function public.notify_email_webhook() from public, anon, authenticated;
+
+do $$
+begin
+    if exists (
+        select 1
+          from pg_proc p
+          join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname = 'net'
+           and p.proname = 'http_post'
+    ) then
+        drop trigger if exists notifications_email_webhook on public.notifications;
+        create trigger notifications_email_webhook
+            after insert on public.notifications
+            for each row
+            execute function public.notify_email_webhook();
+    end if;
+end;
+$$;
+
+-- 24. Admin analytics -----------------------------------------------------
+--
+-- One row of live business numbers for the admin dashboard. Only an ACTIVE
+-- ADMIN can call it. It reads the same tables the app writes, so the numbers
+-- always match the order list, payment list and stock shown on screen.
+
+drop function if exists public.admin_analytics(text);
+create or replace function public.admin_analytics(p_admin_id text)
+returns table (
+    total_users bigint,
+    total_customers bigint,
+    total_admins bigint,
+    new_users_30d bigint,
+    total_orders bigint,
+    open_orders bigint,
+    completed_orders bigint,
+    refunded_orders bigint,
+    orders_30d bigint,
+    order_value_total numeric,
+    paid_revenue numeric,
+    refunded_amount numeric,
+    pending_payments bigint,
+    failed_payments bigint,
+    low_stock_products bigint,
+    out_of_stock_products bigint,
+    generated_at bigint
+)
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+    v_since bigint := v_now - 30::bigint * 86400000;
+begin
+    perform public.assert_admin(p_admin_id);
+
+    return query
+    select
+        (select count(*) from public.users),
+        (select count(*) from public.users u where u.role = 'CUSTOMER'),
+        (select count(*) from public.users u where u.role = 'ADMIN'),
+        (select count(*) from public.users u where u.created_at >= v_since),
+        (select count(*) from public.orders),
+        (select count(*) from public.orders o
+          where o.status not in ('COMPLETED', 'REFUNDED')),
+        (select count(*) from public.orders o where o.status = 'COMPLETED'),
+        (select count(*) from public.orders o where o.status = 'REFUNDED'),
+        (select count(*) from public.orders o where o.ordered_at >= v_since),
+        (select coalesce(sum(o.total), 0) from public.orders o
+          where o.status <> 'REFUNDED'),
+        (select coalesce(sum(p.amount), 0) from public.payments p
+          where p.status = 'PAID'),
+        (select coalesce(sum(p.amount), 0) from public.payments p
+          where p.status = 'REFUNDED'),
+        (select count(*) from public.payments p
+          where p.status in ('PENDING', 'REFUND_PENDING')),
+        (select count(*) from public.payments p where p.status = 'FAILED'),
+        (select count(*) from public.products pr
+           left join public.inventory i on i.product_id = pr.id
+          where pr.is_active
+            and coalesce(i.stock_quantity, 0) between 1 and 5),
+        (select count(*) from public.products pr
+           left join public.inventory i on i.product_id = pr.id
+          where pr.is_active and coalesce(i.stock_quantity, 0) = 0),
+        v_now;
+end;
+$$;
+
+grant execute on function public.admin_analytics(text) to anon, authenticated;

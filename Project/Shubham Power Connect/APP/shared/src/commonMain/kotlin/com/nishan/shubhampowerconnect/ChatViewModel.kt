@@ -124,8 +124,14 @@ data class ChatRoomUiState(
 class ChatRoomViewModel(
     private val uid: String,
     private val conversationId: String,
+    private val draftStorage: DraftStorage? = null,
 ) : ViewModel() {
-    private val _uiState = MutableStateFlow(ChatRoomUiState())
+    private val draftKey = "chat_input_${uid}_$conversationId"
+    private val _uiState = MutableStateFlow(
+        ChatRoomUiState(
+            input = draftStorage?.let { DraftStore.loadText(it, draftKey) }.orEmpty()
+        )
+    )
     val uiState: StateFlow<ChatRoomUiState> = _uiState.asStateFlow()
     private var pollJob: Job? = null
 
@@ -168,6 +174,7 @@ class ChatRoomViewModel(
 
     fun onInputChange(value: String) {
         _uiState.update { it.copy(input = value) }
+        draftStorage?.let { DraftStore.saveText(it, draftKey, value) }
     }
 
     fun retry() = startPolling()
@@ -184,6 +191,7 @@ class ChatRoomViewModel(
         viewModelScope.launch {
             if (ChatRepository.sendMessage(uid, conversationId, text).isSuccess) {
                 _uiState.update { it.copy(input = "") }
+                draftStorage?.let { DraftStore.clear(it, draftKey) }
             }
         }
     }

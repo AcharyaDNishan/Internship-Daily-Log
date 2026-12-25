@@ -9,6 +9,9 @@ begin
     if not exists (select 1 from pg_roles where rolname = 'authenticated') then
         create role authenticated nologin;
     end if;
+    if not exists (select 1 from pg_roles where rolname = 'service_role') then
+        create role service_role nologin;
+    end if;
 end
 $$;
 
@@ -27,6 +30,11 @@ create table if not exists storage.objects (
 );
 
 alter table storage.objects enable row level security;
+
+-- Supabase grants clients access to the storage schema and lets the policies
+-- on storage.objects decide each read and write.
+grant usage on schema storage to anon, authenticated;
+grant all on table storage.objects to anon, authenticated;
 
 -- Supabase Realtime broadcast entry point used by the schema triggers.
 create schema if not exists realtime;

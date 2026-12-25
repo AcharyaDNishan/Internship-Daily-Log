@@ -41,7 +41,25 @@ class OrderRulesTest {
         assertEquals("On Delivery Route", orderStatusLabel("ON_DELIVERY_ROUTE"))
         assertEquals("Delivered", orderStatusLabel("DELIVERED"))
         assertEquals("Completed", orderStatusLabel("COMPLETED"))
+        assertEquals("Refunded", orderStatusLabel("REFUNDED"))
         assertEquals("SOMETHING_ELSE", orderStatusLabel("SOMETHING_ELSE"))
+    }
+
+    @Test
+    fun paymentStatusLabelsAreReadable() {
+        assertEquals("Pending", paymentStatusLabel("PENDING"))
+        assertEquals("Received", paymentStatusLabel("PAID"))
+        assertEquals("Failed", paymentStatusLabel("FAILED"))
+        assertEquals("Refund in progress", paymentStatusLabel("REFUND_PENDING"))
+        assertEquals("Refunded", paymentStatusLabel("REFUNDED"))
+        assertEquals("Not started", paymentStatusLabel(""))
+    }
+
+    @Test
+    fun paymentKeysAreValidIdempotencyKeys() {
+        val key = "pay_${newOrderIdempotencyKey().removePrefix("ord_")}"
+        assertTrue(key.length in 8..128)
+        assertTrue(key.matches(Regex("^[A-Za-z0-9_-]+$")))
     }
 
     @Test

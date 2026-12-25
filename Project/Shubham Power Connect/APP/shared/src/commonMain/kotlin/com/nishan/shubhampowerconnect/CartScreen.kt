@@ -47,9 +47,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 
-private val Accent = Color(0xFFC62A4E)
-private val ActionPurple = Color(0xFFC62A4E)
-private val DarkText = Color(0xFF111827)
+private val Accent = Color(0xFFD71935)
+private val ActionAccent = Color(0xFFD71935)
+private val DarkText = Color(0xFF212121)
 private val MutedText = Color(0xFF6B7280)
 
 @Composable
@@ -99,7 +99,7 @@ fun CartScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .background(Color.White)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = responsiveSidePadding(AppLayout.MaxListWidth, 16.dp))
         ) {
             Spacer(Modifier.height(16.dp))
             Row(
@@ -110,14 +110,14 @@ fun CartScreen(
                     Text(
                         "My Cart",
                         color = DarkText,
-                        fontSize = 26.sp,
+                        fontSize = 26.sp, lineHeight = 39.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         if (items.isEmpty()) "No items yet"
                         else "${state.itemCount} item(s) · Rs ${formatPrice(state.subtotal)}",
                         color = MutedText,
-                        fontSize = 14.sp
+                        fontSize = 14.sp, lineHeight = 21.sp
                     )
                 }
                 NotificationBell(
@@ -133,7 +133,7 @@ fun CartScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(items, key = { it.productId }) { item ->
                         CartRow(
@@ -149,7 +149,7 @@ fun CartScreen(
                             state = delivery,
                             showValidation = state.showLocationValidation
                         )
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(12.dp))
                         OrderSummary(
                             subtotal = state.subtotal,
                             itemCount = state.itemCount,
@@ -162,7 +162,7 @@ fun CartScreen(
                 Button(
                     onClick = { viewModel.onProceedCheckout(uid) },
                     shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ActionPurple),
+                    colors = ButtonDefaults.buttonColors(containerColor = ActionAccent),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp)
@@ -170,7 +170,7 @@ fun CartScreen(
                     Text(
                         "Proceed to Checkout · Rs ${formatPrice(total)}",
                         color = Color.White,
-                        fontSize = 16.sp,
+                        fontSize = 16.sp, lineHeight = 24.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -189,23 +189,23 @@ fun CartScreen(
                         if (delivery.zone == DeliveryZone.InsideValley) "Deliver inside the valley"
                         else "Deliver outside the valley",
                         color = DarkText,
-                        fontSize = 13.sp,
+                        fontSize = 13.sp, lineHeight = 19.5.sp,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Text(delivery.summary, color = MutedText, fontSize = 13.sp)
-                    Spacer(Modifier.height(6.dp))
+                    Text(delivery.summary, color = MutedText, fontSize = 13.sp, lineHeight = 19.5.sp)
+                    Spacer(Modifier.height(8.dp))
                     Text(
                         if (delivery.zone == DeliveryZone.InsideValley)
                             "Delivery fee: Rs ${formatPrice(delivery.deliveryFee)}"
                         else
                             "Transportation fee: paid to the transport company",
                         color = DarkText,
-                        fontSize = 13.sp
+                        fontSize = 13.sp, lineHeight = 19.5.sp
                     )
-                    Text("Total: Rs ${formatPrice(total)}", color = DarkText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("Total: Rs ${formatPrice(total)}", color = DarkText, fontSize = 13.sp, lineHeight = 19.5.sp, fontWeight = FontWeight.Bold)
                     state.checkoutError?.let { error ->
                         Spacer(Modifier.height(8.dp))
-                        Text(error, color = Color.Red, fontSize = 12.sp)
+                        Text(error, color = Color(0xFFB91C1C), fontSize = 12.sp, lineHeight = 18.sp)
                     }
                 }
             },
@@ -241,20 +241,20 @@ fun CartScreen(
                     Text(
                         "Your order ${order.orderNumber} was received.",
                         color = DarkText,
-                        fontSize = 14.sp
+                        fontSize = 14.sp, lineHeight = 21.sp
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     Text(
                         "Total: Rs ${formatPrice(order.total)}",
                         color = DarkText,
-                        fontSize = 14.sp,
+                        fontSize = 14.sp, lineHeight = 21.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "You can follow its progress from Track Order in your profile.",
                         color = MutedText,
-                        fontSize = 12.sp
+                        fontSize = 12.sp, lineHeight = 18.sp
                     )
                 }
             },
@@ -287,8 +287,8 @@ private fun CartRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, Color(0xFFE5E7EB), RoundedCornerShape(10.dp))
-            .padding(10.dp),
+            .border(1.dp, Color(0xFFE0E0E0), RoundedCornerShape(10.dp))
+            .padding(12.dp),
         verticalAlignment = Alignment.Top
     ) {
         RemoteImage(
@@ -303,19 +303,19 @@ private fun CartRow(
             Text(
                 item.name,
                 color = DarkText,
-                fontSize = 15.sp,
+                fontSize = 15.sp, lineHeight = 22.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             if (item.brandName.isNotBlank()) {
-                Text(item.brandName, color = MutedText, fontSize = 12.sp)
+                Text(item.brandName, color = MutedText, fontSize = 12.sp, lineHeight = 18.sp)
             }
             Spacer(Modifier.height(4.dp))
             Text(
                 "Rs ${formatPrice(item.unitPrice)} each",
                 color = DarkText,
-                fontSize = 13.sp
+                fontSize = 13.sp, lineHeight = 19.5.sp
             )
             Spacer(Modifier.height(8.dp))
             Row(
@@ -333,7 +333,7 @@ private fun CartRow(
                 Text(
                     "Rs ${formatPrice(item.lineTotal)}",
                     color = DarkText,
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -341,11 +341,11 @@ private fun CartRow(
         Text(
             "Remove",
             color = Accent,
-            fontSize = 12.sp,
+            fontSize = 12.sp, lineHeight = 18.sp,
             fontWeight = FontWeight.Medium,
             modifier = Modifier
                 .clickable(onClick = onRemove)
-                .padding(start = 6.dp)
+                .padding(start = 8.dp)
         )
     }
 }
@@ -361,16 +361,16 @@ private fun QuantityStepper(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-            .border(1.dp, Color(0xFFD1D5DB), RoundedCornerShape(20.dp))
-            .padding(horizontal = 4.dp, vertical = 2.dp)
+            .border(1.dp, Color(0xFFE0E0E0), RoundedCornerShape(20.dp))
+            .padding(horizontal = 4.dp, vertical = 4.dp)
     ) {
         StepperButton("−", enabled = canDecrease, onClick = onDecrease)
         Text(
             quantity.toString(),
             color = DarkText,
-            fontSize = 14.sp,
+            fontSize = 14.sp, lineHeight = 21.sp,
             fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 10.dp)
+            modifier = Modifier.padding(horizontal = 12.dp)
         )
         StepperButton("+", enabled = canIncrease, onClick = onIncrease)
     }
@@ -382,14 +382,14 @@ private fun StepperButton(text: String, enabled: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .size(26.dp)
             .clip(CircleShape)
-            .background(if (enabled) Color(0xFFF3F4F6) else Color(0xFFFAFAFA))
+            .background(if (enabled) Color(0xFFF5F5F5) else Color(0xFFF5F5F5))
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text,
-            color = if (enabled) DarkText else Color(0xFFC4C4C4),
-            fontSize = 16.sp,
+            color = if (enabled) DarkText else Color(0xFFE0E0E0),
+            fontSize = 16.sp, lineHeight = 24.sp,
             fontWeight = FontWeight.Bold
         )
     }
@@ -407,23 +407,23 @@ private fun OrderSummary(subtotal: Double, itemCount: Int, delivery: DeliveryLoc
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xFFF9FAFB), RoundedCornerShape(10.dp))
-            .padding(14.dp)
+            .background(Color(0xFFF5F5F5), RoundedCornerShape(10.dp))
+            .padding(16.dp)
     ) {
-        Text("Order Summary", color = DarkText, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(10.dp))
+        Text("Order Summary", color = DarkText, fontSize = 15.sp, lineHeight = 22.5.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
         SummaryLine("Items ($itemCount)", "Rs ${formatPrice(subtotal)}")
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         SummaryLine("Delivery", deliveryLabel)
-        Spacer(Modifier.height(10.dp))
-        HorizontalDivider(color = Color(0xFFE5E7EB))
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider(color = Color(0xFFE0E0E0))
+        Spacer(Modifier.height(12.dp))
         SummaryLine("Total", "Rs ${formatPrice(subtotal + delivery.deliveryFee)}", emphasised = true)
         Spacer(Modifier.height(4.dp))
         Text(
             "All prices include VAT.",
             color = MutedText,
-            fontSize = 11.sp
+            fontSize = 11.sp, lineHeight = 16.5.sp
         )
     }
 }
@@ -438,12 +438,14 @@ private fun SummaryLine(label: String, value: String, emphasised: Boolean = fals
             label,
             color = if (emphasised) DarkText else MutedText,
             fontSize = if (emphasised) 16.sp else 14.sp,
+            lineHeight = if (emphasised) 24.sp else 21.sp,
             fontWeight = if (emphasised) FontWeight.Bold else FontWeight.Normal
         )
         Text(
             value,
             color = DarkText,
             fontSize = if (emphasised) 16.sp else 14.sp,
+            lineHeight = if (emphasised) 24.sp else 21.sp,
             fontWeight = if (emphasised) FontWeight.Bold else FontWeight.Medium
         )
     }
@@ -459,23 +461,23 @@ private fun EmptyCart(onBrowse: () -> Unit, modifier: Modifier = Modifier) {
         Text(
             "Your cart is empty",
             color = DarkText,
-            fontSize = 18.sp,
+            fontSize = 18.sp, lineHeight = 27.sp,
             fontWeight = FontWeight.SemiBold
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
             "Browse products and add what you need.",
             color = MutedText,
-            fontSize = 14.sp
+            fontSize = 14.sp, lineHeight = 21.sp
         )
         Spacer(Modifier.height(16.dp))
         Button(
             onClick = onBrowse,
             shape = RoundedCornerShape(8.dp),
-            colors = ButtonDefaults.buttonColors(containerColor =ActionPurple ),
+            colors = ButtonDefaults.buttonColors(containerColor = ActionAccent),
             modifier = Modifier.height(44.dp)
         ) {
-            Text("Browse products", color = Color.White, fontSize = 15.sp)
+            Text("Browse products", color = Color.White, fontSize = 15.sp, lineHeight = 22.5.sp)
         }
     }
 }

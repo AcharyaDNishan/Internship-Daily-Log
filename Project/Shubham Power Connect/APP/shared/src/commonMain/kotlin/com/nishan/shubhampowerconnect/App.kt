@@ -18,6 +18,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import androidx.savedstate.read
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.ktor3.KtorNetworkFetcherFactory
@@ -127,7 +128,7 @@ fun App(modifier: Modifier = Modifier) {
         }
     }
 
-    MaterialTheme {
+    ShubhamPowerConnectTheme {
         Crossfade(
             targetState = showSplash,
             animationSpec = tween(durationMillis = 700),
@@ -348,7 +349,7 @@ fun App(modifier: Modifier = Modifier) {
                             modifier = screenModifier,
                             uid = userUid,
                             isAdmin = isAdmin,
-                            initialOrderId = backStackEntry.arguments?.getString("orderId").orEmpty(),
+                            initialOrderId = backStackEntry.arguments?.read { getStringOrNull("orderId") }.orEmpty(),
                             back = { navController.popBackStack() }
                         )
                     }
@@ -373,7 +374,7 @@ fun App(modifier: Modifier = Modifier) {
                             modifier = screenModifier,
                             uid = userUid,
                             conversationId = backStackEntry.arguments
-                                ?.getString("conversationId").orEmpty(),
+                                ?.read { getStringOrNull("conversationId") }.orEmpty(),
                             back = { navController.popBackStack() }
                         )
                     }
@@ -381,7 +382,7 @@ fun App(modifier: Modifier = Modifier) {
                         route = "deal/{dealId}",
                         arguments = listOf(navArgument("dealId") { type = NavType.StringType })
                     ) { backStackEntry ->
-                        val dealId = backStackEntry.arguments?.getString("dealId").orEmpty()
+                        val dealId = backStackEntry.arguments?.read { getStringOrNull("dealId") }.orEmpty()
                         DealScreen(
                             dealId = dealId,
                             modifier = screenModifier,
@@ -397,7 +398,7 @@ fun App(modifier: Modifier = Modifier) {
                         route = "productdet/{productId}",
                         arguments = listOf(navArgument("productId") { type = NavType.StringType })
                     ) { backStackEntry ->
-                        val productId = backStackEntry.arguments?.getString("productId").orEmpty()
+                        val productId = backStackEntry.arguments?.read { getStringOrNull("productId") }.orEmpty()
                         ProductDetailScreen(
                             modifier = screenModifier,
                             productId = productId,
@@ -426,6 +427,18 @@ fun App(modifier: Modifier = Modifier) {
                                 messages = { navController.navigate("chat") },
                                 paymentqr = { navController.navigate("paymentqr") },
                                 deliverysettings = { navController.navigate("deliverysettings") },
+                                analytics = { navController.navigate("analytics") },
+                            )
+                        } else {
+                            AdminAccessDenied(onBack = { navController.popBackStack() })
+                        }
+                    }
+                    composable("analytics") {
+                        if (isAdmin) {
+                            AdminAnalyticsScreen(
+                                modifier = screenModifier,
+                                adminUid = userUid,
+                                back = { navController.popBackStack() }
                             )
                         } else {
                             AdminAccessDenied(onBack = { navController.popBackStack() })

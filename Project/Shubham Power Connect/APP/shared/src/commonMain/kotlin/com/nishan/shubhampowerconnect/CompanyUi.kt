@@ -56,6 +56,7 @@ fun CompanyMembersDialog(
     companyName: String,
     onDismiss: () -> Unit
 ) {
+    val dialer = rememberPhoneDialer()
     var members by remember(companyName) { mutableStateOf<List<CompanyMember>>(emptyList()) }
     var isLoading by remember(companyName) { mutableStateOf(true) }
     var errorMessage by remember(companyName) { mutableStateOf<String?>(null) }
@@ -79,60 +80,50 @@ fun CompanyMembersDialog(
         ) {
             Text(
                 text = companyName,
-                fontSize = 20.sp,
+                fontSize = 20.sp, lineHeight = 30.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color(0xFF111827)
+                color = Color(0xFF212121)
             )
             Spacer(Modifier.height(4.dp))
             Text(
                 text = "People representing this company",
-                fontSize = 12.sp,
-                color = Color.Gray
+                fontSize = 12.sp, lineHeight = 18.sp,
+                color = Color(0xFF6B7280)
             )
             Spacer(Modifier.height(12.dp))
             when {
-                isLoading -> Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(80.dp)
-                ) {
-                    CircularProgressIndicator(
-                        color = Color(0xFF93051B),
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
+                isLoading -> ListSkeleton(rows = 2, contentPadding = 0.dp)
 
                 errorMessage != null -> Text(
                     text = errorMessage.orEmpty(),
-                    fontSize = 13.sp,
-                    color = Color(0xFF93051B)
+                    fontSize = 13.sp, lineHeight = 19.5.sp,
+                    color = Color(0xFFD71935)
                 )
 
                 members.isEmpty() -> Text(
                     text = "No one is registered under this company yet.",
-                    fontSize = 13.sp,
-                    color = Color.Gray
+                    fontSize = 13.sp, lineHeight = 19.5.sp,
+                    color = Color(0xFF6B7280)
                 )
 
                 else -> LazyColumn(
                     modifier = Modifier.heightIn(max = 320.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(members) { member ->
                         Column {
                             Text(
                                 text = member.representativeName
                                     .takeIf { it.isNotBlank() } ?: "Representative",
-                                fontSize = 15.sp,
+                                fontSize = 15.sp, lineHeight = 22.5.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = Color(0xFF111827)
+                                color = Color(0xFF212121)
                             )
                             Text(
                                 text = member.phoneNumber,
-                                fontSize = 13.sp,
-                                color = Color(0xFF93051B)
+                                fontSize = 13.sp, lineHeight = 19.5.sp,
+                                color = Color(0xFFD71935),
+                                modifier = Modifier.clickable { dialer(member.phoneNumber) }
                             )
                         }
                     }
@@ -141,9 +132,9 @@ fun CompanyMembersDialog(
             Spacer(Modifier.height(16.dp))
             Text(
                 text = "Close",
-                fontSize = 15.sp,
+                fontSize = 15.sp, lineHeight = 22.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color(0xFF93051B),
+                color = Color(0xFFD71935),
                 modifier = Modifier
                     .align(Alignment.End)
                     .clickable(onClick = onDismiss)
@@ -164,6 +155,7 @@ fun CompanyBlacklistedScreen(
     reason: String = "",
     onLogout: () -> Unit = {}
 ) {
+    val dialer = rememberPhoneDialer()
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -177,22 +169,22 @@ fun CompanyBlacklistedScreen(
                 )
             )
             .safeDrawingPadding()
-            .padding(24.dp),
+            .padding(horizontal = responsiveSidePadding(AppLayout.MaxListWidth, 24.dp), vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Text(
             text = "Account Blacklisted",
-            fontSize = 28.sp,
+            fontSize = 28.sp, lineHeight = 42.sp,
             fontWeight = FontWeight.Bold,
             color = Color.White,
             textAlign = TextAlign.Center
         )
         if (companyName.isNotBlank()) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             Text(
                 text = companyName,
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White,
                 textAlign = TextAlign.Center
@@ -201,40 +193,50 @@ fun CompanyBlacklistedScreen(
         Spacer(Modifier.height(16.dp))
         Text(
             text = reason.ifBlank { "This company has been blacklisted." },
-            fontSize = 15.sp,
+            fontSize = 15.sp, lineHeight = 22.5.sp,
             color = Color.White,
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(24.dp))
         Text(
             text = "Orders are blocked until this is resolved.\nContact Shubham Power.",
-            fontSize = 13.sp,
+            fontSize = 13.sp, lineHeight = 19.5.sp,
             color = Color.White,
             textAlign = TextAlign.Center
         )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "9851143617   9761611492",
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = Color.White,
-            textAlign = TextAlign.Center
-        )
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(8.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            listOf("9851143617", "9761611492").forEach { number ->
+                Text(
+                    text = number,
+                    fontSize = 14.sp, lineHeight = 21.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    modifier = Modifier.clickable { dialer(number) }
+                )
+            }
+            InfoTooltip("Tap a number to call Shubham Power.")
+        }
+        Spacer(Modifier.height(32.dp))
         Button(
             onClick = onLogout,
             shape = RoundedCornerShape(0.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF93051B)),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color.White,
+                contentColor = Color(0xFFD71935),
+            ),
             modifier = Modifier
                 .width(150.dp)
                 .height(50.dp)
-                .border(width = 2.dp, color = Color.White, shape = RoundedCornerShape(0.dp))
         ) {
             Text(
                 text = "Logout",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White
+                color = Color(0xFFD71935)
             )
         }
     }
@@ -274,12 +276,7 @@ fun CompanyBlacklistGate(
             onLogout = onLogout,
         )
 
-        isLoading -> Box(
-            modifier = modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            CircularProgressIndicator(color = Color(0xFF93051B))
-        }
+        isLoading -> ListSkeleton(rows = 4, modifier = modifier, contentPadding = AppSpacing.L)
 
         else -> content()
     }
@@ -312,14 +309,18 @@ fun ViewCompanies(
         isLoading = false
     }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = responsiveSidePadding(AppLayout.MaxListWidth))
+    ) {
         Spacer(Modifier.size(10.dp))
         Row() {
             Text(
                 text = "All Companies",
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 30.sp,
-                modifier = Modifier.padding(5.dp)
+                fontSize = 30.sp, lineHeight = 45.sp,
+                modifier = Modifier.padding(8.dp)
             )
             Box(
                 contentAlignment = Alignment.CenterEnd,
@@ -327,18 +328,18 @@ fun ViewCompanies(
             ) {
                 Text(
                     text = "Back",
-                    fontSize = 15.sp,
-                    color = Color.Red,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
+                    color = Color(0xFFB91C1C),
                     modifier = Modifier
-                        .padding(top = 10.dp, end = 15.dp)
+                        .padding(top = 12.dp, end = 16.dp)
                         .clickable(onClick = back)
                 )
             }
         }
         Text(
             text = "Tap a company to blacklist it or lift its blacklist.",
-            fontSize = 12.sp,
-            color = Color.Gray,
+            fontSize = 12.sp, lineHeight = 18.sp,
+            color = Color(0xFF6B7280),
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
         )
 
@@ -346,30 +347,23 @@ fun ViewCompanies(
         if (error != null) {
             Text(
                 text = error,
-                color = Color(0xFF93051B),
-                fontSize = 13.sp,
+                color = Color(0xFFD71935),
+                fontSize = 13.sp, lineHeight = 19.5.sp,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
             )
         }
 
         if (isLoading) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(120.dp)
-            ) {
-                CircularProgressIndicator(color = Color(0xFF93051B))
-            }
+            ListSkeleton(rows = 4, contentPadding = AppSpacing.M)
         } else {
-            LazyColumn(Modifier.padding(10.dp)) {
+            LazyColumn(Modifier.padding(12.dp)) {
                 if (companies.isEmpty()) {
                     item {
                         Text(
                             text = "There are no companies yet.",
-                            fontSize = 14.sp,
-                            color = Color.Gray,
-                            modifier = Modifier.padding(10.dp)
+                            fontSize = 14.sp, lineHeight = 21.sp,
+                            color = Color(0xFF6B7280),
+                            modifier = Modifier.padding(12.dp)
                         )
                     }
                 } else {
@@ -386,20 +380,20 @@ fun ViewCompanies(
                                 Column(Modifier.weight(1f)) {
                                     Text(
                                         text = company.companyName,
-                                        fontSize = 16.sp,
+                                        fontSize = 16.sp, lineHeight = 24.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFF111827)
+                                        color = Color(0xFF212121)
                                     )
                                     Text(
                                         text = "${company.memberCount} representative(s)",
-                                        fontSize = 12.sp,
-                                        color = Color.Gray
+                                        fontSize = 12.sp, lineHeight = 18.sp,
+                                        color = Color(0xFF6B7280)
                                     )
                                     if (company.isBlacklisted) {
                                         Text(
                                             text = "Reason: ${company.reason}",
-                                            fontSize = 12.sp,
-                                            color = Color(0xFF93051B)
+                                            fontSize = 12.sp, lineHeight = 18.sp,
+                                            color = Color(0xFFD71935)
                                         )
                                     }
                                 }
@@ -409,14 +403,14 @@ fun ViewCompanies(
                                     } else {
                                         "Blacklist"
                                     },
-                                    fontSize = 13.sp,
+                                    fontSize = 13.sp, lineHeight = 19.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (company.isBlacklisted) {
-                                        Color(0xFF1B7A31)
+                                        Color(0xFF2E7D32)
                                     } else {
-                                        Color(0xFF93051B)
+                                        Color(0xFFD71935)
                                     },
-                                    modifier = Modifier.padding(start = 10.dp)
+                                    modifier = Modifier.padding(start = 12.dp)
                                 )
                             }
                         }
@@ -474,13 +468,13 @@ private fun CompanyBlacklistDialog(
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     text = company.companyName,
-                    fontSize = 16.sp,
+                    fontSize = 16.sp, lineHeight = 24.sp,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
                     text = "${company.memberCount} representative(s) will see this reason instead of the home screen.",
-                    fontSize = 12.sp,
-                    color = Color.Gray,
+                    fontSize = 12.sp, lineHeight = 18.sp,
+                    color = Color(0xFF6B7280),
                     modifier = Modifier.padding(top = 4.dp)
                 )
                 Spacer(Modifier.height(12.dp))
@@ -497,7 +491,7 @@ private fun CompanyBlacklistDialog(
                 val error = errorMessage
                 if (error != null) {
                     Spacer(Modifier.height(8.dp))
-                    Text(text = error, fontSize = 12.sp, color = Color(0xFF93051B))
+                    Text(text = error, fontSize = 12.sp, lineHeight = 18.sp, color = Color(0xFFD71935))
                 }
             }
         },

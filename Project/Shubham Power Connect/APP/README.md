@@ -141,6 +141,24 @@ A database dump does not include uploaded Storage file bytes (product,
 profile, banner and invoice images). Back those up separately from the
 Supabase Storage dashboard or a Storage sync job.
 
+### Database performance monitoring
+
+- Supabase Dashboard -> Reports -> Database shows live CPU, memory, disk,
+  connections and slow query charts for the project. Use it to watch load
+  after a release.
+- Supabase Dashboard -> Advisors lists missing indexes, unindexed foreign
+  keys, unused indexes and security warnings. Fix the items that touch the
+  app's main lookups: phone login, catalog reads, open admin orders, chats and
+  the session token hash.
+- For query analysis, enable the `pg_stat_statements` extension once in
+  Dashboard -> Database -> Extensions, then run the read-only queries in
+  `supabase/operations/performance_queries.sql` in the SQL Editor. They list
+  the slowest queries, tables with many sequential scans, unused indexes,
+  long-running queries and the largest tables.
+- The app also has an admin dashboard at Admin Panel -> Analytics. It calls
+  the `admin_analytics` RPC, which checks the admin session in SQL before it
+  reads counts for users, orders, payments and stock.
+
 ### Edge Function configuration (`send-push`)
 
 1. Copy `supabase/functions/.env.example` to `supabase/functions/.env`
@@ -177,6 +195,33 @@ Supabase Storage dashboard or a Storage sync job.
 - iOS app: open `iosApp/` in Xcode and run it.
 
 ## Tests
+
+### Payments, refunds and email
+
+- Payments are stored in `public.payments` and move through a server-side state
+  machine: `PENDING -> PAID -> REFUND_PENDING -> REFUNDED`, and
+  `PENDING -> FAILED -> PAID`. The amount comes from the order total, never the
+  client. A repeated payment request with the same idempotency key returns the
+  same payment row, so a double tap cannot charge or create twice.
+- Customers see the bank QR while an order is `PAYMENT_PENDING`, submit a
+  payment claim, and admins confirm it, mark it failed, or refund it. A refund
+  closes the order as `REFUNDED` and restores reserved stock once when the
+  order has not been delivered.
+- `supabase/functions/payment-webhook` verifies `x-payment-signature`
+  (`HMAC-SHA256` over `<timestamp>.<raw body>`) and rejects timestamps older
+  than 5 minutes. It calls `apply_payment_webhook` with the service key; that
+  SQL function checks the amount and stores each event id once. Set
+  `PAYMENT_WEBHOOK_SECRET` as an Edge Function secret.
+- `supabase/functions/payment-refund` checks the admin session, starts the
+  refund, calls `PAYMENT_PROVIDER_REFUND_URL` when configured, and closes the
+  payment and order. A failed provider call returns the payment to `PAID`.
+- `supabase/functions/send-email` is called by a Database Webhook on new
+  notifications. Users can add an optional email in their profile. Set
+  `EMAIL_API_URL`, `EMAIL_API_KEY` and `EMAIL_FROM`; without them email is
+  skipped and the app keeps working.
+- The schema trigger `notifications_email_webhook` calls `send-email` on new
+  notifications. The vault secrets are `send_push_service_key` and
+  `send_email_service_key`; the trigger skips mail when the secret is missing.
 
 ### Kotlin unit tests
 
@@ -222,6 +267,17 @@ It runs:
   and that a matching customer/admin token works. It also checks that logout
   and password reset revoke access and refresh tokens, and that expired
   refresh tokens cannot start a new access token.
+- `supabase/tests/unicode_test.sql` — checks profile, catalog, product and
+  chat text keeps emoji and accented characters and limits count characters.
+- `supabase/tests/order_idempotency_test.sql` — checks a retried order with
+  the same key returns one order and reserves stock once.
+- `supabase/tests/payment_test.sql` — checks idempotent payment submission,
+  server-side amounts, admin verification, failure and retry, refunds with
+  stock restore, webhook role guard and event idempotency, and email format.
+- `supabase/tests/account_deletion_test.sql` — checks account deletion removes
+  related rows, blocks deleting another account, and protects the last admin.
+- `supabase/tests/storage_security_test.sql` — checks all buckets are private
+  and storage reads/writes follow the owner and admin rules.
 - `supabase/tests/smoke_e2e.sql` — end-to-end database smoke test:
   signup → browse catalog/deal/banner → cart price + delivery quote → order →
   status advance → customer completion → chat. It rolls back all rows.

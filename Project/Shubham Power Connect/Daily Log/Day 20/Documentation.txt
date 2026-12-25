@@ -1,0 +1,47 @@
+Remove gradients
+Remove glassmorphism
+Remove purple-to-blue backgrounds
+One real font
+Consistent line height
+Consistent vertical spacing
+Remove cramped padding
+Skeleton screens
+Prevent layout jumping
+Rich tooltips
+Form error messages
+Confirmation before deletion
+Tap-to-call
+Preview images
+Pagination
+Remove unnecessary fonts/scripts
+Create sitemap.xml
+Rich tooltips
+Canonical tags
+Site favicon
+Tap-to-call number (9761611492)
+Google Search Console
+View source shouldn't be empty
+404 page
+Meta descriptions
+Structured data
+Language attribution
+Missing alt text
+Source maps
+Resolve console errors
+Avoid massive bundles
+Breadcrumbs
+CTA above the fold
+Preview image
+Remove unnecessary fonts/scripts
+Application works when services are down
+Automatic database backups
+Concurrent editing protection
+Immediate user access removal
+Refund processing
+Verified webhooks
+Automatic emails
+Advanced spam protection
+Session expiration
+Database performance monitoring
+Large file upload protection
+Advanced analytics

@@ -190,13 +190,13 @@ class ForgotPasswordViewModel : ViewModel() {
 
     fun onPhoneChange(value: String) {
         _uiState.update {
-            it.copy(phone = value.filter(Char::isDigit).take(10), errorMessage = null)
+            it.copy(phone = value.filter { it in '0'..'9' }.take(10), errorMessage = null)
         }
     }
 
     fun onCodeChange(value: String) {
         _uiState.update {
-            it.copy(code = value.filter(Char::isDigit).take(6), errorMessage = null)
+            it.copy(code = value.filter { it in '0'..'9' }.take(6), errorMessage = null)
         }
     }
 

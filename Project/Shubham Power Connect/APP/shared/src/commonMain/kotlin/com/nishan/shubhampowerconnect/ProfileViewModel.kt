@@ -15,6 +15,12 @@ data class ProfileUiState(
     val errorMessage: String? = null,
     val openChatId: String? = null,
     val openChatList: Boolean = false,
+    val isDeleting: Boolean = false,
+    val deleteError: String? = null,
+    val accountDeleted: Boolean = false,
+    val isSavingEmail: Boolean = false,
+    val emailError: String? = null,
+    val emailSaved: Boolean = false,
 )
 
 /** Loads the signed-in profile and picks the right chat target. */
@@ -64,5 +70,48 @@ class ProfileViewModel(private val uid: String) : ViewModel() {
 
     fun consumeChatTarget() {
         _uiState.update { it.copy(openChatId = null, openChatList = false) }
+    }
+
+    /** Saves the optional contact email. An empty value clears it. */
+    fun saveEmail(email: String) {
+        if (uid.isBlank() || _uiState.value.isSavingEmail) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingEmail = true, emailError = null, emailSaved = false) }
+            when (val result = ProfileRepository.saveEmail(uid, email.trim())) {
+                is AppResult.Success -> {
+                    val saved = email.trim().lowercase()
+                    _uiState.update { state ->
+                        state.copy(
+                            profile = state.profile?.copy(email = saved),
+                            isSavingEmail = false,
+                            emailSaved = true,
+                        )
+                    }
+                }
+                is AppResult.Failure -> _uiState.update {
+                    it.copy(isSavingEmail = false, emailError = result.error.message)
+                }
+            }
+        }
+    }
+
+    fun consumeEmailSaved() {
+        _uiState.update { it.copy(emailSaved = false, emailError = null) }
+    }
+
+    /** Deletes the signed-in account after the user confirms in the dialog. */
+    fun deleteAccount() {
+        if (uid.isBlank() || _uiState.value.isDeleting) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDeleting = true, deleteError = null) }
+            when (val result = ProfileRepository.deleteAccount(uid)) {
+                is AppResult.Success -> _uiState.update {
+                    it.copy(isDeleting = false, accountDeleted = true)
+                }
+                is AppResult.Failure -> _uiState.update {
+                    it.copy(isDeleting = false, deleteError = result.error.message)
+                }
+            }
+        }
     }
 }

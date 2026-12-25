@@ -7,18 +7,21 @@ import io.github.jan.supabase.logging.LogLevel
 import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.realtime.Realtime
 import io.github.jan.supabase.storage.Storage
+import io.ktor.client.plugins.HttpRequestRetry
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.api.createClientPlugin
+import io.ktor.http.HttpMethod
 
-/** Public storage bucket that holds profile pictures. */
+/** Private storage bucket that holds profile pictures. */
 const val PROFILE_PICTURE_BUCKET = "profile_pictures"
 
-/** Public storage bucket that holds product images. */
+/** Private storage bucket that holds product images. */
 const val PRODUCT_IMAGE_BUCKET = "product_images"
 
-/** Public storage bucket that holds the order invoice and bilty images posted by admins. */
+/** Private storage bucket that holds the order invoice and bilty images posted by admins. */
 const val INVOICE_IMAGE_BUCKET = "invoices"
 
-/** Public storage bucket that holds the promotional banner images. */
+/** Private storage bucket that holds the promotional banner images. */
 const val BANNER_IMAGE_BUCKET = "banners"
 
 // URL and publishable key come from the ignored local build config, not source.
@@ -58,6 +61,25 @@ val supabase = createSupabaseClient(
     defaultLogLevel = LogLevel.NONE
     httpConfig {
         install(appSessionHeader)
+        // Never leave a screen spinning forever when the network is slow.
+        install(HttpTimeout) {
+            requestTimeoutMillis = 20_000
+            connectTimeoutMillis = 10_000
+            socketTimeoutMillis = 20_000
+        }
+        // Retry only safe reads. Writes have their own idempotency keys and are
+        // retried by the user or the payment flow, never blindly by the client.
+        install(HttpRequestRetry) {
+            maxRetries = 2
+            retryIf { request, response ->
+                (request.method == HttpMethod.Get || request.method == HttpMethod.Head) &&
+                    (response.status.value == 408 || response.status.value == 429 || response.status.value >= 500)
+            }
+            retryOnExceptionIf { request, _ ->
+                request.method == HttpMethod.Get || request.method == HttpMethod.Head
+            }
+            exponentialDelay()
+        }
     }
     install(Postgrest)
     install(Storage)

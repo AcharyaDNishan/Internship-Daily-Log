@@ -46,6 +46,7 @@ fun PromotionalBannerSlider(
     if (banners.isEmpty()) return
 
     val pagerState = rememberPagerState { banners.size }
+    val wide = isWideWindow()
 
     LaunchedEffect(banners.size) {
         if (banners.size < 2) return@LaunchedEffect
@@ -62,9 +63,9 @@ fun PromotionalBannerSlider(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(165.dp)
+                .height(if (wide) 260.dp else 165.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFFE5E7EB)),
+                .background(Color(0xFFE0E0E0)),
         ) {
             HorizontalPager(
                 state = pagerState,
@@ -78,18 +79,18 @@ fun PromotionalBannerSlider(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 6.dp),
+                    .padding(top = 8.dp),
                 horizontalArrangement = Arrangement.Center,
             ) {
                 banners.forEachIndexed { index, banner ->
                     Box(
                         modifier = Modifier
-                            .padding(horizontal = 3.dp)
+                            .padding(horizontal = 4.dp)
                             .size(if (index == pagerState.currentPage) 8.dp else 6.dp)
                             .clip(CircleShape)
                             .background(
-                                if (index == pagerState.currentPage) Color(0xFFC41036)
-                                else Color(0xFF9CA3AF)
+                                if (index == pagerState.currentPage) Color(0xFFD71935)
+                                else Color(0xFF6B7280)
                             ),
                     )
                 }
@@ -106,8 +107,9 @@ private fun BannerSlide(banner: Banner, onClick: () -> Unit) {
             .clickable(onClick = onClick)
     ) {
         if (banner.imageUrl.isNotBlank()) {
+            val signedUrl = rememberSignedStorageUrl(banner.imageUrl)
             AsyncImage(
-                model = banner.imageUrl,
+                model = signedUrl,
                 contentDescription = banner.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -128,13 +130,13 @@ private fun BannerSlide(banner: Banner, onClick: () -> Unit) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
                 if (banner.title.isNotBlank()) {
                     Text(
                         text = banner.title,
                         color = Color.White,
-                        fontSize = 18.sp,
+                        fontSize = 18.sp, lineHeight = 27.sp,
                         fontWeight = FontWeight.Bold,
                     )
                 }
@@ -142,7 +144,7 @@ private fun BannerSlide(banner: Banner, onClick: () -> Unit) {
                     Text(
                         text = banner.subtitle,
                         color = Color(0xFFFDE68A),
-                        fontSize = 13.sp,
+                        fontSize = 13.sp, lineHeight = 19.5.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }

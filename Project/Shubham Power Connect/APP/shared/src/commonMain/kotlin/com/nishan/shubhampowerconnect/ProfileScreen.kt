@@ -22,10 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -34,6 +31,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,7 +44,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -94,7 +91,16 @@ fun ProfileScreen(
     val isLoading = state.isLoading
     val errorMessage = state.errorMessage
     var showCompanyMembers by remember(uid) { mutableStateOf(false) }
+    var showDeleteDialog by remember(uid) { mutableStateOf(false) }
     val unreadNotifications = NotificationStore.unread
+    val phoneToShow = profile?.phoneNumber?.takeIf { it.isNotBlank() } ?: phoneNumber
+
+    LaunchedEffect(state.accountDeleted) {
+        if (state.accountDeleted) {
+            showDeleteDialog = false
+            logout()
+        }
+    }
 
     LaunchedEffect(state.openChatId, state.openChatList) {
         when {
@@ -127,6 +133,7 @@ fun ProfileScreen(
             Modifier
                 .fillMaxSize()
                 .padding(innerpadding)
+                .padding(horizontal = responsiveSidePadding(AppLayout.MaxProfileWidth))
                 .verticalScroll(rememberScrollState())
         ) {
             Spacer(Modifier.size(30.dp))
@@ -134,9 +141,9 @@ fun ProfileScreen(
                 Text(
                     text = "Profile",
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 30.sp,
+                    fontSize = 30.sp, lineHeight = 45.sp,
                     color=Color.White,
-                    modifier = Modifier.padding(5.dp)
+                    modifier = Modifier.padding(8.dp)
                 )
                 Box(
                     contentAlignment = Alignment.CenterEnd,
@@ -147,9 +154,9 @@ fun ProfileScreen(
                     ) {
                         Text(
                             text = "Logout",
-                            fontSize = 15.sp,
+                            fontSize = 15.sp, lineHeight = 22.5.sp,
                             color = Color.White,
-                            modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                            modifier = Modifier.padding(top = 12.dp, end = 8.dp)
                                 .clickable(onClick = logout)
                         )
                     }
@@ -162,40 +169,22 @@ fun ProfileScreen(
             ) {
                 val photoUrl = profile?.photoUrl.orEmpty()
                 if (photoUrl.isNotBlank()) {
+                    val signedPhotoUrl = rememberSignedStorageUrl(photoUrl)
                     AsyncImage(
-                        model = photoUrl,
+                        model = signedPhotoUrl,
                         contentDescription = "Profile picture",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.size(150.dp)
                             .clip(CircleShape)
-                            .border(
-                                width = 5.dp,
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color(0xFFC41036),
-                                        Color(0xFFC62A4E)
-                                    )
-                                ),
-                                shape = CircleShape
-                            )
+                            .border(width = 5.dp, color = AppColors.OnAccent, shape = CircleShape)
                     )
                 } else {
                     Image(
                         painter = painterResource(Res.drawable.default_pp),
-                        contentDescription = null,
+                        contentDescription = "Profile picture",
                         modifier = Modifier.size(150.dp)
                             .clip(CircleShape)
-                            .border(
-                                width = 5.dp,
-                                brush = Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color(0xFF93051B),
-                                            Color(0xFFC41036),
-                                            Color(0xFFC62A4E)
-                                        )
-                                    ),
-                                shape = CircleShape
-                            )
+                            .border(width = 5.dp, color = AppColors.OnAccent, shape = CircleShape)
                     )
                 }
             }
@@ -204,14 +193,14 @@ fun ProfileScreen(
                 text = profile?.representativeName?.takeIf { it.isNotBlank() } ?: "Name",
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
-                fontSize = 25.sp
+                fontSize = 25.sp, lineHeight = 37.5.sp
             )
-            Spacer(Modifier.size(5.dp))
+            Spacer(Modifier.size(8.dp))
             Text(
-                text = profile?.phoneNumber?.takeIf { it.isNotBlank() } ?: phoneNumber,
+                text = phoneToShow,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
-                fontSize = 15.sp
+                fontSize = 15.sp, lineHeight = 22.5.sp
             )
             Spacer(Modifier.size(5.dp))
             // Tapping the company name lists everyone registered under it.
@@ -228,8 +217,8 @@ fun ProfileScreen(
                             Modifier
                         }
                     ),
-                fontSize = 15.sp,
-                color = if (companyName.isNotBlank()) Color(0xFF93051B) else Color.Unspecified,
+                fontSize = 15.sp, lineHeight = 22.5.sp,
+                color = if (companyName.isNotBlank()) Color(0xFFD71935) else Color.Unspecified,
                 textDecoration = if (companyName.isNotBlank()) TextDecoration.Underline else null,
             )
             Spacer(Modifier.size(5.dp))
@@ -237,12 +226,12 @@ fun ProfileScreen(
                 text = profile?.vatNumber?.takeIf { it.isNotBlank() } ?: "VAT No.",
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
-                fontSize = 15.sp
+                fontSize = 15.sp, lineHeight = 22.5.sp
             )
             if (isLoading) {
                 Spacer(Modifier.size(8.dp))
                 CircularProgressIndicator(
-                    color = Color(0xFF93051B),
+                    color = Color(0xFFD71935),
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(22.dp)
                 )
@@ -252,8 +241,8 @@ fun ProfileScreen(
                 Spacer(Modifier.size(8.dp))
                 Text(
                     text = error,
-                    color = Color.Red,
-                    fontSize = 12.sp,
+                    color = Color(0xFFB91C1C),
+                    fontSize = 12.sp, lineHeight = 18.sp,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -261,16 +250,16 @@ fun ProfileScreen(
             Text(
                 text = "Settings",
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 25.sp
+                fontSize = 25.sp, lineHeight = 37.5.sp
             )
             Spacer(Modifier.size(10.dp))
             Column(
                 Modifier
                     .background(
-                        Color(0xFF000000)
+                        Color(0xFFF5F5F5)
                     )
-                    .padding(5.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 run {
                     Box(
@@ -278,7 +267,7 @@ fun ProfileScreen(
                             .background(
                                 Color(0xFFFFFFFF)
                             )
-                            .padding(10.dp)
+                            .padding(12.dp)
                             .fillMaxWidth()
                             .height(50.dp)
                             .clickable(onClick = proedit),
@@ -292,7 +281,7 @@ fun ProfileScreen(
                                 modifier = Modifier.size(25.dp)
                             )
                             Spacer(Modifier.size(20.dp))
-                            Text("Edit Profile", fontSize = 20.sp)
+                            Text("Edit Profile", fontSize = 20.sp, lineHeight = 30.sp)
                         }
                     }
                 }
@@ -302,7 +291,7 @@ fun ProfileScreen(
                             .background(
                                 Color(0xFFFFFFFF)
                             )
-                            .padding(10.dp)
+                            .padding(12.dp)
                             .fillMaxWidth()
                             .height(50.dp)
                             .clickable(onClick = orderhistory),
@@ -316,7 +305,7 @@ fun ProfileScreen(
                                 modifier = Modifier.size(25.dp)
                             )
                             Spacer(Modifier.size(20.dp))
-                            Text("Order History", fontSize = 20.sp)
+                            Text("Order History", fontSize = 20.sp, lineHeight = 30.sp)
                         }
                     }
                 }
@@ -326,7 +315,7 @@ fun ProfileScreen(
                             .background(
                                 Color(0xFFFFFFFF)
                             )
-                            .padding(10.dp)
+                            .padding(12.dp)
                             .fillMaxWidth()
                             .height(50.dp)
                             .clickable(onClick=trackorder),
@@ -342,7 +331,7 @@ fun ProfileScreen(
                             Spacer(Modifier.size(20.dp))
                             Text(
                                 if (isAdmin) "Order Management" else "Track Your Order",
-                                fontSize = 20.sp
+                                fontSize = 20.sp, lineHeight = 30.sp
                             )
                         }
                     }
@@ -354,7 +343,7 @@ fun ProfileScreen(
                                 .background(
                                     Color(0xFFFFFFFF)
                                 )
-                                .padding(10.dp)
+                                .padding(12.dp)
                                 .fillMaxWidth()
                                 .height(50.dp)
                                 .clickable(onClick = chat),
@@ -368,7 +357,7 @@ fun ProfileScreen(
                                     modifier = Modifier.size(25.dp)
                                 )
                                 Spacer(Modifier.size(20.dp))
-                                Text("Message from Customer", fontSize = 20.sp)
+                                Text("Message from Customer", fontSize = 20.sp, lineHeight = 30.sp)
                             }
                         }
                     }
@@ -379,7 +368,7 @@ fun ProfileScreen(
                                 .background(
                                     Color(0xFFFFFFFF)
                                 )
-                                .padding(10.dp)
+                                .padding(12.dp)
                                 .fillMaxWidth()
                                 .height(50.dp)
                                 // Open the customer's own chat. With no chat yet,
@@ -395,7 +384,7 @@ fun ProfileScreen(
                                     modifier = Modifier.size(25.dp)
                                 )
                                 Spacer(Modifier.size(20.dp))
-                                Text("Message Admin", fontSize = 20.sp)
+                                Text("Message Admin", fontSize = 20.sp, lineHeight = 30.sp)
                             }
                         }
                     }
@@ -406,7 +395,7 @@ fun ProfileScreen(
                             .background(
                                 Color(0xFFFFFFFF)
                             )
-                            .padding(10.dp)
+                            .padding(12.dp)
                             .fillMaxWidth()
                             .height(50.dp)
                             .clickable(onClick = termsandcon),
@@ -420,7 +409,7 @@ fun ProfileScreen(
                                 modifier = Modifier.size(25.dp)
                             )
                             Spacer(Modifier.size(20.dp))
-                            Text("Terms and Condition", fontSize = 20.sp)
+                            Text("Terms and Condition", fontSize = 20.sp, lineHeight = 30.sp)
                         }
                     }
                 }
@@ -431,7 +420,7 @@ fun ProfileScreen(
                                 .background(
                                     Color(0xFFFFFFFF)
                                 )
-                                .padding(10.dp)
+                                .padding(12.dp)
                                 .fillMaxWidth()
                                 .height(50.dp)
                                 .clickable(onClick = admin),
@@ -445,15 +434,64 @@ fun ProfileScreen(
                                     modifier = Modifier.size(25.dp)
                                 )
                                 Spacer(Modifier.size(20.dp))
-                                Text("Admin Control", fontSize = 20.sp)
+                                Text("Admin Control", fontSize = 20.sp, lineHeight = 30.sp)
                             }
                         }
 
                     }
                 }
+                run {
+                    Box(
+                        Modifier
+                            .background(
+                                Color(0xFFFFFFFF)
+                            )
+                            .padding(12.dp)
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .clickable(enabled = !state.isDeleting) { showDeleteDialog = true },
+                        Alignment.Center
+                    )
+                    {
+                        Text(
+                            if (state.isDeleting) "Deleting account…" else "Delete Account",
+                            fontSize = 20.sp, lineHeight = 30.sp,
+                            color = Color(0xFFD71935)
+                        )
+                    }
+                }
             }
         }
         }
+    }
+
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!state.isDeleting) showDeleteDialog = false },
+            title = { Text("Delete account?") },
+            text = {
+                Text(
+                    state.deleteError
+                        ?: "This removes your profile, orders, invoices and chats. This cannot be undone."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !state.isDeleting,
+                    onClick = { viewModel.deleteAccount() }
+                ) {
+                    Text("Delete", color = Color(0xFFD71935))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !state.isDeleting,
+                    onClick = { showDeleteDialog = false }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     if (showCompanyMembers) {

@@ -5,3 +5,21 @@ project_id = "iikqpwbshgseoyrjeogb"
 [functions.send-push]
 enabled = true
 verify_jwt = false
+
+# Email notifications are sent by a Database Webhook on public.notifications.
+# The function checks the service key and rate limits itself.
+[functions.send-email]
+enabled = true
+verify_jwt = false
+
+# Signed payment provider webhooks. The function verifies the HMAC signature
+# and rate limits itself, so the gateway must not require a user JWT.
+[functions.payment-webhook]
+enabled = true
+verify_jwt = false
+
+# Admin refund endpoint. It checks the app session token through the database
+# before it calls the payment provider refund API.
+[functions.payment-refund]
+enabled = true
+verify_jwt = false

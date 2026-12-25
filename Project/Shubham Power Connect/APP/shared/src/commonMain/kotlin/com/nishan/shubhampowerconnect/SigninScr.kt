@@ -57,12 +57,12 @@ fun SigninScr(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
-                .padding(horizontal = 40.dp)
+                .padding(horizontal = responsiveSidePadding(AppLayout.MaxFormWidth, 32.dp))
         ) {
             Spacer(Modifier.size(25.dp))
             Text(
                 text = "Sign Up",
-                fontSize = 28.sp,
+                fontSize = 28.sp, lineHeight = 42.sp,
                 fontWeight = FontWeight.Bold
             )
             Spacer(Modifier.size(10.dp))
@@ -74,8 +74,8 @@ fun SigninScr(
                     value = phoneno,
                     onValueChange = viewModel::onPhoneChange,
                     singleLine = true,
-                    textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
-                    cursorBrush = SolidColor(Color(0xFFEC5F5F)),
+                    textStyle = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, color = Color(0xFF212121)),
+                    cursorBrush = SolidColor(Color(0xFFD71935)),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -84,7 +84,7 @@ fun SigninScr(
                             val stroke = 1.5.dp.toPx()
                             val y = size.height - stroke / 2f
                             drawLine(
-                                color = Color.Black,
+                                color = Color(0xFF212121),
                                 start = Offset(0f, y),
                                 end = Offset(size.width, y),
                                 strokeWidth = stroke
@@ -99,8 +99,8 @@ fun SigninScr(
                             if (phoneno.isEmpty()) {
                                 Text(
                                     text = "Phone number",
-                                    fontSize = 14.sp,
-                                    color = Color.Gray
+                                    fontSize = 14.sp, lineHeight = 21.sp,
+                                    color = Color(0xFF6B7280)
                                 )
                             }
                             innerTextField()
@@ -111,8 +111,8 @@ fun SigninScr(
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = errorMessage!!,
-                        color = Color.Red,
-                        fontSize = 12.sp
+                        color = Color(0xFFB91C1C),
+                        fontSize = 12.sp, lineHeight = 18.sp
                     )
                 }
                 Spacer(Modifier.size(16.dp))
@@ -120,7 +120,8 @@ fun SigninScr(
                     "Read Terms and Conditions before creating an Account.",
                     Modifier.clickable(onClick = termsandcon),
                     fontSize=10.sp,
-                    color=Color(0xFF0021FC)
+                    lineHeight=15.sp,
+                    color=Color(0xFFD71935)
                 )
                 Spacer(Modifier.size(16.dp))
                 Button(
@@ -128,7 +129,7 @@ fun SigninScr(
                         val normalized = viewModel.submit()
                         if (normalized != null) onPhoneSubmit(normalized)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF93051B)),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD71935)),
                     shape = RoundedCornerShape(0.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -136,7 +137,7 @@ fun SigninScr(
                 ) {
                     Text(
                         text = "Continue",
-                        fontSize = 16.sp,
+                        fontSize = 16.sp, lineHeight = 24.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White
                     )

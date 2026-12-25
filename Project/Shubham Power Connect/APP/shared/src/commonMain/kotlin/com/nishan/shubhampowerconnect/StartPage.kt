@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,33 +41,35 @@ fun StartPage(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .safeDrawingPadding(),
+                .safeDrawingPadding()
+                .padding(horizontal = AppSpacing.XL),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ){
             Image(
                 painterResource(Res.drawable.logophoto),
-                "Start Company Logo"
+                "Shubham Power Connect logo"
             )
-            Spacer(Modifier.size(20.dp))
+            Spacer(Modifier.size(AppSpacing.XL))
             Text(
                 text = "Shubham Power",
-                fontSize = 35.sp,
+                fontSize = 35.sp, lineHeight = 52.5.sp,
                 fontWeight = FontWeight.Bold,
-                color=Color.White
+                color = Color.White
             )
             Text(
                 text = "Connect",
-                fontSize = 35.sp,
+                fontSize = 35.sp, lineHeight = 52.5.sp,
                 fontWeight = FontWeight.Bold,
-                color=Color.White
+                color = Color.White
             )
-            Spacer(modifier = Modifier.height(35.dp))
+            Spacer(modifier = Modifier.height(AppSpacing.XXL))
             Button(
                 onClick = onFirstButtonClick,
                 shape = RoundedCornerShape(0.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFFC41036)
+                    containerColor = Color(0xFFC41036),
+                    contentColor = Color.White,
                 ),
                 modifier = Modifier
                     .width(150.dp)
@@ -79,17 +82,18 @@ fun StartPage(
             ){
                 Text(
                     text = "Log In",
-                    fontSize = 16.sp,
+                    fontSize = 16.sp, lineHeight = 24.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color=Color.White
+                    color = Color.White
                 )
             }
-            Spacer(modifier = Modifier.height(35.dp))
+            Spacer(Modifier.height(AppSpacing.XXL))
             Button(
                 onClick = onSecondButtonClick,
                 shape = RoundedCornerShape(0.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFFC41036)
+                    containerColor = Color(0xFFC41036),
+                    contentColor = Color.White,
                 ),
                 modifier = Modifier
                     .width(150.dp)
@@ -102,9 +106,9 @@ fun StartPage(
             ){
                 Text(
                     text = "Sign Up",
-                    fontSize = 16.sp,
+                    fontSize = 16.sp, lineHeight = 24.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color=Color.White
+                    color = Color.White
                 )
             }
         }
@@ -114,6 +118,6 @@ fun StartPage(
 
 @Preview(showBackground = true)
 @Composable
-fun startview(modifier: Modifier = Modifier) {
+fun Startview() {
     StartPage(Modifier)
 }

@@ -26,6 +26,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -39,7 +40,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val Maroon = Color(0xFF93051B)
+private val Maroon = Color(0xFFD71935)
 
 /**
  * Time under a chat line, in Nepal time: "14:05" for today, "5 Dec 14:05" for
@@ -93,14 +94,14 @@ fun ChatHomeScreen(
         modifier = modifier
             .fillMaxSize()
             .background(Color.White)
-            .padding(16.dp)
+            .padding(horizontal = responsiveSidePadding(AppLayout.MaxListWidth, 16.dp), vertical = 16.dp)
     ) {
         Row(Modifier.fillMaxWidth()) {
             Text(
                 text = if (isAdmin) "Customer Messages" else "Message an Admin",
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 26.sp,
-                modifier = Modifier.padding(5.dp)
+                fontSize = 26.sp, lineHeight = 39.sp,
+                modifier = Modifier.padding(8.dp)
             )
             Box(
                 contentAlignment = Alignment.CenterEnd,
@@ -108,10 +109,10 @@ fun ChatHomeScreen(
             ) {
                 Text(
                     text = "Back",
-                    fontSize = 15.sp,
-                    color = Color.Red,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
+                    color = Color(0xFFB91C1C),
                     modifier = Modifier
-                        .padding(top = 10.dp, end = 5.dp)
+                        .padding(top = 12.dp, end = 8.dp)
                         .clickable(onClick = back)
                 )
             }
@@ -122,35 +123,33 @@ fun ChatHomeScreen(
             } else {
                 "Select an admin to start a chat."
             },
-            fontSize = 14.sp,
-            color = Color.Gray,
-            modifier = Modifier.padding(start = 5.dp, bottom = 12.dp)
+            fontSize = 14.sp, lineHeight = 21.sp,
+            color = Color(0xFF6B7280),
+            modifier = Modifier.padding(start = 8.dp, bottom = 12.dp)
         )
 
         val error = errorMessage
         if (error != null) {
             Text(
                 text = error,
-                color = Color.Red,
-                fontSize = 13.sp,
-                modifier = Modifier.padding(5.dp)
+                color = Color(0xFFB91C1C),
+                fontSize = 13.sp, lineHeight = 19.5.sp,
+                modifier = Modifier.padding(8.dp)
             )
             Text(
                 text = "Retry",
                 color = Maroon,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp,
+                fontSize = 14.sp, lineHeight = 21.sp,
                 modifier = Modifier
-                    .padding(5.dp)
+                    .padding(8.dp)
                     .clickable { viewModel.reload() }
             )
             Spacer(Modifier.height(8.dp))
         }
 
         if (isLoading) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Maroon)
-            }
+            ListSkeleton(rows = 5, contentPadding = 0.dp)
         } else if (error == null && items.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
@@ -159,8 +158,8 @@ fun ChatHomeScreen(
                     } else {
                         "No admin can be messaged yet."
                     },
-                    fontSize = 14.sp,
-                    color = Color.Gray
+                    fontSize = 14.sp, lineHeight = 21.sp,
+                    color = Color(0xFF6B7280)
                 )
             }
         } else if (error == null) {
@@ -175,7 +174,7 @@ fun ChatHomeScreen(
                             .clickable(enabled = busyId == null) {
                                 viewModel.openItem(item)
                             },
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFF7F2F3))
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFF5F5F5))
                     ) {
                         Row(
                             modifier = Modifier
@@ -188,13 +187,13 @@ fun ChatHomeScreen(
                                 Text(
                                     text = item.title,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp
+                                    fontSize = 16.sp, lineHeight = 24.sp
                                 )
-                                Spacer(Modifier.height(2.dp))
+                                Spacer(Modifier.height(4.dp))
                                 Text(
                                     text = item.subtitle,
-                                    fontSize = 13.sp,
-                                    color = Color.Gray,
+                                    fontSize = 13.sp, lineHeight = 19.5.sp,
+                                    color = Color(0xFF6B7280),
                                     maxLines = 1
                                 )
                             }
@@ -209,13 +208,13 @@ fun ChatHomeScreen(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .background(Maroon, CircleShape)
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
                                 ) {
                                     Text(
                                         text = if (item.unread > 99) "99+" else item.unread.toString(),
                                         color = Color.White,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp
+                                        fontSize = 12.sp, lineHeight = 18.sp
                                     )
                                 }
                             } else {
@@ -223,7 +222,7 @@ fun ChatHomeScreen(
                                     text = if (isAdmin) "Open" else "Chat",
                                     color = Maroon,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = 14.sp
+                                    fontSize = 14.sp, lineHeight = 21.sp
                                 )
                             }
                         }
@@ -259,8 +258,11 @@ fun ChatScreen(
     conversationId: String = "",
     back: () -> Unit = {},
 ) {
+    val draftStorage = rememberDraftStorage()
     val viewModel: ChatRoomViewModel =
-        viewModel(key = "chatroom-$uid-$conversationId") { ChatRoomViewModel(uid, conversationId) }
+        viewModel(key = "chatroom-$uid-$conversationId") {
+            ChatRoomViewModel(uid, conversationId, draftStorage)
+        }
     val state by viewModel.uiState.collectAsState()
     val messages = state.messages
     val errorMessage = state.errorMessage
@@ -284,6 +286,7 @@ fun ChatScreen(
             .fillMaxSize()
             .background(Color.White)
             .imePadding()
+            .padding(horizontal = responsiveSidePadding(AppLayout.MaxListWidth))
     ) {
         Row(
             modifier = Modifier
@@ -293,15 +296,15 @@ fun ChatScreen(
         ) {
             Text(
                 text = "< Back",
-                color = Color.Red,
-                fontSize = 15.sp,
+                color = Color(0xFFB91C1C),
+                fontSize = 15.sp, lineHeight = 22.5.sp,
                 modifier = Modifier.clickable(onClick = back)
             )
             Spacer(Modifier.width(16.dp))
             Text(
                 text = partnerName,
                 fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
+                fontSize = 20.sp, lineHeight = 30.sp,
                 maxLines = 1
             )
         }
@@ -311,8 +314,8 @@ fun ChatScreen(
         if (error != null && messages.isNotEmpty()) {
             Text(
                 text = error,
-                color = Color.Red,
-                fontSize = 13.sp,
+                color = Color(0xFFB91C1C),
+                fontSize = 13.sp, lineHeight = 19.5.sp,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
         }
@@ -340,8 +343,8 @@ fun ChatScreen(
             ) {
                 Text(
                     text = error,
-                    color = Color.Red,
-                    fontSize = 14.sp,
+                    color = Color(0xFFB91C1C),
+                    fontSize = 14.sp, lineHeight = 21.sp,
                     textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(8.dp))
@@ -349,7 +352,7 @@ fun ChatScreen(
                     text = "Retry",
                     color = Maroon,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
+                    fontSize = 14.sp, lineHeight = 21.sp,
                     modifier = Modifier                    .clickable { viewModel.retry() }
                 )
             }
@@ -386,8 +389,8 @@ fun ChatScreen(
                 item {
                     Text(
                         text = "No messages yet. Say hello.",
-                        fontSize = 14.sp,
-                        color = Color.Gray,
+                        fontSize = 14.sp, lineHeight = 21.sp,
+                        color = Color(0xFF6B7280),
                         modifier = Modifier.padding(vertical = 16.dp)
                     )
                 }
@@ -402,22 +405,22 @@ fun ChatScreen(
                         Box(
                             modifier = Modifier
                                 .background(
-                                    color = if (isMine) Maroon else Color(0xFFF0E4E7),
+                                    color = if (isMine) Maroon else Color(0xFFF5F5F5),
                                     shape = RoundedCornerShape(12.dp)
                                 )
                                 .padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Text(
                                 text = message.body,
-                                color = if (isMine) Color.White else Color(0xFF2A0A10),
-                                fontSize = 15.sp
+                                color = if (isMine) Color.White else Color(0xFF212121),
+                                fontSize = 15.sp, lineHeight = 22.5.sp
                             )
                         }
                         Text(
                             text = chatTimeLabel(message.createdAt) + readSuffix(isMine, message.readAt),
-                            fontSize = 11.sp,
-                            color = Color.Gray,
-                            modifier = Modifier.padding(top = 2.dp, start = 4.dp, end = 4.dp)
+                            fontSize = 11.sp, lineHeight = 16.5.sp,
+                            color = Color(0xFF6B7280),
+                            modifier = Modifier.padding(top = 4.dp, start = 4.dp, end = 4.dp)
                         )
                     }
                 }

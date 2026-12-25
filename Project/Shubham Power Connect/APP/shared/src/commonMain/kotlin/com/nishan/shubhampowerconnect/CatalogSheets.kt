@@ -104,7 +104,10 @@ suspend fun importCatalogSheet(
         ?: return AppResult.Failure(
             AppError(AppErrorKind.UNKNOWN, "Spreadsheet import is not available on this device.")
         )
-    val decoded = appResultOf("Could not read that spreadsheet.") { codec.decode(kind, bytes) }
+    val decoded = appResultOf("Could not read that spreadsheet.") {
+        validateSpreadsheetUpload(bytes)
+        codec.decode(kind, bytes)
+    }
     if (decoded is AppResult.Failure) return decoded
     val sheetRows = (decoded as AppResult.Success).value
     var updated = 0

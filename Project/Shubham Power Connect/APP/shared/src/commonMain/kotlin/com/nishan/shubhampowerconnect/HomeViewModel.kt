@@ -9,6 +9,9 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** Number of products loaded for each page of the home grid. */
+const val HOME_PAGE_SIZE = 20
+
 /** Everything the home screen shows, after applying the active filters. */
 data class HomeUiState(
     val products: List<Product> = emptyList(),
@@ -25,6 +28,7 @@ data class HomeUiState(
     val dealsOnly: Boolean = false,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
+    val visibleCount: Int = HOME_PAGE_SIZE,
 ) {
     val brandOptions: List<DropdownOption>
         get() = listOf(DropdownOption("", "Brands")) + brands.map { DropdownOption(it.id, it.name) }
@@ -55,6 +59,12 @@ data class HomeUiState(
                 matchesBrand && matchesCategory && matchesGrade && matchesDeal && matchesSearch
             }
         }
+
+    val pagedProducts: List<Product>
+        get() = visibleProducts.take(visibleCount)
+
+    val hasMore: Boolean
+        get() = visibleProducts.size > visibleCount
 }
 
 /**
@@ -98,7 +108,15 @@ class HomeViewModel : ViewModel() {
     }
 
     fun onSearchChange(value: String) {
-        _uiState.update { it.copy(searching = value) }
+        _uiState.update { it.copy(searching = value, visibleCount = HOME_PAGE_SIZE) }
+    }
+
+    /** Adds the next page of products to the home grid. */
+    fun loadMore() {
+        _uiState.update { state ->
+            if (!state.hasMore) state
+            else state.copy(visibleCount = state.visibleCount + HOME_PAGE_SIZE)
+        }
     }
 
     fun onBrandSelect(option: DropdownOption) {
@@ -114,20 +132,21 @@ class HomeViewModel : ViewModel() {
                 selectedBrandId = brandId,
                 selectedCategoryId = if (keepCategory) state.selectedCategoryId else null,
                 selectedGradeId = if (keepGrade) state.selectedGradeId else null,
+                visibleCount = HOME_PAGE_SIZE,
             )
         }
     }
 
     fun onCategorySelect(option: DropdownOption) {
-        _uiState.update { it.copy(selectedCategoryId = option.id.ifBlank { null }) }
+        _uiState.update { it.copy(selectedCategoryId = option.id.ifBlank { null }, visibleCount = HOME_PAGE_SIZE) }
     }
 
     fun onGradeSelect(option: DropdownOption) {
-        _uiState.update { it.copy(selectedGradeId = option.id.ifBlank { null }) }
+        _uiState.update { it.copy(selectedGradeId = option.id.ifBlank { null }, visibleCount = HOME_PAGE_SIZE) }
     }
 
     fun toggleDealsOnly() {
-        _uiState.update { it.copy(dealsOnly = !it.dealsOnly) }
+        _uiState.update { it.copy(dealsOnly = !it.dealsOnly, visibleCount = HOME_PAGE_SIZE) }
     }
 
     // Stock lives in its own table; patch the loaded products on each change.

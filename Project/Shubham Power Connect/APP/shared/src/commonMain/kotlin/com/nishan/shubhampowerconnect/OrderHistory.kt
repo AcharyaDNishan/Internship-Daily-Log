@@ -27,6 +27,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,8 +44,8 @@ import androidx.compose.ui.window.Dialog
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 
-private val HistoryAccent = Color(0xFF93051B)
-private val HistoryDark = Color(0xFF111827)
+private val HistoryAccent = Color(0xFFD71935)
+private val HistoryDark = Color(0xFF212121)
 private val HistoryMuted = Color(0xFF6B7280)
 
 /**
@@ -67,15 +70,19 @@ fun OrderHistory(
 
     Column(
         modifier
-            .padding(top = 20.dp, start = 10.dp, end = 10.dp)
+            .padding(
+                top = 24.dp,
+                start = responsiveSidePadding(AppLayout.MaxListWidth, 12.dp),
+                end = responsiveSidePadding(AppLayout.MaxListWidth, 12.dp),
+            )
             .fillMaxSize()
     ) {
         Row() {
             Text(
                 text = "Order History",
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 30.sp,
-                modifier = Modifier.padding(5.dp)
+                fontSize = 30.sp, lineHeight = 45.sp,
+                modifier = Modifier.padding(8.dp)
             )
             Box(
                 contentAlignment = Alignment.CenterEnd,
@@ -83,22 +90,22 @@ fun OrderHistory(
             ) {
                 Text(
                     text = "Back",
-                    fontSize = 15.sp,
-                    color = Color.Red,
-                    modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
+                    color = Color(0xFFB91C1C),
+                    modifier = Modifier.padding(top = 12.dp, end = 8.dp)
                         .clickable(onClick = back)
                 )
             }
         }
 
         if (isAdmin) {
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = search,
                 onValueChange = viewModel::onSearchChange,
                 singleLine = true,
                 placeholder = {
-                    Text("Search order, customer or phone", fontSize = 14.sp, color = HistoryMuted)
+                    Text("Search order, customer or phone", fontSize = 14.sp, lineHeight = 21.sp, color = HistoryMuted)
                 },
                 modifier = Modifier.fillMaxWidth()
             )
@@ -110,18 +117,13 @@ fun OrderHistory(
                     "${orders.size} loaded result(s) for \"${search.trim()}\""
                 },
                 color = HistoryMuted,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(start = 4.dp, bottom = 2.dp)
+                fontSize = 12.sp, lineHeight = 18.sp,
+                modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
             )
         }
 
         when {
-            isLoading -> Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.fillMaxSize()
-            ) {
-                CircularProgressIndicator(color = HistoryAccent)
-            }
+            isLoading -> ListSkeleton(rows = 5)
 
             errorMessage != null -> Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -131,8 +133,8 @@ fun OrderHistory(
                 Text(
                     text = errorMessage.orEmpty(),
                     color = HistoryAccent,
-                    fontSize = 15.sp,
-                    modifier = Modifier.padding(horizontal = 20.dp)
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
+                    modifier = Modifier.padding(horizontal = 24.dp)
                 )
                 Spacer(Modifier.height(12.dp))
                 Button(
@@ -144,7 +146,7 @@ fun OrderHistory(
             }
 
             orders.isEmpty() -> Box(
-                Modifier.padding(10.dp).fillMaxWidth()
+                Modifier.padding(12.dp).fillMaxWidth()
             ) {
                 Text(
                     when {
@@ -153,13 +155,13 @@ fun OrderHistory(
                         else -> "No customer orders yet."
                     },
                     color = HistoryMuted,
-                    fontSize = 15.sp
+                    fontSize = 15.sp, lineHeight = 22.5.sp
                 )
             }
 
             else -> LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(top = 10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(top = 12.dp)
             ) {
                 items(orders, key = { it.id }) { order ->
                     OrderHistoryRow(
@@ -208,7 +210,7 @@ internal fun LoadMoreFooter(
             Text(
                 text = errorMessage,
                 color = HistoryAccent,
-                fontSize = 12.sp,
+                fontSize = 12.sp, lineHeight = 18.sp,
                 modifier = Modifier.padding(bottom = 4.dp),
             )
         }
@@ -237,7 +239,7 @@ private fun OrderHistoryRow(
             .fillMaxWidth()
             .background(Color(0xFFF5F5F5), RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
-            .padding(14.dp)
+            .padding(16.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -247,13 +249,13 @@ private fun OrderHistoryRow(
             Text(
                 text = order.orderNumber.ifBlank { "Order" },
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 17.sp,
+                fontSize = 17.sp, lineHeight = 25.5.sp,
                 color = HistoryDark
             )
             Text(
                 text = orderStatusLabel(order.status),
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp,
+                fontSize = 13.sp, lineHeight = 19.5.sp,
                 color = historyStatusColor(order.status)
             )
         }
@@ -271,7 +273,7 @@ private fun OrderHistoryRow(
                         append(order.customerPhone)
                     }
                 },
-                fontSize = 14.sp,
+                fontSize = 14.sp, lineHeight = 21.sp,
                 color = HistoryDark,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -281,8 +283,8 @@ private fun OrderHistoryRow(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = order.summary,
-                fontSize = 14.sp,
-                color = Color.DarkGray,
+                fontSize = 14.sp, lineHeight = 21.sp,
+                color = Color(0xFF212121),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -294,12 +296,12 @@ private fun OrderHistoryRow(
         ) {
             Text(
                 text = formatOrderDate(order.orderedAt),
-                fontSize = 13.sp,
-                color = Color.Gray
+                fontSize = 13.sp, lineHeight = 19.5.sp,
+                color = Color(0xFF6B7280)
             )
             Text(
                 text = "Rs ${formatPrice(order.total)}",
-                fontSize = 14.sp,
+                fontSize = 14.sp, lineHeight = 21.sp,
                 fontWeight = FontWeight.Bold,
                 color = HistoryDark
             )
@@ -310,6 +312,11 @@ private fun OrderHistoryRow(
 @Composable
 private fun OrderHistoryDialog(order: Order, showCustomer: Boolean, onDismiss: () -> Unit) {
     val uriHandler = LocalUriHandler.current
+    val dialer = rememberPhoneDialer()
+    val invoiceUrl = rememberSignedStorageUrl(order.invoiceUrl)
+    val biltyUrl = rememberSignedStorageUrl(order.biltyUrl)
+    var previewUrl by remember { mutableStateOf<String?>(null) }
+    var previewLabel by remember { mutableStateOf("") }
 
     Dialog(onDismissRequest = onDismiss) {
         Column(
@@ -323,58 +330,73 @@ private fun OrderHistoryDialog(order: Order, showCustomer: Boolean, onDismiss: (
             Text(
                 text = order.orderNumber.ifBlank { "Order" },
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 20.sp,
+                fontSize = 20.sp, lineHeight = 30.sp,
                 color = HistoryDark
             )
             if (showCustomer && order.customerName.isNotBlank()) {
-                Spacer(Modifier.height(2.dp))
-                Text(order.customerName, fontSize = 14.sp, color = HistoryDark)
+                Spacer(Modifier.height(4.dp))
+                Text(order.customerName, fontSize = 14.sp, lineHeight = 21.sp, color = HistoryDark)
             }
             if (order.customerPhone.isNotBlank()) {
-                Spacer(Modifier.height(2.dp))
-                Text(order.customerPhone, fontSize = 13.sp, color = HistoryMuted)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = order.customerPhone,
+                    fontSize = 13.sp, lineHeight = 19.5.sp,
+                    color = HistoryAccent,
+                    modifier = Modifier.clickable { dialer(order.customerPhone) },
+                )
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             Text(
                 text = "Status: ${orderStatusLabel(order.status)}",
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 15.sp,
+                fontSize = 15.sp, lineHeight = 22.5.sp,
                 color = historyStatusColor(order.status)
             )
             Spacer(Modifier.height(4.dp))
             Text(
                 text = "${formatOrderDate(order.orderedAt)}  •  Rs ${formatPrice(order.total)}",
-                fontSize = 13.sp,
-                color = Color.Gray
+                fontSize = 13.sp, lineHeight = 19.5.sp,
+                color = Color(0xFF6B7280)
             )
             if (order.summary.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
-                Text(text = order.summary, fontSize = 14.sp, color = HistoryDark)
+                Text(text = order.summary, fontSize = 14.sp, lineHeight = 21.sp, color = HistoryDark)
             }
 
             if (order.status == PAYMENT_PENDING_STATUS) {
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
                 PaymentQrSection()
             }
 
-            Spacer(Modifier.height(14.dp))
-            Text("Invoice", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = HistoryDark)
+            Spacer(Modifier.height(16.dp))
+            Text("Invoice", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.5.sp, color = HistoryDark)
             Spacer(Modifier.height(8.dp))
 
             if (order.invoiceUrl.isBlank()) {
-                Text("The invoice has not been uploaded yet.", fontSize = 14.sp, color = HistoryMuted)
+                Text("The invoice has not been uploaded yet.", fontSize = 14.sp, lineHeight = 21.sp, color = HistoryMuted)
             } else {
                 AsyncImage(
-                    model = order.invoiceUrl,
+                    model = invoiceUrl,
                     contentDescription = "Invoice ${order.orderNumber}",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 320.dp)
+                        .clickable {
+                            previewUrl = invoiceUrl
+                            previewLabel = "Invoice ${order.orderNumber}"
+                        }
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Tap the invoice to preview it.",
+                    fontSize = 12.sp, lineHeight = 18.sp,
+                    color = HistoryMuted,
+                )
+                Spacer(Modifier.height(12.dp))
                 OutlinedButton(
-                    onClick = { uriHandler.openUri(order.invoiceUrl) },
+                    onClick = { uriHandler.openUri(invoiceUrl) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Download Invoice", color = HistoryAccent)
@@ -382,26 +404,36 @@ private fun OrderHistoryDialog(order: Order, showCustomer: Boolean, onDismiss: (
             }
 
             if (order.biltyUrl.isNotBlank()) {
-                Spacer(Modifier.height(14.dp))
-                Text("Bilty", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = HistoryDark)
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(16.dp))
+                Text("Bilty", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.5.sp, color = HistoryDark)
+                Spacer(Modifier.height(4.dp))
                 Text(
                     "Transport company's bill for this delivery.",
-                    fontSize = 12.sp,
+                    fontSize = 12.sp, lineHeight = 18.sp,
                     color = HistoryMuted
                 )
                 Spacer(Modifier.height(8.dp))
                 AsyncImage(
-                    model = order.biltyUrl,
+                    model = biltyUrl,
                     contentDescription = "Bilty ${order.orderNumber}",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 320.dp)
+                        .clickable {
+                            previewUrl = biltyUrl
+                            previewLabel = "Bilty ${order.orderNumber}"
+                        }
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Tap the bilty to preview it.",
+                    fontSize = 12.sp, lineHeight = 18.sp,
+                    color = HistoryMuted,
+                )
+                Spacer(Modifier.height(12.dp))
                 OutlinedButton(
-                    onClick = { uriHandler.openUri(order.biltyUrl) },
+                    onClick = { uriHandler.openUri(biltyUrl) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Download Bilty", color = HistoryAccent)
@@ -418,16 +450,25 @@ private fun OrderHistoryDialog(order: Order, showCustomer: Boolean, onDismiss: (
             }
         }
     }
+
+    previewUrl?.let { url ->
+        ImagePreviewDialog(
+            imageUrl = url,
+            contentDescription = previewLabel,
+            onDismiss = { previewUrl = null },
+        )
+    }
 }
 
 private fun historyStatusColor(status: String): Color = when (status) {
     "COMPLETED" -> Color(0xFF2E7D32)
-    "DELIVERED" -> Color(0xFF1565C0)
-    "ON_DELIVERY_ROUTE" -> Color(0xFF0D47A1)
-    "PACKING" -> Color(0xFFE65100)
+    "DELIVERED" -> Color(0xFFD71935)
+    "ON_DELIVERY_ROUTE" -> Color(0xFFD71935)
+    "PACKING" -> Color(0xFFB45309)
     "PAYMENT_PENDING" -> Color(0xFFB45309)
-    "ORDER_RECEIVED" -> Color(0xFF6A1B9A)
-    else -> Color(0xFF374151)
+    "ORDER_RECEIVED" -> Color(0xFFD71935)
+    "REFUNDED" -> Color(0xFFB91C1C)
+    else -> Color(0xFF6B7280)
 }
 
 private val MONTHS = listOf(

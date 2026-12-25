@@ -1,6 +1,7 @@
 package com.nishan.shubhampowerconnect
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,17 +50,18 @@ fun RemoteImage(
 ) {
     if (url.isBlank()) {
         Box(
-            modifier = modifier.background(Color(0xFFE5E7EB)),
+            modifier = modifier.background(Color(0xFFE0E0E0)),
             contentAlignment = Alignment.Center,
         ) {
-            Text("🖼️", fontSize = 28.sp)
+            Text("🖼️", fontSize = 28.sp, lineHeight = 42.sp)
         }
     } else {
+        val signedUrl = rememberSignedStorageUrl(url)
         AsyncImage(
-            model = url,
+            model = signedUrl,
             contentDescription = contentDescription,
             contentScale = contentScale,
-            modifier = modifier.background(Color(0xFFE5E7EB)),
+            modifier = modifier.background(Color(0xFFE0E0E0)),
         )
     }
 }
@@ -89,9 +91,9 @@ fun QuantityStepper(
         )
         Text(
             text = "$value",
-            fontSize = 13.sp,
+            fontSize = 13.sp, lineHeight = 19.5.sp,
             fontWeight = FontWeight.Bold,
-            color = if (enabled) Color(0xFF111827) else Color(0xFF9CA3AF),
+            color = if (enabled) Color(0xFF212121) else Color(0xFF6B7280),
             textAlign = TextAlign.Center,
             modifier = Modifier.defaultMinSize(minWidth = 22.dp),
         )
@@ -113,15 +115,15 @@ private fun StepperButton(
         modifier = Modifier
             .size(24.dp)
             .clip(CircleShape)
-            .background(if (enabled) Color(0xFFF3F4F6) else Color(0xFFFAFAFA))
+            .background(if (enabled) Color(0xFFF5F5F5) else Color(0xFFF5F5F5))
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            fontSize = 14.sp,
+            fontSize = 14.sp, lineHeight = 21.sp,
             fontWeight = FontWeight.Bold,
-            color = if (enabled) Color(0xFF93051B) else Color(0xFFD1D5DB),
+            color = if (enabled) Color(0xFFD71935) else Color(0xFFE0E0E0),
         )
     }
 }
@@ -142,11 +144,11 @@ fun ProductCard(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        modifier = modifier,
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        modifier = modifier.border(1.dp, Color(0xFFE0E0E0), RoundedCornerShape(12.dp)),
     ) {
         Column {
-            // Image with a translucent glass panel over it for name and price.
+            // Image with a flat caption panel at the bottom.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -162,22 +164,23 @@ fun ProductCard(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
+                        .background(Color(0xFFF5F5F5))
                         .padding(8.dp),
                 ) {
                     Text(
                         text = product.name,
-                        fontSize = 13.sp,
+                        fontSize = 13.sp, lineHeight = 19.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF111827),
+                        color = Color(0xFF212121),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (product.brandName.isNotBlank()) {
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(4.dp))
                         Text(
                             text = product.brandName,
-                            fontSize = 10.sp,
-                            color = Color(0xFF374151),
+                            fontSize = 10.sp, lineHeight = 15.sp,
+                            color = Color(0xFF6B7280),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -190,9 +193,9 @@ fun ProductCard(
                     ) {
                         Text(
                             text = "Rs ${formatPrice(product.price)}",
-                            fontSize = 14.sp,
+                            fontSize = 14.sp, lineHeight = 21.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF93051B),
+                            color = Color(0xFFD71935),
                         )
                         Text(
                             text = if (inStock) {
@@ -200,9 +203,9 @@ fun ProductCard(
                             } else {
                                 "Out of stock"
                             },
-                            fontSize = 10.sp,
+                            fontSize = 10.sp, lineHeight = 15.sp,
                             fontWeight = FontWeight.Medium,
-                            color = if (inStock) Color(0xFF1B5E20) else Color(0xFFC01C28),
+                            color = if (inStock) Color(0xFF2E7D32) else Color(0xFFD71935),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -229,9 +232,9 @@ fun ProductCard(
                         shape = RoundedCornerShape(8.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFC62A4E),
-                            disabledContainerColor = Color(0xFFE5E7EB),
-                            disabledContentColor = Color(0xFF9CA3AF),
+                            containerColor = Color(0xFFD71935),
+                            disabledContainerColor = Color(0xFFE0E0E0),
+                            disabledContentColor = Color(0xFF6B7280),
                         ),
                         modifier = Modifier
                             .height(30.dp)
@@ -239,7 +242,7 @@ fun ProductCard(
                     ) {
                         Text(
                             text = if (inStock) "Add" else "—",
-                            fontSize = 12.sp,
+                            fontSize = 12.sp, lineHeight = 18.sp,
                             fontWeight = FontWeight.Bold,
                         )
                     }
@@ -248,7 +251,7 @@ fun ProductCard(
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = "In cart: $inCart",
-                        fontSize = 10.sp,
+                        fontSize = 10.sp, lineHeight = 15.sp,
                         color = Color(0xFF2E7D32),
                         fontWeight = FontWeight.Medium,
                     )

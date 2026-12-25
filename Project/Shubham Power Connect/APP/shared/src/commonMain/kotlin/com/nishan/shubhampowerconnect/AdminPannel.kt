@@ -47,20 +47,13 @@ fun AdminPannel(
     viewcompany: () -> Unit = {},
     messages: () -> Unit = {},
     paymentqr: () -> Unit = {},
-    deliverysettings: () -> Unit = {}
+    deliverysettings: () -> Unit = {},
+    analytics: () -> Unit = {}
 ){
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF93051B),
-                        Color(0xFFC41036),
-                        Color(0xFFC62A4E)
-                    )
-                )
-            )
+            .background(brush = Brush.verticalGradient(colors = listOf(Color(0xFF93051B), Color(0xFFC41036), Color(0xFFC62A4E))))
             .safeDrawingPadding()
             .verticalScroll(rememberScrollState())
             .padding(vertical = 24.dp),
@@ -69,7 +62,7 @@ fun AdminPannel(
     ){
         Text(
             text = "Admin Pannel",
-            fontSize = 35.sp,
+            fontSize = 35.sp, lineHeight = 52.5.sp,
             fontWeight = FontWeight.Bold,
             color=Color.White
         )
@@ -78,7 +71,7 @@ fun AdminPannel(
             onClick = addbrand,
             shape = RoundedCornerShape(0.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = Color(0xFF93051B)
+                containerColor = Color(0xFFC41036)
             ),
             modifier = Modifier
                 .width(275.dp)
@@ -91,7 +84,7 @@ fun AdminPannel(
         ){
             Text(
                 text = "+ Add Brand",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 color=Color.White
             )
@@ -114,7 +107,7 @@ fun AdminPannel(
         ){
             Text(
                 text = "+ Add Category",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 color=Color.White
             )
@@ -137,7 +130,7 @@ fun AdminPannel(
         ){
             Text(
                 text = "+ Add Grade",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 color=Color.White
             )
@@ -160,7 +153,7 @@ fun AdminPannel(
         ){
             Text(
                 text = "+ Add Product",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 color=Color.White
             )
@@ -183,7 +176,7 @@ fun AdminPannel(
         ){
             Text(
                 text = "Manage Banners",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 color=Color.White
             )
@@ -206,7 +199,7 @@ fun AdminPannel(
         ){
             Text(
                 text = "Manage Deals",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 color=Color.White
             )
@@ -216,7 +209,7 @@ fun AdminPannel(
             onClick = createadmin,
             shape = RoundedCornerShape(0.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = Color(0xFFC62A4E)
+                containerColor = Color(0xFFC41036)
             ),
             modifier = Modifier
                 .width(275.dp)
@@ -229,7 +222,7 @@ fun AdminPannel(
         ){
             Text(
                 text = "+ Add New Admin",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 color=Color.White
             )
@@ -239,7 +232,7 @@ fun AdminPannel(
             onClick = forgetpassword,
             shape = RoundedCornerShape(0.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = Color(0xFFC62A4E)
+                containerColor = Color(0xFFC41036)
             ),
             modifier = Modifier
                 .width(275.dp)
@@ -252,7 +245,7 @@ fun AdminPannel(
         ){
             Text(
                 text = "Forget Password Process",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 color=Color.White
             )
@@ -262,7 +255,7 @@ fun AdminPannel(
             onClick = viewall,
             shape = RoundedCornerShape(0.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = Color(0xFFC62A4E)
+                containerColor = Color(0xFFC41036)
             ),
             modifier = Modifier
                 .width(275.dp)
@@ -275,7 +268,7 @@ fun AdminPannel(
         ){
             Text(
                 text = "View Users and Admins",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 color=Color.White
             )
@@ -285,7 +278,7 @@ fun AdminPannel(
             onClick = viewcompany,
             shape = RoundedCornerShape(0.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = Color(0xFFC62A4E)
+                containerColor = Color(0xFFC41036)
             ),
             modifier = Modifier
                 .width(275.dp)
@@ -298,7 +291,7 @@ fun AdminPannel(
         ){
             Text(
                 text = "View Companies",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 color=Color.White
             )
@@ -308,7 +301,7 @@ fun AdminPannel(
             onClick = messages,
             shape = RoundedCornerShape(0.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = Color(0xFFC62A4E)
+                containerColor = Color(0xFFC41036)
             ),
             modifier = Modifier
                 .width(275.dp)
@@ -321,7 +314,7 @@ fun AdminPannel(
         ){
             Text(
                 text = "Customer Messages",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 color=Color.White
             )
@@ -346,7 +339,30 @@ fun AdminPannel(
         ){
             Text(
                 text = "Payment QR Code",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
+                fontWeight = FontWeight.SemiBold,
+                color=Color.White
+            )
+        }
+        Spacer(modifier = Modifier.height(35.dp))
+        Button(
+            onClick = analytics,
+            shape = RoundedCornerShape(0.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFFC41036)
+            ),
+            modifier = Modifier
+                .width(275.dp)
+                .height(50.dp)
+                .border(
+                    width = 2.dp,
+                    color = Color.White,
+                    shape = RoundedCornerShape(0.dp)
+                )
+        ){
+            Text(
+                text = "Analytics",
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 color=Color.White
             )
@@ -369,7 +385,7 @@ fun AdminPannel(
         ){
             Text(
                 text = "Delivery Settings",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 color=Color.White
             )
@@ -387,32 +403,32 @@ fun AdminAccessDenied(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(Color(0xFFFFFFFF))
             .safeDrawingPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Text(
             text = "Admins only",
-            fontSize = 24.sp,
+            fontSize = 24.sp, lineHeight = 36.sp,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF93051B)
+            color = Color(0xFFD71935)
         )
         Spacer(modifier = Modifier.height(12.dp))
         Text(
             text = "This area is restricted to admin accounts.",
-            fontSize = 14.sp,
-            color = Color.Gray
+            fontSize = 14.sp, lineHeight = 21.sp,
+            color = Color(0xFF6B7280)
         )
         Spacer(modifier = Modifier.height(20.dp))
         Button(
             onClick = onBack,
             shape = RoundedCornerShape(0.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF93051B))
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD71935))
         ) {
             Text(
                 text = "Back",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White
             )

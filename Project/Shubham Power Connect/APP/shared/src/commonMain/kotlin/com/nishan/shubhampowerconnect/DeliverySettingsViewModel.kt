@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 
 /** Delivery settings form state: the text fields, loading and save result. */
 data class DeliverySettingsUiState(
@@ -22,19 +23,40 @@ data class DeliverySettingsUiState(
     val successMessage: String? = null,
 )
 
+@Serializable
+private data class DeliverySettingsDraft(
+    val rateText: String = "",
+    val minFeeText: String = "",
+    val latitudeText: String = "",
+    val longitudeText: String = "",
+    val boundaryText: String = "",
+)
+
 /**
  * Admin delivery configuration. It loads the saved row, validates the form and
  * saves through `update_delivery_settings`, which checks the admin role.
  */
-class DeliverySettingsViewModel(private val adminUid: String) : ViewModel() {
+class DeliverySettingsViewModel(
+    private val adminUid: String,
+    private val draftStorage: DraftStorage? = null,
+) : ViewModel() {
     private val _uiState = MutableStateFlow(DeliverySettingsUiState())
     val uiState: StateFlow<DeliverySettingsUiState> = _uiState.asStateFlow()
+    private val draftKey: String = "delivery_settings_$adminUid"
 
     init {
         load()
     }
 
-    fun load() {
+    fun load() = loadPage(useDraft = true)
+
+    /** Reloads the saved values from the server and drops any local draft. */
+    fun reload() {
+        clearDraft()
+        loadPage(useDraft = false)
+    }
+
+    private fun loadPage(useDraft: Boolean) {
         _uiState.update {
             it.copy(isLoading = true, errorMessage = null, successMessage = null)
         }
@@ -42,13 +64,20 @@ class DeliverySettingsViewModel(private val adminUid: String) : ViewModel() {
             when (val result = DeliveryRepository.loadSettings(adminUid)) {
                 is AppResult.Success -> {
                     val settings = result.value
+                    val draft = if (useDraft && draftStorage != null) {
+                        DraftStore.load<DeliverySettingsDraft>(draftStorage, draftKey)
+                    } else {
+                        null
+                    }
                     _uiState.update {
                         it.copy(
-                            rateText = formatPrice(settings.ratePerKm),
-                            minFeeText = formatPrice(settings.minimumFee),
-                            latitudeText = formatSettingsCoordinate(settings.businessLatitude),
-                            longitudeText = formatSettingsCoordinate(settings.businessLongitude),
-                            boundaryText = settings.valleyBoundary
+                            rateText = draft?.rateText ?: formatPrice(settings.ratePerKm),
+                            minFeeText = draft?.minFeeText ?: formatPrice(settings.minimumFee),
+                            latitudeText = draft?.latitudeText
+                                ?: formatSettingsCoordinate(settings.businessLatitude),
+                            longitudeText = draft?.longitudeText
+                                ?: formatSettingsCoordinate(settings.businessLongitude),
+                            boundaryText = draft?.boundaryText ?: settings.valleyBoundary
                                 .filter { point -> point.size >= 2 }
                                 .joinToString("\n") { point ->
                                     "${formatSettingsCoordinate(point[0])}, " +
@@ -69,22 +98,48 @@ class DeliverySettingsViewModel(private val adminUid: String) : ViewModel() {
 
     fun onRateChange(text: String) {
         _uiState.update { it.copy(rateText = filterDecimal(text, 10)) }
+        saveDraft()
     }
 
     fun onMinFeeChange(text: String) {
         _uiState.update { it.copy(minFeeText = filterDecimal(text, 10)) }
+        saveDraft()
     }
 
     fun onLatitudeChange(text: String) {
         _uiState.update { it.copy(latitudeText = filterCoordinate(text)) }
+        saveDraft()
     }
 
     fun onLongitudeChange(text: String) {
         _uiState.update { it.copy(longitudeText = filterCoordinate(text)) }
+        saveDraft()
     }
 
     fun onBoundaryChange(text: String) {
         _uiState.update { it.copy(boundaryText = text) }
+        saveDraft()
+    }
+
+    private fun saveDraft() {
+        val storage = draftStorage ?: return
+        val state = _uiState.value
+        DraftStore.save(
+            storage,
+            draftKey,
+            DeliverySettingsDraft(
+                rateText = state.rateText,
+                minFeeText = state.minFeeText,
+                latitudeText = state.latitudeText,
+                longitudeText = state.longitudeText,
+                boundaryText = state.boundaryText,
+            ),
+        )
+    }
+
+    private fun clearDraft() {
+        val storage = draftStorage ?: return
+        DraftStore.clear(storage, draftKey)
     }
 
     fun save() {
@@ -125,12 +180,15 @@ class DeliverySettingsViewModel(private val adminUid: String) : ViewModel() {
                 expectedVersion = state.version,
             )
             when (result) {
-                is AppResult.Success -> _uiState.update {
-                    it.copy(
-                        isSaving = false,
-                        version = it.version + 1,
-                        successMessage = "Delivery settings saved.",
-                    )
+                is AppResult.Success -> {
+                    clearDraft()
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            version = it.version + 1,
+                            successMessage = "Delivery settings saved.",
+                        )
+                    }
                 }
                 is AppResult.Failure -> _uiState.update {
                     it.copy(isSaving = false, errorMessage = result.error.message)
@@ -142,7 +200,7 @@ class DeliverySettingsViewModel(private val adminUid: String) : ViewModel() {
 
 /** Keeps digits and at most one decimal point, with a length limit. */
 private fun filterDecimal(text: String, maxLength: Int): String {
-    var cleaned = text.filter { it.isDigit() || it == '.' }
+    var cleaned = text.filter { it in '0'..'9' || it == '.' }
     val dot = cleaned.indexOf('.')
     if (dot >= 0) {
         cleaned = cleaned.substring(0, dot + 1) +

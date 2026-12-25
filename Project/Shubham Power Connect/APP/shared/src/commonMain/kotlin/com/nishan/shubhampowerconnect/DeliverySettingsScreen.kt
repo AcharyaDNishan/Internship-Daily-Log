@@ -33,8 +33,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val SettingsAccent = Color(0xFF93051B)
-private val SettingsDark = Color(0xFF111827)
+private val SettingsAccent = Color(0xFFD71935)
+private val SettingsDark = Color(0xFF212121)
 private val SettingsMuted = Color(0xFF6B7280)
 
 /**
@@ -48,8 +48,11 @@ fun ManageDeliverySettings(
     adminUid: String = "",
     back: () -> Unit = {},
 ) {
+    val draftStorage = rememberDraftStorage()
     val viewModel: DeliverySettingsViewModel =
-        viewModel(key = "deliverysettings-$adminUid") { DeliverySettingsViewModel(adminUid) }
+        viewModel(key = "deliverysettings-$adminUid") {
+            DeliverySettingsViewModel(adminUid, draftStorage)
+        }
     val state by viewModel.uiState.collectAsState()
     val rateText = state.rateText
     val minFeeText = state.minFeeText
@@ -64,9 +67,9 @@ fun ManageDeliverySettings(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFFF7F7F8))
+            .background(Color(0xFFF5F5F5))
             .verticalScroll(rememberScrollState())
-            .padding(12.dp)
+            .padding(horizontal = responsiveSidePadding(AppLayout.MaxListWidth, 12.dp), vertical = 12.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -75,14 +78,14 @@ fun ManageDeliverySettings(
             Text(
                 text = "Delivery Settings",
                 fontWeight = FontWeight.Bold,
-                fontSize = 24.sp,
+                fontSize = 24.sp, lineHeight = 36.sp,
                 color = SettingsDark,
                 modifier = Modifier.weight(1f)
             )
             Text(
                 text = "Back",
-                fontSize = 15.sp,
-                color = Color(0xFFC41036),
+                fontSize = 15.sp, lineHeight = 22.5.sp,
+                color = Color(0xFFD71935),
                 modifier = Modifier
                     .padding(8.dp)
                     .clickable(onClick = back)
@@ -90,7 +93,7 @@ fun ManageDeliverySettings(
         }
         Text(
             text = "These values set the inside-valley delivery fee and the service area.",
-            fontSize = 13.sp,
+            fontSize = 13.sp, lineHeight = 19.5.sp,
             color = SettingsMuted,
             modifier = Modifier.padding(bottom = 12.dp)
         )
@@ -99,15 +102,15 @@ fun ManageDeliverySettings(
             Text(
                 text = it,
                 color = Color(0xFFB91C1C),
-                fontSize = 13.sp,
+                fontSize = 13.sp, lineHeight = 19.5.sp,
                 modifier = Modifier.padding(bottom = 8.dp)
             )
         }
         successMessage?.let {
             Text(
                 text = it,
-                color = Color(0xFF15803D),
-                fontSize = 13.sp,
+                color = Color(0xFF2E7D32),
+                fontSize = 13.sp, lineHeight = 19.5.sp,
                 modifier = Modifier.padding(bottom = 8.dp)
             )
         }
@@ -171,16 +174,16 @@ fun ManageDeliverySettings(
                     minLines = 6,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
                     text = "One point per line: latitude, longitude. Use at least 3 points. " +
                         "A delivery pin inside this outline is inside the valley.",
-                    fontSize = 12.sp,
+                    fontSize = 12.sp, lineHeight = 18.sp,
                     color = SettingsMuted
                 )
 
                 Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(
                         onClick = { viewModel.save() },
                         enabled = !isSaving,
@@ -194,7 +197,7 @@ fun ManageDeliverySettings(
                         )
                     }
                     OutlinedButton(
-                        onClick = { viewModel.load() },
+                        onClick = { viewModel.reload() },
                         enabled = !isSaving,
                         modifier = Modifier.weight(1f)
                     ) {

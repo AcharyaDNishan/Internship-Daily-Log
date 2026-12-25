@@ -55,7 +55,8 @@ fun HomeScreen(
     val brandOptions = state.brandOptions
     val categoryOptions = state.categoryOptions
     val gradeOptions = state.gradeOptions
-    val visibleProducts = state.visibleProducts
+    val visibleProducts = state.pagedProducts
+    val allVisibleProducts = state.visibleProducts
 
     val unreadNotifications = NotificationStore.unread
     LaunchedEffect(uid) {
@@ -81,13 +82,13 @@ fun HomeScreen(
         Box(Modifier.fillMaxSize()) {
         HomeScreenBG()
         LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
+            columns = GridCells.Fixed(responsiveGridColumns()),
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = responsiveSidePadding(AppLayout.MaxContentWidth, 12.dp)),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Spacer(Modifier.height(8.dp))
@@ -113,7 +114,7 @@ fun HomeScreen(
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Row(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     SearchableDropdown(
                         label = "Brand",
@@ -149,7 +150,7 @@ fun HomeScreen(
                         Box(
                             modifier = Modifier
                                 .background(
-                                    color = if (dealsOnly) Color(0xFFC41036) else Color(0xFFF3F4F6),
+                                    color = if (dealsOnly) Color(0xFFD71935) else Color(0xFFF5F5F5),
                                     shape = RoundedCornerShape(20.dp),
                                 )
                                 .clickable { viewModel.toggleDealsOnly() }
@@ -157,15 +158,15 @@ fun HomeScreen(
                         ) {
                             Text(
                                 text = "Deals",
-                                fontSize = 13.sp,
+                                fontSize = 13.sp, lineHeight = 19.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (dealsOnly) Color.White else Color(0xFF374151),
+                                color = if (dealsOnly) Color.White else Color(0xFF6B7280),
                             )
                         }
                         if (dealsOnly) {
                             Text(
                                 text = "${deals.size} running",
-                                fontSize = 12.sp,
+                                fontSize = 12.sp, lineHeight = 18.sp,
                                 color = Color(0xFF6B7280),
                             )
                         }
@@ -188,15 +189,8 @@ fun HomeScreen(
             }
 
             if (isLoading) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(180.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = Color(0xFF93051B))
-                    }
+                items(6) {
+                    ProductCardSkeleton(Modifier.fillMaxWidth())
                 }
             }
 
@@ -205,8 +199,8 @@ fun HomeScreen(
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(
                         text = error,
-                        color = Color(0xFF93051B),
-                        fontSize = 14.sp,
+                        color = Color(0xFFD71935),
+                        fontSize = 14.sp, lineHeight = 21.sp,
                         modifier = Modifier.padding(vertical = 12.dp)
                     )
                 }
@@ -216,14 +210,14 @@ fun HomeScreen(
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(
                         text = if (dealsOnly) "Deals" else "Products",
-                        fontSize = 20.sp,
+                        fontSize = 20.sp, lineHeight = 30.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF111827),
-                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                        color = Color(0xFF212121),
+                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
                     )
                 }
 
-                if (visibleProducts.isEmpty()) {
+                if (allVisibleProducts.isEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Text(
                             text = when {
@@ -231,8 +225,8 @@ fun HomeScreen(
                                 dealsOnly -> "No products are on deal right now."
                                 else -> "No products match these filters."
                             },
-                            color = Color.Gray,
-                            fontSize = 14.sp,
+                            color = Color(0xFF6B7280),
+                            fontSize = 14.sp, lineHeight = 21.sp,
                             modifier = Modifier.padding(vertical = 12.dp)
                         )
                     }
@@ -243,6 +237,15 @@ fun HomeScreen(
                             onClick = { productdt(product.id) },
                             modifier = Modifier.fillMaxWidth(),
                         )
+                    }
+                    if (state.hasMore) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            LoadMoreFooter(
+                                isLoading = false,
+                                errorMessage = null,
+                                onLoadMore = { viewModel.loadMore() },
+                            )
+                        }
                     }
                 }
             }

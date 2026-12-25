@@ -36,11 +36,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
-private val TermsAccent = Color(0xFF93051B)
-private val TermsDark = Color(0xFF111827)
-private val TermsBody = Color(0xFF374151)
+private val TermsAccent = Color(0xFFD71935)
+private val TermsDark = Color(0xFF212121)
+private val TermsBody = Color(0xFF6B7280)
 private val TermsMuted = Color(0xFF6B7280)
-private val TermsBackground = Color(0xFFF7F7F9)
+private val TermsBackground = Color(0xFFF5F5F5)
 
 /** One readable block of the legal document. */
 private sealed interface TermsBlock {
@@ -114,8 +114,8 @@ fun TermsandCondition(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
+                    start = responsiveSidePadding(AppLayout.MaxListWidth, 16.dp),
+                    end = responsiveSidePadding(AppLayout.MaxListWidth, 16.dp),
                     top = 16.dp,
                     bottom = 96.dp
                 )
@@ -142,14 +142,14 @@ fun TermsandCondition(
                     },
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(20.dp),
+                        .padding(24.dp),
                     shape = CircleShape,
                     containerColor = TermsAccent,
                     contentColor = Color.White
                 ) {
                     Text(
                         "↑",
-                        fontSize = 22.sp,
+                        fontSize = 22.sp, lineHeight = 33.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -168,21 +168,21 @@ private fun TermsHeader(onBack: () -> Unit) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFFF3F4F6))
+                    .background(Color(0xFFF5F5F5))
                     .clickable(onClick = onBack),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     "←",
                     color = TermsAccent,
-                    fontSize = 22.sp,
+                    fontSize = 22.sp, lineHeight = 33.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -193,29 +193,29 @@ private fun TermsHeader(onBack: () -> Unit) {
                 Text(
                     "Terms & Conditions",
                     color = TermsDark,
-                    fontSize = 20.sp,
+                    fontSize = 20.sp, lineHeight = 30.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
                     "Shubham Power Connect",
                     color = TermsMuted,
-                    fontSize = 12.sp
+                    fontSize = 12.sp, lineHeight = 18.sp
                 )
             }
 
             Text(
                 "Legal",
                 color = TermsAccent,
-                fontSize = 11.sp,
+                fontSize = 11.sp, lineHeight = 16.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
                     .background(TermsAccent.copy(alpha = 0.08f))
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
             )
         }
 
-        HorizontalDivider(color = Color(0xFFE5E7EB))
+        HorizontalDivider(color = Color(0xFFE0E0E0))
     }
 }
 
@@ -231,15 +231,14 @@ private fun IntroNote(text: String) {
         Text(
             "Before you continue",
             color = TermsAccent,
-            fontSize = 13.sp,
+            fontSize = 13.sp, lineHeight = 19.5.sp,
             fontWeight = FontWeight.Bold
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
             text,
             color = TermsDark,
-            fontSize = 14.sp,
-            lineHeight = 21.sp
+            fontSize = 14.sp, lineHeight = 21.sp,
         )
     }
 }
@@ -249,7 +248,7 @@ private fun SectionTitle(text: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 26.dp, bottom = 8.dp),
+            .padding(top = 32.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -259,13 +258,12 @@ private fun SectionTitle(text: String) {
                 .clip(RoundedCornerShape(2.dp))
                 .background(TermsAccent)
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(12.dp))
         Text(
             text,
             color = TermsDark,
-            fontSize = 19.sp,
-            fontWeight = FontWeight.Bold,
-            lineHeight = 25.sp
+            fontSize = 19.sp, lineHeight = 28.5.sp,
+            fontWeight = FontWeight.Bold
         )
     }
 }
@@ -275,10 +273,9 @@ private fun SubSectionTitle(text: String) {
     Text(
         text,
         color = TermsAccent,
-        fontSize = 15.sp,
+        fontSize = 15.sp, lineHeight = 22.5.sp,
         fontWeight = FontWeight.SemiBold,
-        lineHeight = 22.sp,
-        modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)
+        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
     )
 }
 
@@ -287,11 +284,10 @@ private fun Paragraph(text: String) {
     Text(
         text,
         color = TermsBody,
-        fontSize = 14.sp,
-        lineHeight = 21.sp,
+        fontSize = 14.sp, lineHeight = 21.sp,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 10.dp)
+            .padding(bottom = 12.dp)
     )
 }
 
@@ -300,23 +296,23 @@ private fun TermsFooter() {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 28.dp, bottom = 8.dp),
+            .padding(top = 32.dp, bottom = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        HorizontalDivider(color = Color(0xFFE5E7EB))
-        Spacer(Modifier.height(18.dp))
+        HorizontalDivider(color = Color(0xFFE0E0E0))
+        Spacer(Modifier.height(24.dp))
         Text(
             "End of Terms and Conditions",
             color = TermsMuted,
-            fontSize = 13.sp,
+            fontSize = 13.sp, lineHeight = 19.5.sp,
             fontWeight = FontWeight.SemiBold
         )
         Spacer(Modifier.height(4.dp))
         Text(
             "Shubham Power Multi Traders Pvt. Ltd.",
             color = TermsMuted,
-            fontSize = 12.sp
+            fontSize = 12.sp, lineHeight = 18.sp
         )
     }
 }

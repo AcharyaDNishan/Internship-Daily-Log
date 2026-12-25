@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.snapshotFlow
 import kotlin.math.roundToLong
+import kotlin.random.Random
 
 /** Cart page state, including the checkout dialog and its result. */
 data class CartUiState(
@@ -34,6 +35,10 @@ data class CartUiState(
 class CartViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(CartUiState())
     val uiState: StateFlow<CartUiState> = _uiState.asStateFlow()
+
+    // Reused while a checkout attempt is retried, so a timeout or a double
+    // submit returns the same order instead of creating a duplicate one.
+    private var pendingIdempotencyKey: String? = null
 
     /** Delivery choice made at checkout; the card edits this state object. */
     val delivery: DeliveryLocationState get() = CartRepository.delivery
@@ -103,6 +108,9 @@ class CartViewModel : ViewModel() {
     fun placeOrder(uid: String) {
         val state = _uiState.value
         if (state.placingOrder || state.items.isEmpty()) return
+        val idempotencyKey = pendingIdempotencyKey ?: newOrderIdempotencyKey().also {
+            pendingIdempotencyKey = it
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(placingOrder = true, checkoutError = null) }
             val result = OrdersRepository.place(
@@ -113,9 +121,11 @@ class CartViewModel : ViewModel() {
                 deliveryZone = delivery.zone?.name.orEmpty(),
                 deliveryAddress = deliveryAddress(),
                 deliveryFee = delivery.deliveryFee,
+                idempotencyKey = idempotencyKey,
             )
             when (result) {
                 is AppResult.Success -> {
+                    pendingIdempotencyKey = null
                     CartRepository.clear()
                     delivery.reset()
                     _uiState.update {
@@ -147,3 +157,7 @@ class CartViewModel : ViewModel() {
         null -> ""
     }
 }
+
+/** Random key for one checkout attempt; the server rejects duplicates of it. */
+internal fun newOrderIdempotencyKey(): String =
+    "ord_${getCurrentTimeMillis().toString(36)}_${Random.nextLong().toULong().toString(36)}"

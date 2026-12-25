@@ -3,7 +3,6 @@ package com.nishan.shubhampowerconnect
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.rpc
 import io.github.jan.supabase.storage.storage
-import io.ktor.http.ContentType
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -50,7 +49,18 @@ fun orderStatusLabel(status: String): String = when (status) {
     "ON_DELIVERY_ROUTE" -> "On Delivery Route"
     "DELIVERED" -> "Delivered"
     "COMPLETED" -> "Completed"
+    "REFUNDED" -> "Refunded"
     else -> status
+}
+
+/** Human-readable label for a payment status code. */
+fun paymentStatusLabel(status: String): String = when (status) {
+    "PENDING" -> "Pending"
+    "PAID" -> "Received"
+    "FAILED" -> "Failed"
+    "REFUND_PENDING" -> "Refund in progress"
+    "REFUNDED" -> "Refunded"
+    else -> "Not started"
 }
 
 /**
@@ -115,6 +125,7 @@ private data class PlaceOrderParams(
     @SerialName("p_delivery_zone") val deliveryZone: String,
     @SerialName("p_delivery_address") val deliveryAddress: String,
     @SerialName("p_delivery_fee") val deliveryFee: Double,
+    @SerialName("p_idempotency_key") val idempotencyKey: String,
 )
 
 @Serializable
@@ -188,6 +199,7 @@ private data class SetBiltyParams(
  * Places an order atomically on the server: stock is reserved, order lines and
  * the order header are written, and the total is priced server-side. Throws
  * with the server's message when a product ran out, so the cart can be fixed.
+ * [idempotencyKey] makes a retry return the order the first call created.
  */
 suspend fun placeOrder(
     userId: String,
@@ -195,6 +207,7 @@ suspend fun placeOrder(
     deliveryZone: String,
     deliveryAddress: String,
     deliveryFee: Double,
+    idempotencyKey: String,
 ): PlacedOrder {
     val placed = try {
         supabase.postgrest
@@ -206,6 +219,7 @@ suspend fun placeOrder(
                     deliveryZone = deliveryZone,
                     deliveryAddress = deliveryAddress,
                     deliveryFee = deliveryFee,
+                    idempotencyKey = idempotencyKey,
                 )
             )
             .decodeList<PlacedOrder>()
@@ -339,20 +353,128 @@ suspend fun setPaymentQr(adminUid: String, qrUrl: String) {
     }
 }
 
-/** Uploads the shop's payment QR picture into the public `invoices` bucket. */
+@Serializable
+private data class SubmitPaymentParams(
+    @SerialName("p_user_id") val userId: String,
+    @SerialName("p_order_id") val orderId: String,
+    @SerialName("p_idempotency_key") val idempotencyKey: String,
+    @SerialName("p_reference") val reference: String,
+    @SerialName("p_method") val method: String = "BANK_QR",
+)
+
+@Serializable
+private data class PaymentActorParams(
+    @SerialName("p_actor_id") val actorId: String,
+    @SerialName("p_order_id") val orderId: String,
+)
+
+@Serializable
+private data class VerifyPaymentParams(
+    @SerialName("p_admin_id") val adminId: String,
+    @SerialName("p_payment_id") val paymentId: String,
+    @SerialName("p_provider_payment_id") val providerPaymentId: String = "",
+)
+
+@Serializable
+private data class FailPaymentParams(
+    @SerialName("p_admin_id") val adminId: String,
+    @SerialName("p_payment_id") val paymentId: String,
+    @SerialName("p_reason") val reason: String = "",
+)
+
+@Serializable
+private data class RefundPaymentParams(
+    @SerialName("p_admin_id") val adminId: String,
+    @SerialName("p_payment_id") val paymentId: String,
+    @SerialName("p_refund_id") val refundId: String = "",
+)
+
+/** Latest payment row for an order. Amounts and status come from the server. */
+@Serializable
+data class OrderPayment(
+    @SerialName("payment_id") val id: String = "",
+    val status: String = "",
+    val amount: Double = 0.0,
+    val method: String = "",
+    val reference: String = "",
+    @SerialName("failure_reason") val failureReason: String = "",
+)
+
+/** Latest payment for [orderId], readable by its owner or an active admin. */
+suspend fun loadOrderPayment(actorUid: String, orderId: String): OrderPayment? =
+    try {
+        supabase.postgrest
+            .rpc("get_order_payment", PaymentActorParams(actorUid, orderId))
+            .decodeList<OrderPayment>()
+            .firstOrNull()
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not load the payment details."))
+    }
+
+/** Customer submits a payment claim; the server sets the amount from the order. */
+suspend fun submitOrderPayment(
+    userId: String,
+    orderId: String,
+    idempotencyKey: String,
+    reference: String,
+): OrderPayment =
+    try {
+        supabase.postgrest
+            .rpc("submit_payment", SubmitPaymentParams(userId, orderId, idempotencyKey, reference))
+            .decodeList<OrderPayment>()
+            .first()
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not submit the payment."))
+    }
+
+/** Admin confirms the payment arrived. */
+suspend fun verifyOrderPayment(adminUid: String, paymentId: String): OrderPayment =
+    try {
+        supabase.postgrest
+            .rpc("verify_payment", VerifyPaymentParams(adminUid, paymentId))
+            .decodeList<OrderPayment>()
+            .first()
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not confirm the payment."))
+    }
+
+/** Admin marks a pending payment as not received. */
+suspend fun failOrderPayment(adminUid: String, paymentId: String, reason: String): OrderPayment =
+    try {
+        supabase.postgrest
+            .rpc("fail_payment", FailPaymentParams(adminUid, paymentId, reason))
+            .decodeList<OrderPayment>()
+            .first()
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not update the payment."))
+    }
+
+/** Admin refunds a paid payment and closes the order. */
+suspend fun refundOrderPayment(adminUid: String, paymentId: String, refundId: String = ""): OrderPayment =
+    try {
+        supabase.postgrest
+            .rpc("refund_payment", RefundPaymentParams(adminUid, paymentId, refundId))
+            .decodeList<OrderPayment>()
+            .first()
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not refund the payment."))
+    }
+
+/** Uploads the shop's payment QR picture into the private `invoices` bucket. */
 class SupabasePaymentQrUploader {
     suspend fun uploadPaymentQr(imageBytes: ByteArray): String {
-        val path = "shop/payment_qr_${getCurrentTimeMillis()}.jpg"
+        val type = validateImageUpload(imageBytes)
+        val path = "shop/payment_qr_${getCurrentTimeMillis()}.${type.extension}"
         val bucket = supabase.storage.from(INVOICE_IMAGE_BUCKET)
         bucket.upload(path, imageBytes) {
             upsert = true
-            contentType = ContentType.Image.JPEG
+            contentType = type.contentType
         }
         return bucket.publicUrl(path)
     }
 }
 
-/** Uploads invoice and bilty images for [orderId] into the public `invoices` bucket. */
+/** Uploads invoice and bilty images for [orderId] into the private `invoices` bucket. */
 class SupabaseOrderInvoiceUploader {
     suspend fun uploadOrderInvoice(orderId: String, imageBytes: ByteArray): String =
         upload(orderId, "invoice", imageBytes)
@@ -361,11 +483,12 @@ class SupabaseOrderInvoiceUploader {
         upload(orderId, "bilty", imageBytes)
 
     private suspend fun upload(orderId: String, kind: String, imageBytes: ByteArray): String {
-        val path = "orders/${orderId}_${kind}_${getCurrentTimeMillis()}.jpg"
+        val type = validateImageUpload(imageBytes)
+        val path = "orders/${orderId}_${kind}_${getCurrentTimeMillis()}.${type.extension}"
         val bucket = supabase.storage.from(INVOICE_IMAGE_BUCKET)
         bucket.upload(path, imageBytes) {
             upsert = true
-            contentType = ContentType.Image.JPEG
+            contentType = type.contentType
         }
         return bucket.publicUrl(path)
     }

@@ -46,8 +46,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import com.nishan.shubhampowerconnect.rememberLocationFetcher
-import com.nishan.shubhampowerconnect.rememberProfileUploader
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -58,10 +56,15 @@ fun ProfileEdit(
     phoneNumber: String = "",
     backtoprofile: () -> Unit = {}
 ) {
-    var cname by remember { mutableStateOf("") }
-    var vatno by remember { mutableStateOf("") }
-    var location by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf("") }
+    val draftStorage = rememberDraftStorage()
+    val draftKey = "profile_edit_$uid"
+    val draft = remember(uid) {
+        if (uid.isBlank()) null else DraftStore.load<ProfileDraft>(draftStorage, draftKey)
+    }
+    var cname by remember(uid) { mutableStateOf(draft?.companyName.orEmpty()) }
+    var vatno by remember(uid) { mutableStateOf(draft?.vatNumber.orEmpty()) }
+    var location by remember(uid) { mutableStateOf(draft?.location.orEmpty()) }
+    var name by remember(uid) { mutableStateOf(draft?.name.orEmpty()) }
     var photoBytes by remember { mutableStateOf<ByteArray?>(null) }
     var photoUrl by remember { mutableStateOf("") }
     var latitude by remember { mutableStateOf(0.0) }
@@ -75,9 +78,6 @@ fun ProfileEdit(
     val imagePickerLauncher = rememberImagePickerLauncher { bytes ->
         photoBytes = bytes
     }
-
-    // Fill the form with what is already stored, so saving an untouched field keeps
-    // its value instead of clearing it.
     LaunchedEffect(uid) {
         if (uid.isBlank()) {
             isLoadingProfile = false
@@ -87,10 +87,11 @@ fun ProfileEdit(
             is AppResult.Success -> {
                 val profile = result.value
                 if (profile != null) {
-                    name = profile.representativeName
-                    cname = profile.companyName
-                    vatno = profile.vatNumber
-                    location = profile.locationAddress
+                    val savedDraft = draft
+                    name = savedDraft?.name ?: profile.representativeName
+                    cname = savedDraft?.companyName ?: profile.companyName
+                    vatno = savedDraft?.vatNumber ?: profile.vatNumber
+                    location = savedDraft?.location ?: profile.locationAddress
                     photoUrl = profile.photoUrl
                     latitude = profile.locationLatitude
                     longitude = profile.locationLongitude
@@ -99,6 +100,24 @@ fun ProfileEdit(
             is AppResult.Failure -> errorMessage = result.error.message
         }
         isLoadingProfile = false
+    }
+
+    LaunchedEffect(name, cname, vatno, location) {
+        if (uid.isBlank()) return@LaunchedEffect
+        if (name.isBlank() && cname.isBlank() && vatno.isBlank() && location.isBlank()) {
+            DraftStore.clear(draftStorage, draftKey)
+        } else {
+            DraftStore.save(
+                draftStorage,
+                draftKey,
+                ProfileDraft(
+                    companyName = cname,
+                    vatNumber = vatno,
+                    location = location,
+                    name = name,
+                ),
+            )
+        }
     }
 
     Column(
@@ -114,6 +133,7 @@ fun ProfileEdit(
                 )
             )
             .safeDrawingPadding()
+            .padding(horizontal = responsiveSidePadding(AppLayout.MaxFormWidth))
     ) {
         Spacer(Modifier.height(100.dp))
         Box(
@@ -123,7 +143,7 @@ fun ProfileEdit(
                     Color.White,
                     shape = RoundedCornerShape(topStart = 35.dp, topEnd = 35.dp)
                 )
-                .padding(horizontal = 40.dp, vertical = 24.dp)
+                .padding(horizontal = 32.dp, vertical = 24.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -134,9 +154,9 @@ fun ProfileEdit(
             ) {
                 Text(
                     text = "Edit Profile",
-                    fontSize = 28.sp,
+                    fontSize = 28.sp, lineHeight = 42.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF2D2D2D)
+                    color = Color(0xFF212121)
                 )
                 Spacer(Modifier.height(16.dp))
 
@@ -151,23 +171,26 @@ fun ProfileEdit(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color(0xFFF3F3F3), shape = CircleShape)
-                            .border(BorderStroke(2.dp, Color(0xFF93051B)), shape = CircleShape)
+                            .background(Color(0xFFF5F5F5), shape = CircleShape)
+                            .border(BorderStroke(2.dp, Color(0xFFD71935)), shape = CircleShape)
                     ) {
                         when {
                             photoBytes != null -> Text(
                                 text = "🖼️",
-                                fontSize = 30.sp
+                                fontSize = 30.sp, lineHeight = 45.sp
                             )
-                            photoUrl.isNotBlank() -> AsyncImage(
-                                model = photoUrl,
-                                contentDescription = "Profile picture",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize().clip(CircleShape)
-                            )
+                            photoUrl.isNotBlank() -> {
+                                val signedPhotoUrl = rememberSignedStorageUrl(photoUrl)
+                                AsyncImage(
+                                    model = signedPhotoUrl,
+                                    contentDescription = "Profile picture",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize().clip(CircleShape)
+                                )
+                            }
                             else -> Text(
                                 text = "👤",
-                                fontSize = 34.sp
+                                fontSize = 34.sp, lineHeight = 51.sp
                             )
                         }
                     }
@@ -175,51 +198,48 @@ fun ProfileEdit(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(26.dp)
-                            .background(Color(0xFF93051B), shape = CircleShape)
+                            .background(Color(0xFFD71935), shape = CircleShape)
                             .border(BorderStroke(1.5.dp, Color.White), shape = CircleShape)
                     ) {
                         Text(
                             text = "📷",
-                            fontSize = 11.sp,
+                            fontSize = 11.sp, lineHeight = 16.5.sp,
                             color = Color.White
                         )
                     }
                 }
-
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
                     text = if (photoBytes != null || photoUrl.isNotBlank()) "Change Profile Picture" else "Add Profile Picture",
-                    fontSize = 12.sp,
+                    fontSize = 12.sp, lineHeight = 18.sp,
                     fontWeight = FontWeight.Medium,
-                    color = Color(0xFF93051B),
+                    color = Color(0xFFD71935),
                     modifier = Modifier.clickable { imagePickerLauncher.launch() }
                 )
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(24.dp))
 
                 if (isLoadingProfile) {
                     CircularProgressIndicator(
-                        color = Color(0xFF93051B),
+                        color = Color(0xFFD71935),
                         modifier = Modifier.size(26.dp),
                         strokeWidth = 2.dp
                     )
                     Spacer(Modifier.height(12.dp))
                 }
-
-                // Company Field
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = "Company:",
-                        fontSize = 14.sp,
+                        fontSize = 14.sp, lineHeight = 21.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.Gray
+                        color = Color(0xFF6B7280)
                     )
                     BasicTextField(
                         value = cname,
                         onValueChange = { cname = it },
                         singleLine = true,
-                        textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
-                        cursorBrush = SolidColor(Color(0xFFEC5F5F)),
+                        textStyle = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, color = Color(0xFF212121)),
+                        cursorBrush = SolidColor(Color(0xFFD71935)),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -228,7 +248,7 @@ fun ProfileEdit(
                                 val stroke = 1.5.dp.toPx()
                                 val y = size.height - stroke / 2f
                                 drawLine(
-                                    color = Color.Black,
+                                    color = Color(0xFF212121),
                                     start = Offset(0f, y),
                                     end = Offset(size.width, y),
                                     strokeWidth = stroke
@@ -243,8 +263,8 @@ fun ProfileEdit(
                                 if (cname.isEmpty()) {
                                     Text(
                                         text = "Company Name",
-                                        fontSize = 14.sp,
-                                        color = Color.Gray
+                                        fontSize = 14.sp, lineHeight = 21.sp,
+                                        color = Color(0xFF6B7280)
                                     )
                                 }
                                 innerTextField()
@@ -257,16 +277,16 @@ fun ProfileEdit(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = "VAT No.:",
-                        fontSize = 14.sp,
+                        fontSize = 14.sp, lineHeight = 21.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.Gray
+                        color = Color(0xFF6B7280)
                     )
                     BasicTextField(
                         value = vatno,
-                        onValueChange = { vatno = it.filter(Char::isDigit).take(9) },
+                        onValueChange = { vatno = it.filter { c -> c in '0'..'9' }.take(9) },
                         singleLine = true,
-                        textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
-                        cursorBrush = SolidColor(Color(0xFFEC5F5F)),
+                        textStyle = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, color = Color(0xFF212121)),
+                        cursorBrush = SolidColor(Color(0xFFD71935)),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -275,7 +295,7 @@ fun ProfileEdit(
                                 val stroke = 1.5.dp.toPx()
                                 val y = size.height - stroke / 2f
                                 drawLine(
-                                    color = Color.Black,
+                                    color = Color(0xFF212121),
                                     start = Offset(0f, y),
                                     end = Offset(size.width, y),
                                     strokeWidth = stroke
@@ -290,8 +310,8 @@ fun ProfileEdit(
                                 if (vatno.isEmpty()) {
                                     Text(
                                         text = "VAT Number",
-                                        fontSize = 14.sp,
-                                        color = Color.Gray
+                                        fontSize = 14.sp, lineHeight = 21.sp,
+                                        color = Color(0xFF6B7280)
                                     )
                                 }
                                 innerTextField()
@@ -306,16 +326,16 @@ fun ProfileEdit(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = "Location:",
-                        fontSize = 14.sp,
+                        fontSize = 14.sp, lineHeight = 21.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.Gray
+                        color = Color(0xFF6B7280)
                     )
                     BasicTextField(
                         value = location,
                         onValueChange = { location = it },
                         singleLine = true,
-                        textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
-                        cursorBrush = SolidColor(Color(0xFFEC5F5F)),
+                        textStyle = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, color = Color(0xFF212121)),
+                        cursorBrush = SolidColor(Color(0xFFD71935)),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -324,7 +344,7 @@ fun ProfileEdit(
                                 val stroke = 1.5.dp.toPx()
                                 val y = size.height - stroke / 2f
                                 drawLine(
-                                    color = Color.Black,
+                                    color = Color(0xFF212121),
                                     start = Offset(0f, y),
                                     end = Offset(size.width, y),
                                     strokeWidth = stroke
@@ -339,8 +359,8 @@ fun ProfileEdit(
                                 if (location.isEmpty()) {
                                     Text(
                                         text = "Location",
-                                        fontSize = 14.sp,
-                                        color = Color.Gray
+                                        fontSize = 14.sp, lineHeight = 21.sp,
+                                        color = Color(0xFF6B7280)
                                     )
                                 }
                                 innerTextField()
@@ -355,16 +375,16 @@ fun ProfileEdit(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = "Name:",
-                        fontSize = 14.sp,
+                        fontSize = 14.sp, lineHeight = 21.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.Gray
+                        color = Color(0xFF6B7280)
                     )
                     BasicTextField(
                         value = name,
                         onValueChange = { name = it },
                         singleLine = true,
-                        textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
-                        cursorBrush = SolidColor(Color(0xFFEC5F5F)),
+                        textStyle = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, color = Color(0xFF212121)),
+                        cursorBrush = SolidColor(Color(0xFFD71935)),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -373,7 +393,7 @@ fun ProfileEdit(
                                 val stroke = 1.5.dp.toPx()
                                 val y = size.height - stroke / 2f
                                 drawLine(
-                                    color = Color.Black,
+                                    color = Color(0xFF212121),
                                     start = Offset(0f, y),
                                     end = Offset(size.width, y),
                                     strokeWidth = stroke
@@ -388,8 +408,8 @@ fun ProfileEdit(
                                 if (name.isEmpty()) {
                                     Text(
                                         text = "Name",
-                                        fontSize = 14.sp,
-                                        color = Color.Gray
+                                        fontSize = 14.sp, lineHeight = 21.sp,
+                                        color = Color(0xFF6B7280)
                                     )
                                 }
                                 innerTextField()
@@ -402,12 +422,12 @@ fun ProfileEdit(
                     Spacer(Modifier.height(12.dp))
                     Text(
                         text = errorMessage,
-                        fontSize = 13.sp,
-                        color = Color(0xFF93051B)
+                        fontSize = 13.sp, lineHeight = 19.5.sp,
+                        color = Color(0xFFD71935)
                     )
                 }
 
-                Spacer(Modifier.height(28.dp))
+                Spacer(Modifier.height(32.dp))
 
                 Button(
                     onClick = {
@@ -450,14 +470,17 @@ fun ProfileEdit(
                                 }
                             }
                             when (saveResult) {
-                                is AppResult.Success -> backtoprofile()
+                                is AppResult.Success -> {
+                                    DraftStore.clear(draftStorage, draftKey)
+                                    backtoprofile()
+                                }
                                 is AppResult.Failure -> errorMessage = saveResult.error.message
                             }
                             isLoading = false
                         }
                     },
                     enabled = !isLoading && !isLoadingProfile,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF93051B)),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD71935)),
                     shape = RoundedCornerShape(0.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -472,7 +495,7 @@ fun ProfileEdit(
                     } else {
                         Text(
                             text = "Save Profile",
-                            fontSize = 16.sp,
+                            fontSize = 16.sp, lineHeight = 24.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White
                         )
@@ -481,7 +504,7 @@ fun ProfileEdit(
                 Spacer(Modifier.size(10.dp))
                 Button(
                     onClick = backtoprofile,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF93051B)),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD71935)),
                     shape = RoundedCornerShape(0.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -489,7 +512,7 @@ fun ProfileEdit(
                 ) {
                     Text(
                         text = "Back",
-                        fontSize = 16.sp,
+                        fontSize = 16.sp, lineHeight = 24.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White
                     )

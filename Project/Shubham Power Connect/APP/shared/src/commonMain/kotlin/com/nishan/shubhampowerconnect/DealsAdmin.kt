@@ -44,6 +44,21 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+
+@Serializable
+private data class DealFormDraft(
+    val title: String = "",
+    val scope: String = "PRODUCT",
+    val discountType: String = "PERCENT",
+    val discountValue: String = "",
+    val startMillis: Long? = null,
+    val endMillis: Long? = null,
+    val selectedProductIds: Set<String> = emptySet(),
+    val selectedCategoryIds: Set<String> = emptySet(),
+    val productQuery: String = "",
+    val isActive: Boolean = true,
+)
 
 private const val DEAL_DAY_MILLIS = 86_400_000L
 private const val END_OF_DAY_OFFSET = DEAL_DAY_MILLIS - 1
@@ -101,16 +116,21 @@ fun ManageDeals(
     var categories by remember { mutableStateOf<List<Category>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
 
-    var title by remember { mutableStateOf("") }
-    var scope by remember { mutableStateOf("PRODUCT") }
-    var discountType by remember { mutableStateOf("PERCENT") }
-    var discountValue by remember { mutableStateOf("") }
-    var startMillis by remember { mutableStateOf<Long?>(null) }
-    var endMillis by remember { mutableStateOf<Long?>(null) }
-    var selectedProductIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var selectedCategoryIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var productQuery by remember { mutableStateOf("") }
-    var isActive by remember { mutableStateOf(true) }
+    val draftStorage = rememberDraftStorage()
+    val draftKey = "new_deal"
+    val draft = remember { DraftStore.load<DealFormDraft>(draftStorage, draftKey) }
+    var title by remember { mutableStateOf(draft?.title.orEmpty()) }
+    var scope by remember {
+        mutableStateOf(draft?.scope?.takeIf { it == "PRODUCT" || it == "CATEGORY" } ?: "PRODUCT")
+    }
+    var discountType by remember { mutableStateOf(draft?.discountType?.takeIf { it == "PERCENT" || it == "FLAT" } ?: "PERCENT") }
+    var discountValue by remember { mutableStateOf(draft?.discountValue.orEmpty()) }
+    var startMillis by remember { mutableStateOf(draft?.startMillis) }
+    var endMillis by remember { mutableStateOf(draft?.endMillis) }
+    var selectedProductIds by remember { mutableStateOf(draft?.selectedProductIds ?: emptySet()) }
+    var selectedCategoryIds by remember { mutableStateOf(draft?.selectedCategoryIds ?: emptySet()) }
+    var productQuery by remember { mutableStateOf(draft?.productQuery.orEmpty()) }
+    var isActive by remember { mutableStateOf(draft?.isActive ?: true) }
     var showStartPicker by remember { mutableStateOf(false) }
     var showEndPicker by remember { mutableStateOf(false) }
 
@@ -119,6 +139,35 @@ fun ManageDeals(
     var successMessage by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableStateOf(0) }
     val coroutineScope = rememberCoroutineScope()
+
+    LaunchedEffect(
+        title, scope, discountType, discountValue, startMillis, endMillis,
+        selectedProductIds, selectedCategoryIds, productQuery, isActive,
+    ) {
+        val blank = title.isBlank() && discountValue.isBlank() && startMillis == null &&
+            endMillis == null && selectedProductIds.isEmpty() && selectedCategoryIds.isEmpty() &&
+            productQuery.isBlank() && scope == "PRODUCT" && discountType == "PERCENT" && isActive
+        if (blank) {
+            DraftStore.clear(draftStorage, draftKey)
+        } else {
+            DraftStore.save(
+                draftStorage,
+                draftKey,
+                DealFormDraft(
+                    title = title,
+                    scope = scope,
+                    discountType = discountType,
+                    discountValue = discountValue,
+                    startMillis = startMillis,
+                    endMillis = endMillis,
+                    selectedProductIds = selectedProductIds,
+                    selectedCategoryIds = selectedCategoryIds,
+                    productQuery = productQuery,
+                    isActive = isActive,
+                ),
+            )
+        }
+    }
 
     LaunchedEffect(reloadKey) {
         when (val result = DealsRepository.listAllDeals(adminUid)) {
@@ -142,9 +191,9 @@ fun ManageDeals(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFFF7F7F8))
+            .background(Color(0xFFF5F5F5))
             .verticalScroll(rememberScrollState())
-            .padding(12.dp)
+            .padding(horizontal = responsiveSidePadding(AppLayout.MaxListWidth, 12.dp), vertical = 12.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -153,14 +202,14 @@ fun ManageDeals(
             Text(
                 text = "Deals",
                 fontWeight = FontWeight.Bold,
-                fontSize = 24.sp,
-                color = Color(0xFF111827),
+                fontSize = 24.sp, lineHeight = 36.sp,
+                color = Color(0xFF212121),
                 modifier = Modifier.weight(1f),
             )
             Text(
                 text = "Back",
-                fontSize = 15.sp,
-                color = Color(0xFFC41036),
+                fontSize = 15.sp, lineHeight = 22.5.sp,
+                color = Color(0xFFD71935),
                 modifier = Modifier
                     .padding(8.dp)
                     .clickable(onClick = back),
@@ -168,7 +217,7 @@ fun ManageDeals(
         }
         Text(
             text = "Link a deal to a banner so customers see its items when they tap the banner.",
-            fontSize = 13.sp,
+            fontSize = 13.sp, lineHeight = 19.5.sp,
             color = Color(0xFF6B7280),
             modifier = Modifier.padding(bottom = 12.dp),
         )
@@ -177,15 +226,15 @@ fun ManageDeals(
             Text(
                 text = it,
                 color = Color(0xFFB91C1C),
-                fontSize = 13.sp,
+                fontSize = 13.sp, lineHeight = 19.5.sp,
                 modifier = Modifier.padding(bottom = 8.dp),
             )
         }
         successMessage?.let {
             Text(
                 text = it,
-                color = Color(0xFF15803D),
-                fontSize = 13.sp,
+                color = Color(0xFF2E7D32),
+                fontSize = 13.sp, lineHeight = 19.5.sp,
                 modifier = Modifier.padding(bottom = 8.dp),
             )
         }
@@ -199,9 +248,9 @@ fun ManageDeals(
             Column {
                 Text(
                     text = "New deal",
-                    fontSize = 16.sp,
+                    fontSize = 16.sp, lineHeight = 24.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF111827),
+                    color = Color(0xFF212121),
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
@@ -245,7 +294,7 @@ fun ManageDeals(
                 OutlinedTextField(
                     value = discountValue,
                     onValueChange = { text ->
-                        var cleaned = text.filter { it.isDigit() || it == '.' }
+                        var cleaned = text.filter { it in '0'..'9' || it == '.' }
                         val dot = cleaned.indexOf('.')
                         if (dot >= 0) {
                             cleaned = cleaned.substring(0, dot + 1) +
@@ -278,9 +327,9 @@ fun ManageDeals(
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = if (scope == "PRODUCT") "Choose products" else "Choose categories",
-                    fontSize = 13.sp,
+                    fontSize = 13.sp, lineHeight = 19.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF111827),
+                    color = Color(0xFF212121),
                 )
                 Spacer(Modifier.height(4.dp))
                 if (scope == "PRODUCT") {
@@ -295,7 +344,7 @@ fun ManageDeals(
                     if (filteredProducts.isEmpty()) {
                         Text(
                             text = "No products found.",
-                            fontSize = 13.sp,
+                            fontSize = 13.sp, lineHeight = 19.5.sp,
                             color = Color(0xFF6B7280),
                             modifier = Modifier.padding(vertical = 8.dp),
                         )
@@ -331,8 +380,8 @@ fun ManageDeals(
                                     )
                                     Text(
                                         text = product.name,
-                                        fontSize = 13.sp,
-                                        color = Color(0xFF111827),
+                                        fontSize = 13.sp, lineHeight = 19.5.sp,
+                                        color = Color(0xFF212121),
                                         modifier = Modifier.weight(1f),
                                     )
                                 }
@@ -371,23 +420,23 @@ fun ManageDeals(
                                 )
                                 Text(
                                     text = category.name,
-                                    fontSize = 13.sp,
-                                    color = Color(0xFF111827),
+                                    fontSize = 13.sp, lineHeight = 19.5.sp,
+                                    color = Color(0xFF212121),
                                     modifier = Modifier.weight(1f),
                                 )
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
                     text = if (isActive) "Shown to customers" else "Hidden",
-                    fontSize = 13.sp,
+                    fontSize = 13.sp, lineHeight = 19.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (isActive) Color(0xFF15803D) else Color(0xFF6B7280),
+                    color = if (isActive) Color(0xFF2E7D32) else Color(0xFF6B7280),
                     modifier = Modifier.clickable { isActive = !isActive },
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
                 Button(
                     onClick = {
                         val value = discountValue.toDoubleOrNull()
@@ -439,6 +488,8 @@ fun ManageDeals(
                             )) {
                                 is AppResult.Success -> {
                                     title = ""
+                                    scope = "PRODUCT"
+                                    discountType = "PERCENT"
                                     discountValue = ""
                                     startMillis = null
                                     endMillis = null
@@ -446,6 +497,7 @@ fun ManageDeals(
                                     selectedCategoryIds = emptySet()
                                     productQuery = ""
                                     isActive = true
+                                    DraftStore.clear(draftStorage, draftKey)
                                     successMessage = "Deal added."
                                     reloadKey++
                                 }
@@ -456,7 +508,7 @@ fun ManageDeals(
                     },
                     enabled = !isSaving,
                     shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC41036)),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD71935)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     if (isSaving) {
@@ -475,9 +527,9 @@ fun ManageDeals(
         Spacer(Modifier.height(16.dp))
         Text(
             text = "All deals",
-            fontSize = 18.sp,
+            fontSize = 18.sp, lineHeight = 27.sp,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF111827),
+            color = Color(0xFF212121),
             modifier = Modifier.padding(bottom = 8.dp),
         )
 
@@ -488,12 +540,12 @@ fun ManageDeals(
                     .height(120.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                CircularProgressIndicator(color = Color(0xFFC41036))
+                CircularProgressIndicator(color = Color(0xFFD71935))
             }
         } else if (deals.isEmpty()) {
             Text(
                 text = "There are no deals yet.",
-                fontSize = 14.sp,
+                fontSize = 14.sp, lineHeight = 21.sp,
                 color = Color(0xFF6B7280),
                 modifier = Modifier.padding(vertical = 12.dp),
             )
@@ -539,18 +591,18 @@ private fun ChoiceChip(
     Box(
         modifier = modifier
             .background(
-                color = if (selected) Color(0xFFC41036) else Color(0xFFF3F4F6),
+                color = if (selected) Color(0xFFD71935) else Color(0xFFF5F5F5),
                 shape = RoundedCornerShape(8.dp),
             )
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
+            .padding(vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
-            fontSize = 13.sp,
+            fontSize = 13.sp, lineHeight = 19.5.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (selected) Color.White else Color(0xFF374151),
+            color = if (selected) Color.White else Color(0xFF6B7280),
         )
     }
 }
@@ -568,7 +620,7 @@ private fun DateField(
             onValueChange = {},
             readOnly = true,
             enabled = false,
-            label = { Text(label, fontSize = 12.sp) },
+            label = { Text(label, fontSize = 12.sp, lineHeight = 18.sp) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -588,30 +640,31 @@ private fun DealAdminRow(
 ) {
     var isBusy by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .background(Color.White, RoundedCornerShape(12.dp))
-            .padding(10.dp)
+            .padding(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = deal.title.ifBlank { "Untitled deal" },
-                    fontSize = 14.sp,
+                    fontSize = 14.sp, lineHeight = 21.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF111827),
+                    color = Color(0xFF212121),
                 )
                 Text(
                     text = "${deal.discountLabel} · ${dealScopeLabel(deal.scope)}",
-                    fontSize = 12.sp,
+                    fontSize = 12.sp, lineHeight = 18.sp,
                     color = Color(0xFF6B7280),
                 )
                 Text(
                     text = "${formatDealDay(deal.startsAt)} to ${formatDealDay(deal.endsAt)}",
-                    fontSize = 12.sp,
+                    fontSize = 12.sp, lineHeight = 18.sp,
                     color = Color(0xFF6B7280),
                 )
                 Text(
@@ -620,18 +673,18 @@ private fun DealAdminRow(
                     } else {
                         "Hidden"
                     },
-                    fontSize = 12.sp,
-                    color = if (deal.isActive) Color(0xFF15803D) else Color(0xFF6B7280),
+                    fontSize = 12.sp, lineHeight = 18.sp,
+                    color = if (deal.isActive) Color(0xFF2E7D32) else Color(0xFF6B7280),
                 )
                 errorMessage?.let {
-                    Text(text = it, fontSize = 11.sp, color = Color(0xFFB91C1C))
+                    Text(text = it, fontSize = 11.sp, lineHeight = 16.5.sp, color = Color(0xFFB91C1C))
                 }
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = if (deal.isActive) "Hide" else "Show",
-                    fontSize = 13.sp,
-                    color = Color(0xFFC41036),
+                    fontSize = 13.sp, lineHeight = 19.5.sp,
+                    color = Color(0xFFD71935),
                     modifier = Modifier
                         .clickable(enabled = !isBusy) {
                             scope.launch {
@@ -644,27 +697,44 @@ private fun DealAdminRow(
                                 isBusy = false
                             }
                         }
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 8.dp),
                 )
                 Text(
                     text = "Delete",
-                    fontSize = 13.sp,
+                    fontSize = 13.sp, lineHeight = 19.5.sp,
                     color = Color(0xFF6B7280),
                     modifier = Modifier
                         .clickable(enabled = !isBusy) {
-                            scope.launch {
-                                isBusy = true
-                                errorMessage = null
-                                when (val result = DealsRepository.deleteDeal(adminUid, deal.id)) {
-                                    is AppResult.Success -> onChanged()
-                                    is AppResult.Failure -> errorMessage = result.error.message
-                                }
-                                isBusy = false
-                            }
+                            errorMessage = null
+                            showDeleteConfirm = true
                         }
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 8.dp),
                 )
             }
         }
+    }
+
+    if (showDeleteConfirm) {
+        ConfirmDeleteDialog(
+            title = "Delete deal?",
+            message = "This deal will be removed from customers. This cannot be undone.",
+            isWorking = isBusy,
+            errorMessage = errorMessage,
+            onConfirm = {
+                scope.launch {
+                    isBusy = true
+                    errorMessage = null
+                    when (val result = DealsRepository.deleteDeal(adminUid, deal.id)) {
+                        is AppResult.Success -> {
+                            showDeleteConfirm = false
+                            onChanged()
+                        }
+                        is AppResult.Failure -> errorMessage = result.error.message
+                    }
+                    isBusy = false
+                }
+            },
+            onDismiss = { showDeleteConfirm = false },
+        )
     }
 }

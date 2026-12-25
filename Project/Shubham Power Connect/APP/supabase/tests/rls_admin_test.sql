@@ -91,6 +91,7 @@ declare
         'select public.list_companies(''rls_customer'')',
         'select public.blacklist_company(''rls_customer'', ''ACME'', ''Forged'')',
         'select public.lift_company_blacklist(''rls_customer'', ''ACME'')',
+        'select * from public.admin_analytics(''rls_customer'')',
         'select public.create_admin(''rls_customer'', ''9800000109'', ''secret'')'
     ];
     act text;
@@ -158,6 +159,7 @@ begin
     perform public.list_all_orders_for_admin('rls_admin', '');
     perform public.advance_order_status('rls_admin', 'rls_order', 'PACKING');
     perform public.set_payment_qr('rls_admin', 'https://example.test/qr.jpg');
+    perform * from public.admin_analytics('rls_admin');
     raise notice 'PASS: admin actions are allowed';
 end
 $$;

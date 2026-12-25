@@ -3,7 +3,6 @@ package com.nishan.shubhampowerconnect
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.rpc
 import io.github.jan.supabase.storage.storage
-import io.ktor.http.ContentType
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -138,15 +137,16 @@ suspend fun deleteBanner(adminUid: String, id: String) {
     }
 }
 
-/** Uploads a banner image chosen in the admin form and returns its public URL. */
+/** Uploads a banner image chosen in the admin form and returns its stable object URL. */
 class SupabaseBannerImageUploader {
 
     suspend fun uploadBannerImage(imageBytes: ByteArray): String {
-        val path = "banner_${getCurrentTimeMillis()}.jpg"
+        val type = validateImageUpload(imageBytes)
+        val path = "banner_${getCurrentTimeMillis()}.${type.extension}"
         val bucket = supabase.storage.from(BANNER_IMAGE_BUCKET)
         bucket.upload(path, imageBytes) {
             upsert = true
-            contentType = ContentType.Image.JPEG
+            contentType = type.contentType
         }
         return bucket.publicUrl(path)
     }

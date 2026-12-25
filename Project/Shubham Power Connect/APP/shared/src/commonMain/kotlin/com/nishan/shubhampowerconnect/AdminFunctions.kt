@@ -56,6 +56,34 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 import kotlin.random.Random
+import kotlinx.serialization.Serializable
+
+@Serializable
+private data class BrandDraft(
+    val name: String = "",
+    val country: String = "",
+)
+
+@Serializable
+private data class AddProductDraft(
+    val name: String = "",
+    val price: String = "",
+    val stock: String = "",
+    val desc: String = "",
+    val brandId: String? = null,
+    val categoryId: String? = null,
+    val gradeId: String? = null,
+)
+
+@Serializable
+private data class BannerDraft(
+    val title: String = "",
+    val subtitle: String = "",
+    val sortOrder: String = "0",
+    val dealId: String = "",
+    val isActive: Boolean = true,
+)
+
 @Composable
 fun AddCategory(
     modifier: Modifier= Modifier,
@@ -63,30 +91,26 @@ fun AddCategory(
     view: ()-> Unit={},
     back: ()-> Unit = {}
 ){
-    var name by remember{ mutableStateOf("") }
+    val draftStorage = rememberDraftStorage()
+    val draftKey = "add_category"
+    var name by remember { mutableStateOf(DraftStore.loadText(draftStorage, draftKey).orEmpty()) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var successMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(name) { DraftStore.saveText(draftStorage, draftKey, name) }
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF93051B),
-                        Color(0xFFC41036),
-                        Color(0xFFC62A4E)
-                    )
-                )
-            )
-            .safeDrawingPadding(),
+            .background(brush = Brush.verticalGradient(colors = listOf(Color(0xFF93051B), Color(0xFFC41036), Color(0xFFC62A4E))))
+            .safeDrawingPadding()
+            .padding(horizontal = responsiveSidePadding(AppLayout.MaxListWidth)),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ){
         Text(
             text = "Add Cateogry",
-            fontSize = 35.sp,
+            fontSize = 35.sp, lineHeight = 52.5.sp,
             fontWeight = FontWeight.Bold,
             color=Color.White
         )
@@ -97,11 +121,11 @@ fun AddCategory(
                 Spacer(Modifier.size(10.dp))
                 Text("       Enter"
                     ,
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color=Color.White)
                 Text("Category Name:",
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color=Color.White)
             }
@@ -109,7 +133,7 @@ fun AddCategory(
                 value = name,
                 onValueChange = { name = it },
                 singleLine = true,
-                textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
+                textStyle = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, color = Color(0xFF2D2D2D)),
                 cursorBrush = SolidColor(Color(0xFFEC5F5F)),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 modifier = Modifier
@@ -134,7 +158,7 @@ fun AddCategory(
                         if (name.isEmpty()) {
                             Text(
                                 text = "Category",
-                                fontSize = 14.sp,
+                                fontSize = 14.sp, lineHeight = 21.sp,
                                 color = Color.White
                             )
                         }
@@ -157,6 +181,7 @@ fun AddCategory(
                         when (val result = CatalogAdminRepository.createCategory(adminUid, trimmed, false, null)) {
                             is AppResult.Success -> {
                                 name = ""
+                                DraftStore.clear(draftStorage, draftKey)
                                 successMessage = "Category saved."
                             }
                             is AppResult.Failure -> errorMessage = result.error.message
@@ -181,26 +206,26 @@ fun AddCategory(
         ){
             Text(
                 text = "Save",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White
+                color = Color(0xFFFFD4D4)
             )
         }
         if (errorMessage != null) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             Text(
                 text = errorMessage!!,
-                color = Color(0xFFFFD4D4),
-                fontSize = 12.sp,
+                color = Color.White,
+                fontSize = 12.sp, lineHeight = 18.sp,
                 modifier = Modifier.padding(horizontal = 24.dp)
             )
         }
         if (successMessage != null) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             Text(
                 text = successMessage!!,
-                color = Color(0xFFB9F6CA),
-                fontSize = 12.sp
+                color = Color.White,
+                fontSize = 12.sp, lineHeight = 18.sp
             )
         }
         Spacer(modifier = Modifier.height(35.dp))
@@ -224,7 +249,7 @@ fun AddCategory(
             ) {
                 Text(
                     text = "View All Category",
-                    fontSize = 16.sp,
+                    fontSize = 16.sp, lineHeight = 24.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White
                 )
@@ -248,7 +273,7 @@ fun AddCategory(
         ){
             Text(
                 text = "Back",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White
             )
@@ -264,31 +289,30 @@ fun AddBrand(
     view: ()-> Unit={},
     back: ()-> Unit = {}
 ){
-    var name by remember{ mutableStateOf("") }
-    var country by remember { mutableStateOf("") }
+    val draftStorage = rememberDraftStorage()
+    val draftKey = "add_brand"
+    val draft = remember { DraftStore.load<BrandDraft>(draftStorage, draftKey) }
+    var name by remember { mutableStateOf(draft?.name.orEmpty()) }
+    var country by remember { mutableStateOf(draft?.country.orEmpty()) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var successMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(name, country) {
+        DraftStore.save(draftStorage, draftKey, BrandDraft(name = name, country = country))
+    }
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF93051B),
-                        Color(0xFFC41036),
-                        Color(0xFFC62A4E)
-                    )
-                )
-            )
-            .safeDrawingPadding(),
+            .background(brush = Brush.verticalGradient(colors = listOf(Color(0xFF93051B), Color(0xFFC41036), Color(0xFFC62A4E))))
+            .safeDrawingPadding()
+            .padding(horizontal = responsiveSidePadding(AppLayout.MaxListWidth)),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ){
         Text(
             text = "Add Brand",
-            fontSize = 35.sp,
+            fontSize = 35.sp, lineHeight = 52.5.sp,
             fontWeight = FontWeight.Bold,
             color=Color.White
         )
@@ -299,11 +323,11 @@ fun AddBrand(
                 Spacer(Modifier.size(10.dp))
                 Text("       Enter"
                     ,
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color=Color.White)
                 Text("Brand Name:",
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color=Color.White)
             }
@@ -311,7 +335,7 @@ fun AddBrand(
                 value = name,
                 onValueChange = { name = it },
                 singleLine = true,
-                textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
+                textStyle = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, color = Color(0xFF2D2D2D)),
                 cursorBrush = SolidColor(Color(0xFFEC5F5F)),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 modifier = Modifier
@@ -336,7 +360,7 @@ fun AddBrand(
                         if (name.isEmpty()) {
                             Text(
                                 text = "Brand",
-                                fontSize = 14.sp,
+                                fontSize = 14.sp, lineHeight = 21.sp,
                                 color = Color.White
                             )
                         }
@@ -352,11 +376,11 @@ fun AddBrand(
                 Spacer(Modifier.size(10.dp))
                 Text("    Country"
                     ,
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color=Color.White)
                 Text("of Origin:",
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color=Color.White)
             }
@@ -364,7 +388,7 @@ fun AddBrand(
                 value = country,
                 onValueChange = { country = it },
                 singleLine = true,
-                textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
+                textStyle = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, color = Color(0xFF2D2D2D)),
                 cursorBrush = SolidColor(Color(0xFFEC5F5F)),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 modifier = Modifier
@@ -389,7 +413,7 @@ fun AddBrand(
                         if (country.isEmpty()) {
                             Text(
                                 text = "Country",
-                                fontSize = 14.sp,
+                                fontSize = 14.sp, lineHeight = 21.sp,
                                 color = Color.White
                             )
                         }
@@ -413,6 +437,7 @@ fun AddBrand(
                             is AppResult.Success -> {
                                 name = ""
                                 country = ""
+                                DraftStore.clear(draftStorage, draftKey)
                                 successMessage = "Brand saved."
                             }
                             is AppResult.Failure -> errorMessage = result.error.message
@@ -437,26 +462,26 @@ fun AddBrand(
         ){
             Text(
                 text = "Save",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White
+                color = Color(0xFFFFD4D4)
             )
         }
         if (errorMessage != null) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             Text(
                 text = errorMessage!!,
-                color = Color(0xFFFFD4D4),
-                fontSize = 12.sp,
+                color = Color.White,
+                fontSize = 12.sp, lineHeight = 18.sp,
                 modifier = Modifier.padding(horizontal = 24.dp)
             )
         }
         if (successMessage != null) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             Text(
                 text = successMessage!!,
-                color = Color(0xFFB9F6CA),
-                fontSize = 12.sp
+                color = Color.White,
+                fontSize = 12.sp, lineHeight = 18.sp
             )
         }
         Spacer(modifier = Modifier.height(35.dp))
@@ -480,7 +505,7 @@ fun AddBrand(
             ) {
                 Text(
                     text = "View All Brands",
-                    fontSize = 16.sp,
+                    fontSize = 16.sp, lineHeight = 24.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White
                 )
@@ -504,7 +529,7 @@ fun AddBrand(
         ){
             Text(
                 text = "Back",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White
             )
@@ -528,22 +553,15 @@ fun AddGrade(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF93051B),
-                        Color(0xFFC41036),
-                        Color(0xFFC62A4E)
-                    )
-                )
-            )
-            .safeDrawingPadding(),
+            .background(brush = Brush.verticalGradient(colors = listOf(Color(0xFF93051B), Color(0xFFC41036), Color(0xFFC62A4E))))
+            .safeDrawingPadding()
+            .padding(horizontal = responsiveSidePadding(AppLayout.MaxListWidth)),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ){
         Text(
             text = "Add Grade",
-            fontSize = 35.sp,
+            fontSize = 35.sp, lineHeight = 52.5.sp,
             fontWeight = FontWeight.Bold,
             color=Color.White
         )
@@ -554,11 +572,11 @@ fun AddGrade(
                 Spacer(Modifier.size(10.dp))
                 Text("Enter"
                     ,
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color=Color.White)
                 Text("Grade",
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color=Color.White)
             }
@@ -566,7 +584,7 @@ fun AddGrade(
                 value = name,
                 onValueChange = { name = it },
                 singleLine = true,
-                textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
+                textStyle = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, color = Color(0xFF2D2D2D)),
                 cursorBrush = SolidColor(Color(0xFFEC5F5F)),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 modifier = Modifier
@@ -591,7 +609,7 @@ fun AddGrade(
                         if (name.isEmpty()) {
                             Text(
                                 text = "Grade",
-                                fontSize = 14.sp,
+                                fontSize = 14.sp, lineHeight = 21.sp,
                                 color = Color.White
                             )
                         }
@@ -638,26 +656,26 @@ fun AddGrade(
         ){
             Text(
                 text = "Save",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White
+                color = Color(0xFFFFD4D4)
             )
         }
         if (errorMessage != null) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             Text(
                 text = errorMessage!!,
-                color = Color(0xFFFFD4D4),
-                fontSize = 12.sp,
+                color = Color.White,
+                fontSize = 12.sp, lineHeight = 18.sp,
                 modifier = Modifier.padding(horizontal = 24.dp)
             )
         }
         if (successMessage != null) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             Text(
                 text = successMessage!!,
-                color = Color(0xFFB9F6CA),
-                fontSize = 12.sp
+                color = Color.White,
+                fontSize = 12.sp, lineHeight = 18.sp
             )
         }
         Spacer(modifier = Modifier.height(35.dp))
@@ -681,7 +699,7 @@ fun AddGrade(
             ) {
                 Text(
                     text = "View All Grades",
-                    fontSize = 16.sp,
+                    fontSize = 16.sp, lineHeight = 24.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White
                 )
@@ -705,7 +723,7 @@ fun AddGrade(
         ){
             Text(
                 text = "Back",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White
             )
@@ -723,14 +741,24 @@ fun AddProduct(
     view: ()-> Unit={},
     back: ()-> Unit = {}
 ){
-    var name by remember{ mutableStateOf("") }
-    var price by remember{ mutableStateOf("") }
-    var stock by remember{ mutableStateOf("") }
-    var desc by remember{ mutableStateOf("") }
+        val draftStorage = rememberDraftStorage()
+    val draftKey = "add_product"
+    val draft = remember { DraftStore.load<AddProductDraft>(draftStorage, draftKey) }
+    var name by remember { mutableStateOf(draft?.name.orEmpty()) }
+    var price by remember { mutableStateOf(draft?.price.orEmpty()) }
+    var stock by remember { mutableStateOf(draft?.stock.orEmpty()) }
+    var desc by remember { mutableStateOf(draft?.desc.orEmpty()) }
     var photoBytes by remember { mutableStateOf<ByteArray?>(null) }
-    var brandId by remember { mutableStateOf<String?>(null) }
-    var categoryId by remember { mutableStateOf<String?>(null) }
-    var gradeId by remember { mutableStateOf<String?>(null) }
+    var brandId by remember { mutableStateOf(draft?.brandId) }
+    var categoryId by remember { mutableStateOf(draft?.categoryId) }
+    var gradeId by remember { mutableStateOf(draft?.gradeId) }
+    LaunchedEffect(name, price, stock, desc, brandId, categoryId, gradeId) {
+        DraftStore.save(
+            draftStorage,
+            draftKey,
+            AddProductDraft(name, price, stock, desc, brandId, categoryId, gradeId),
+        )
+    }
     var brands by remember { mutableStateOf<List<Brand>>(emptyList()) }
     var categories by remember { mutableStateOf<List<Category>>(emptyList()) }
     var grades by remember { mutableStateOf<List<Grade>>(emptyList()) }
@@ -767,16 +795,9 @@ fun AddProduct(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF93051B),
-                        Color(0xFFC41036),
-                        Color(0xFFC62A4E)
-                    )
-                )
-            )
+            .background(brush = Brush.verticalGradient(colors = listOf(Color(0xFF93051B), Color(0xFFC41036), Color(0xFFC62A4E))))
             .safeDrawingPadding()
+            .padding(horizontal = responsiveSidePadding(AppLayout.MaxListWidth))
             .verticalScroll(rememberScrollState())
         ,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -784,7 +805,7 @@ fun AddProduct(
     ){
         Text(
             text = "Add Products",
-            fontSize = 35.sp,
+            fontSize = 35.sp, lineHeight = 52.5.sp,
             fontWeight = FontWeight.Bold,
             color=Color.White
         )
@@ -795,11 +816,11 @@ fun AddProduct(
                 Spacer(Modifier.size(10.dp))
                 Text("Enter"
                     ,
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color=Color.White)
                 Text("Name",
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color=Color.White)
             }
@@ -807,7 +828,7 @@ fun AddProduct(
                 value = name,
                 onValueChange = { name = it },
                 singleLine = true,
-                textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
+                textStyle = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, color = Color(0xFF2D2D2D)),
                 cursorBrush = SolidColor(Color(0xFFEC5F5F)),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 modifier = Modifier
@@ -832,7 +853,7 @@ fun AddProduct(
                         if (name.isEmpty()) {
                             Text(
                                 text = "Name",
-                                fontSize = 14.sp,
+                                fontSize = 14.sp, lineHeight = 21.sp,
                                 color = Color.White
                             )
                         }
@@ -848,11 +869,11 @@ fun AddProduct(
                 Spacer(Modifier.size(10.dp))
                 Text("Enter"
                     ,
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color=Color.White)
                 Text("Price",
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color=Color.White)
             }
@@ -860,7 +881,7 @@ fun AddProduct(
                 value = price,
                 onValueChange = { price = it },
                 singleLine = true,
-                textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
+                textStyle = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, color = Color(0xFF2D2D2D)),
                 cursorBrush = SolidColor(Color(0xFFEC5F5F)),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 modifier = Modifier
@@ -885,7 +906,7 @@ fun AddProduct(
                         if (price.isEmpty()) {
                             Text(
                                 text = "Price",
-                                fontSize = 14.sp,
+                                fontSize = 14.sp, lineHeight = 21.sp,
                                 color = Color.White
                             )
                         }
@@ -900,11 +921,11 @@ fun AddProduct(
             Column() {
                 Spacer(Modifier.size(10.dp))
                 Text("Enter",
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color=Color.White)
                 Text("Stock",
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color=Color.White)
             }
@@ -912,7 +933,7 @@ fun AddProduct(
                 value = stock,
                 onValueChange = { stock = it },
                 singleLine = true,
-                textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
+                textStyle = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, color = Color(0xFF2D2D2D)),
                 cursorBrush = SolidColor(Color(0xFFEC5F5F)),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier
@@ -937,7 +958,7 @@ fun AddProduct(
                         if (stock.isEmpty()) {
                             Text(
                                 text = "Stock quantity",
-                                fontSize = 14.sp,
+                                fontSize = 14.sp, lineHeight = 21.sp,
                                 color = Color.White
                             )
                         }
@@ -953,13 +974,13 @@ fun AddProduct(
                 Spacer(Modifier.size(10.dp))
                 Text(
                     "Enter",
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White
                 )
                 Text(
                     "Description",
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White
                 )
@@ -969,7 +990,7 @@ fun AddProduct(
                 value = desc,
                 onValueChange = { desc = it },
                 singleLine = true,
-                textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
+                textStyle = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, color = Color(0xFF2D2D2D)),
                 cursorBrush = SolidColor(Color(0xFFEC5F5F)),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 modifier = Modifier
@@ -994,7 +1015,7 @@ fun AddProduct(
                         if (desc.isEmpty()) {
                             Text(
                                 text = "Descrition",
-                                fontSize = 14.sp,
+                                fontSize = 14.sp, lineHeight = 21.sp,
                                 color = Color.White
                             )
                         }
@@ -1010,11 +1031,11 @@ fun AddProduct(
             Column() {
                 Spacer(Modifier.size(10.dp))
                 Text("Choose",
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color=Color.White)
                 Text("Image",
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color=Color.White)
             }
@@ -1034,7 +1055,7 @@ fun AddProduct(
                     } else {
                         "📷 Tap to choose an image"
                     },
-                    fontSize = 13.sp,
+                    fontSize = 13.sp, lineHeight = 19.5.sp,
                     color = Color.White
                 )
             }
@@ -1045,11 +1066,11 @@ fun AddProduct(
             Column() {
                 Spacer(Modifier.size(10.dp))
                 Text("Choose",
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color=Color.White)
                 Text("Grade",
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color=Color.White)
             }
@@ -1069,11 +1090,11 @@ fun AddProduct(
             Column() {
                 Spacer(Modifier.size(10.dp))
                 Text("Choose",
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color=Color.White)
                 Text("Brand",
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color=Color.White)
             }
@@ -1103,11 +1124,11 @@ fun AddProduct(
             Column() {
                 Spacer(Modifier.size(10.dp))
                 Text("Choose",
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color=Color.White)
                 Text("Category",
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color=Color.White)
             }
@@ -1165,6 +1186,7 @@ fun AddProduct(
                                 brandId = null
                                 categoryId = null
                                 gradeId = null
+                                DraftStore.clear(draftStorage, draftKey)
                                 successMessage = "Product saved."
                             }
                             is AppResult.Failure -> errorMessage = saveResult.error.message
@@ -1189,26 +1211,26 @@ fun AddProduct(
         ){
             Text(
                 text = "Save",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White
+                color = Color(0xFFFFD4D4)
             )
         }
         if (errorMessage != null) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             Text(
                 text = errorMessage!!,
-                color = Color(0xFFFFD4D4),
-                fontSize = 12.sp,
+                color = Color.White,
+                fontSize = 12.sp, lineHeight = 18.sp,
                 modifier = Modifier.padding(horizontal = 24.dp)
             )
         }
         if (successMessage != null) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             Text(
                 text = successMessage!!,
-                color = Color(0xFFB9F6CA),
-                fontSize = 12.sp
+                color = Color.White,
+                fontSize = 12.sp, lineHeight = 18.sp
             )
         }
         Spacer(modifier = Modifier.height(35.dp))
@@ -1232,7 +1254,7 @@ fun AddProduct(
             ) {
                 Text(
                     text = "View All Products",
-                    fontSize = 16.sp,
+                    fontSize = 16.sp, lineHeight = 24.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White
                 )
@@ -1256,7 +1278,7 @@ fun AddProduct(
         ){
             Text(
                 text = "Back",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White
             )
@@ -1371,7 +1393,9 @@ fun ViewAllProducts(
         }
     }
     Column(
-        Modifier.fillMaxSize()
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = responsiveSidePadding(AppLayout.MaxListWidth))
     )
     {
         Spacer(Modifier.size(10.dp))
@@ -1379,8 +1403,8 @@ fun ViewAllProducts(
             Text(
                 text = "All Products",
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 30.sp,
-                modifier = Modifier.padding(5.dp)
+                fontSize = 30.sp, lineHeight = 45.sp,
+                modifier = Modifier.padding(8.dp)
             )
             Box(
                 contentAlignment = Alignment.CenterEnd,
@@ -1390,18 +1414,18 @@ fun ViewAllProducts(
                     if (spreadsheetFilesSupported && codec != null) {
                         Text(
                             text = if (isWorkingSheet) "Importing…" else "Import",
-                            fontSize = 15.sp,
-                            color = Color.Red,
-                            modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                            fontSize = 15.sp, lineHeight = 22.5.sp,
+                            color = Color(0xFFB91C1C),
+                            modifier = Modifier.padding(top = 12.dp, end = 8.dp)
                                 .clickable(enabled = !isWorkingSheet) { picker.launch() }
                         )
 
                         Spacer(Modifier.size(10.dp))
                         Text(
                             text = "Export",
-                            fontSize = 15.sp,
-                            color = Color.Red,
-                            modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                            fontSize = 15.sp, lineHeight = 22.5.sp,
+                            color = Color(0xFFB91C1C),
+                            modifier = Modifier.padding(top = 12.dp, end = 8.dp)
                                 .clickable(enabled = !isWorkingSheet && products.isNotEmpty()) {
                                     val sheet = products.map { product ->
                                         ProductSheetRow(
@@ -1427,9 +1451,9 @@ fun ViewAllProducts(
                     }
                     Text(
                         text = "Back",
-                        fontSize = 15.sp,
-                        color = Color.Red,
-                        modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                        fontSize = 15.sp, lineHeight = 22.5.sp,
+                        color = Color(0xFFB91C1C),
+                        modifier = Modifier.padding(top = 12.dp, end = 8.dp)
                             .clickable(onClick = backed)
                     )
 
@@ -1440,8 +1464,8 @@ fun ViewAllProducts(
         if (sheetMessage != null) {
             Text(
                 text = sheetMessage!!,
-                fontSize = 12.sp,
-                color = Color(0xFF2D2D2D),
+                fontSize = 12.sp, lineHeight = 18.sp,
+                color = Color(0xFF212121),
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
@@ -1503,7 +1527,9 @@ fun ViewAllBrands(
         reloadKey++
     }
     Column(
-        Modifier.fillMaxSize()
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = responsiveSidePadding(AppLayout.MaxListWidth))
     )
     {
         Spacer(Modifier.size(10.dp))
@@ -1511,8 +1537,8 @@ fun ViewAllBrands(
             Text(
                 text = "All Brands",
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 30.sp,
-                modifier = Modifier.padding(5.dp)
+                fontSize = 30.sp, lineHeight = 45.sp,
+                modifier = Modifier.padding(8.dp)
             )
             Box(
                 contentAlignment = Alignment.CenterEnd,
@@ -1522,18 +1548,18 @@ fun ViewAllBrands(
                     if (sheetActions.supported) {
                         Text(
                             text = if (sheetActions.isWorking) "Importing…" else "Import",
-                            fontSize = 15.sp,
-                            color = Color.Red,
-                            modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                            fontSize = 15.sp, lineHeight = 22.5.sp,
+                            color = Color(0xFFB91C1C),
+                            modifier = Modifier.padding(top = 12.dp, end = 8.dp)
                                 .clickable(enabled = !sheetActions.isWorking) { sheetActions.import() }
                         )
 
                         Spacer(Modifier.size(10.dp))
                         Text(
                             text = "Export",
-                            fontSize = 15.sp,
-                            color = Color.Red,
-                            modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                            fontSize = 15.sp, lineHeight = 22.5.sp,
+                            color = Color(0xFFB91C1C),
+                            modifier = Modifier.padding(top = 12.dp, end = 8.dp)
                                 .clickable(enabled = !sheetActions.isWorking && rows.isNotEmpty()) {
                                     sheetActions.export()
                                 }
@@ -1543,9 +1569,9 @@ fun ViewAllBrands(
                     }
                     Text(
                         text = "Back",
-                        fontSize = 15.sp,
-                        color = Color.Red,
-                        modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                        fontSize = 15.sp, lineHeight = 22.5.sp,
+                        color = Color(0xFFB91C1C),
+                        modifier = Modifier.padding(top = 12.dp, end = 8.dp)
                             .clickable(onClick = backed)
                     )
 
@@ -1556,8 +1582,8 @@ fun ViewAllBrands(
         sheetActions.message?.let { message ->
             Text(
                 text = message,
-                fontSize = 12.sp,
-                color = Color(0xFF2D2D2D),
+                fontSize = 12.sp, lineHeight = 18.sp,
+                color = Color(0xFF212121),
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
@@ -1619,7 +1645,9 @@ fun ViewAllGrade(
         reloadKey++
     }
     Column(
-        Modifier.fillMaxSize()
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = responsiveSidePadding(AppLayout.MaxListWidth))
     )
     {
         Spacer(Modifier.size(10.dp))
@@ -1627,8 +1655,8 @@ fun ViewAllGrade(
             Text(
                 text = "All Grades",
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 30.sp,
-                modifier = Modifier.padding(5.dp)
+                fontSize = 30.sp, lineHeight = 45.sp,
+                modifier = Modifier.padding(8.dp)
             )
             Box(
                 contentAlignment = Alignment.CenterEnd,
@@ -1638,18 +1666,18 @@ fun ViewAllGrade(
                     if (sheetActions.supported) {
                         Text(
                             text = if (sheetActions.isWorking) "Importing…" else "Import",
-                            fontSize = 15.sp,
-                            color = Color.Red,
-                            modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                            fontSize = 15.sp, lineHeight = 22.5.sp,
+                            color = Color(0xFFB91C1C),
+                            modifier = Modifier.padding(top = 12.dp, end = 8.dp)
                                 .clickable(enabled = !sheetActions.isWorking) { sheetActions.import() }
                         )
 
                         Spacer(Modifier.size(10.dp))
                         Text(
                             text = "Export",
-                            fontSize = 15.sp,
-                            color = Color.Red,
-                            modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                            fontSize = 15.sp, lineHeight = 22.5.sp,
+                            color = Color(0xFFB91C1C),
+                            modifier = Modifier.padding(top = 12.dp, end = 8.dp)
                                 .clickable(enabled = !sheetActions.isWorking && rows.isNotEmpty()) {
                                     sheetActions.export()
                                 }
@@ -1659,9 +1687,9 @@ fun ViewAllGrade(
                     }
                     Text(
                         text = "Back",
-                        fontSize = 15.sp,
-                        color = Color.Red,
-                        modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                        fontSize = 15.sp, lineHeight = 22.5.sp,
+                        color = Color(0xFFB91C1C),
+                        modifier = Modifier.padding(top = 12.dp, end = 8.dp)
                             .clickable(onClick = backed)
                     )
 
@@ -1672,8 +1700,8 @@ fun ViewAllGrade(
         sheetActions.message?.let { message ->
             Text(
                 text = message,
-                fontSize = 12.sp,
-                color = Color(0xFF2D2D2D),
+                fontSize = 12.sp, lineHeight = 18.sp,
+                color = Color(0xFF212121),
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
@@ -1735,7 +1763,9 @@ fun ViewAllCategory(
         reloadKey++
     }
     Column(
-        Modifier.fillMaxSize()
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = responsiveSidePadding(AppLayout.MaxListWidth))
     )
     {
         Spacer(Modifier.size(10.dp))
@@ -1743,8 +1773,8 @@ fun ViewAllCategory(
             Text(
                 text = "All Categories",
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 30.sp,
-                modifier = Modifier.padding(5.dp)
+                fontSize = 30.sp, lineHeight = 45.sp,
+                modifier = Modifier.padding(8.dp)
             )
             Box(
                 contentAlignment = Alignment.CenterEnd,
@@ -1754,18 +1784,18 @@ fun ViewAllCategory(
                     if (sheetActions.supported) {
                         Text(
                             text = if (sheetActions.isWorking) "Importing…" else "Import",
-                            fontSize = 15.sp,
-                            color = Color.Red,
-                            modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                            fontSize = 15.sp, lineHeight = 22.5.sp,
+                            color = Color(0xFFB91C1C),
+                            modifier = Modifier.padding(top = 12.dp, end = 8.dp)
                                 .clickable(enabled = !sheetActions.isWorking) { sheetActions.import() }
                         )
 
                         Spacer(Modifier.size(10.dp))
                         Text(
                             text = "Export",
-                            fontSize = 15.sp,
-                            color = Color.Red,
-                            modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                            fontSize = 15.sp, lineHeight = 22.5.sp,
+                            color = Color(0xFFB91C1C),
+                            modifier = Modifier.padding(top = 12.dp, end = 8.dp)
                                 .clickable(enabled = !sheetActions.isWorking && rows.isNotEmpty()) {
                                     sheetActions.export()
                                 }
@@ -1775,9 +1805,9 @@ fun ViewAllCategory(
                     }
                     Text(
                         text = "Back",
-                        fontSize = 15.sp,
-                        color = Color.Red,
-                        modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                        fontSize = 15.sp, lineHeight = 22.5.sp,
+                        color = Color(0xFFB91C1C),
+                        modifier = Modifier.padding(top = 12.dp, end = 8.dp)
                             .clickable(onClick = backed)
                     )
 
@@ -1788,8 +1818,8 @@ fun ViewAllCategory(
         sheetActions.message?.let { message ->
             Text(
                 text = message,
-                fontSize = 12.sp,
-                color = Color(0xFF2D2D2D),
+                fontSize = 12.sp, lineHeight = 18.sp,
+                color = Color(0xFF212121),
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
@@ -1826,12 +1856,22 @@ fun ManageBanners(
 ) {
     var banners by remember { mutableStateOf<List<Banner>>(emptyList()) }
     var deals by remember { mutableStateOf<List<Deal>>(emptyList()) }
-    var dealId by remember { mutableStateOf("") }
-    var title by remember { mutableStateOf("") }
-    var subtitle by remember { mutableStateOf("") }
-    var sortOrder by remember { mutableStateOf("0") }
-    var isActive by remember { mutableStateOf(true) }
+    val draftStorage = rememberDraftStorage()
+    val draftKey = "add_banner"
+    val draft = remember { DraftStore.load<BannerDraft>(draftStorage, draftKey) }
+    var dealId by remember { mutableStateOf(draft?.dealId.orEmpty()) }
+    var title by remember { mutableStateOf(draft?.title.orEmpty()) }
+    var subtitle by remember { mutableStateOf(draft?.subtitle.orEmpty()) }
+    var sortOrder by remember { mutableStateOf(draft?.sortOrder ?: "0") }
+    var isActive by remember { mutableStateOf(draft?.isActive ?: true) }
     var photoBytes by remember { mutableStateOf<ByteArray?>(null) }
+    LaunchedEffect(title, subtitle, sortOrder, dealId, isActive) {
+        DraftStore.save(
+            draftStorage,
+            draftKey,
+            BannerDraft(title, subtitle, sortOrder, dealId, isActive),
+        )
+    }
     var isLoading by remember { mutableStateOf(true) }
     var isSaving by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -1858,9 +1898,9 @@ fun ManageBanners(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFFF7F7F8))
+            .background(Color(0xFFF5F5F5))
             .verticalScroll(rememberScrollState())
-            .padding(12.dp)
+            .padding(horizontal = responsiveSidePadding(AppLayout.MaxListWidth, 12.dp), vertical = 12.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1869,14 +1909,14 @@ fun ManageBanners(
             Text(
                 text = "Promotional Banners",
                 fontWeight = FontWeight.Bold,
-                fontSize = 24.sp,
-                color = Color(0xFF111827),
+                fontSize = 24.sp, lineHeight = 36.sp,
+                color = Color(0xFF212121),
                 modifier = Modifier.weight(1f)
             )
             Text(
                 text = "Back",
-                fontSize = 15.sp,
-                color = Color(0xFFC41036),
+                fontSize = 15.sp, lineHeight = 22.5.sp,
+                color = Color(0xFFD71935),
                 modifier = Modifier
                     .padding(8.dp)
                     .clickable(onClick = back)
@@ -1884,7 +1924,7 @@ fun ManageBanners(
         }
         Text(
             text = "Active banners rotate as a slider at the top of the home screen.",
-            fontSize = 13.sp,
+            fontSize = 13.sp, lineHeight = 19.5.sp,
             color = Color(0xFF6B7280),
             modifier = Modifier.padding(bottom = 12.dp)
         )
@@ -1893,15 +1933,15 @@ fun ManageBanners(
             Text(
                 text = it,
                 color = Color(0xFFB91C1C),
-                fontSize = 13.sp,
+                fontSize = 13.sp, lineHeight = 19.5.sp,
                 modifier = Modifier.padding(bottom = 8.dp)
             )
         }
         successMessage?.let {
             Text(
                 text = it,
-                color = Color(0xFF15803D),
-                fontSize = 13.sp,
+                color = Color(0xFF2E7D32),
+                fontSize = 13.sp, lineHeight = 19.5.sp,
                 modifier = Modifier.padding(bottom = 8.dp)
             )
         }
@@ -1909,15 +1949,15 @@ fun ManageBanners(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color.White, RoundedCornerShape(12.dp))
+                .background(Color(0xFFF5F5F5), RoundedCornerShape(12.dp))
                 .padding(12.dp)
         ) {
             Column {
                 Text(
                     text = "New banner",
-                    fontSize = 16.sp,
+                    fontSize = 16.sp, lineHeight = 24.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF111827)
+                    color = Color(0xFF212121)
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
@@ -1961,19 +2001,19 @@ fun ManageBanners(
                 ) {
                     Text(
                         text = if (photoBytes == null) "No image chosen" else "Image ready to upload",
-                        fontSize = 13.sp,
-                        color = if (photoBytes == null) Color(0xFF6B7280) else Color(0xFF15803D)
+                        fontSize = 13.sp, lineHeight = 19.5.sp,
+                        color = if (photoBytes == null) Color(0xFF6B7280) else Color(0xFF2E7D32)
                     )
                     Text(
                         text = if (isActive) "Shown to customers" else "Hidden",
-                        fontSize = 13.sp,
+                        fontSize = 13.sp, lineHeight = 19.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (isActive) Color(0xFF15803D) else Color(0xFF6B7280),
+                        color = if (isActive) Color(0xFF2E7D32) else Color(0xFF6B7280),
                         modifier = Modifier.clickable { isActive = !isActive }
                     )
                 }
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(
                         onClick = { imagePickerLauncher.launch() },
                         shape = RoundedCornerShape(8.dp),
@@ -2013,6 +2053,7 @@ fun ManageBanners(
                                         dealId = ""
                                         isActive = true
                                         photoBytes = null
+                                        DraftStore.clear(draftStorage, draftKey)
                                         successMessage = "Banner added."
                                         reloadKey++
                                     }
@@ -2023,12 +2064,12 @@ fun ManageBanners(
                         },
                         enabled = !isSaving,
                         shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC41036)),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD71935)),
                         modifier = Modifier.weight(1f)
                     ) {
                         if (isSaving) {
                             CircularProgressIndicator(
-                                color = Color.White,
+                                color = Color(0xFF212121),
                                 strokeWidth = 2.dp,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -2043,9 +2084,9 @@ fun ManageBanners(
         Spacer(Modifier.height(16.dp))
         Text(
             text = "All banners",
-            fontSize = 18.sp,
+            fontSize = 18.sp, lineHeight = 27.sp,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF111827),
+            color = Color(0xFF212121),
             modifier = Modifier.padding(bottom = 8.dp)
         )
 
@@ -2056,12 +2097,12 @@ fun ManageBanners(
                     .height(120.dp),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(color = Color(0xFFC41036))
+                CircularProgressIndicator(color = Color(0xFFD71935))
             }
         } else if (banners.isEmpty()) {
             Text(
                 text = "There are no banners yet.",
-                fontSize = 14.sp,
+                fontSize = 14.sp, lineHeight = 21.sp,
                 color = Color(0xFF6B7280),
                 modifier = Modifier.padding(vertical = 12.dp)
             )
@@ -2089,14 +2130,15 @@ private fun BannerAdminRow(
     var isBusy by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showDealPicker by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val linkedDeal = deals.firstOrNull { it.id == banner.dealId }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color.White, RoundedCornerShape(12.dp))
-            .padding(10.dp)
+            .background(Color(0xFFF5F5F5), RoundedCornerShape(12.dp))
+            .padding(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             AsyncImage(
@@ -2106,30 +2148,30 @@ private fun BannerAdminRow(
                 modifier = Modifier
                     .size(width = 84.dp, height = 56.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFFE5E7EB))
+                    .background(Color(0xFFE0E0E0))
             )
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 10.dp)
+                    .padding(horizontal = 12.dp)
             ) {
                 Text(
                     text = banner.title.ifBlank { "Untitled banner" },
-                    fontSize = 14.sp,
+                    fontSize = 14.sp, lineHeight = 21.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF111827)
+                    color = Color(0xFF212121)
                 )
                 if (banner.subtitle.isNotBlank()) {
                     Text(
                         text = banner.subtitle,
-                        fontSize = 12.sp,
+                        fontSize = 12.sp, lineHeight = 18.sp,
                         color = Color(0xFF6B7280)
                     )
                 }
                 Text(
                     text = if (banner.isActive) "Active" else "Hidden",
-                    fontSize = 12.sp,
-                    color = if (banner.isActive) Color(0xFF15803D) else Color(0xFF6B7280)
+                    fontSize = 12.sp, lineHeight = 18.sp,
+                    color = if (banner.isActive) Color(0xFF2E7D32) else Color(0xFF6B7280)
                 )
                 Text(
                     text = if (linkedDeal != null) {
@@ -2137,26 +2179,26 @@ private fun BannerAdminRow(
                     } else {
                         "No deal linked"
                     },
-                    fontSize = 12.sp,
-                    color = Color(0xFF374151),
+                    fontSize = 12.sp, lineHeight = 18.sp,
+                    color = Color(0xFF6B7280),
                 )
                 errorMessage?.let {
-                    Text(text = it, fontSize = 11.sp, color = Color(0xFFB91C1C))
+                    Text(text = it, fontSize = 11.sp, lineHeight = 16.5.sp, color = Color(0xFFB91C1C))
                 }
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = "Link deal",
-                    fontSize = 13.sp,
-                    color = Color(0xFFC41036),
+                    fontSize = 13.sp, lineHeight = 19.5.sp,
+                    color = Color(0xFFD71935),
                     modifier = Modifier
                         .clickable(enabled = !isBusy) { showDealPicker = true }
-                        .padding(vertical = 6.dp)
+                        .padding(vertical = 8.dp)
                 )
                 Text(
                     text = if (banner.isActive) "Hide" else "Show",
-                    fontSize = 13.sp,
-                    color = Color(0xFFC41036),
+                    fontSize = 13.sp, lineHeight = 19.5.sp,
+                    color = Color(0xFFD71935),
                     modifier = Modifier
                         .clickable(enabled = !isBusy) {
                             scope.launch {
@@ -2169,25 +2211,18 @@ private fun BannerAdminRow(
                                 isBusy = false
                             }
                         }
-                        .padding(vertical = 6.dp)
+                        .padding(vertical = 8.dp)
                 )
                 Text(
                     text = "Delete",
-                    fontSize = 13.sp,
+                    fontSize = 13.sp, lineHeight = 19.5.sp,
                     color = Color(0xFF6B7280),
                     modifier = Modifier
                         .clickable(enabled = !isBusy) {
-                            scope.launch {
-                                isBusy = true
-                                errorMessage = null
-                                when (val result = BannersRepository.deleteBanner(adminUid, banner.id)) {
-                                    is AppResult.Success -> onChanged()
-                                    is AppResult.Failure -> errorMessage = result.error.message
-                                }
-                                isBusy = false
-                            }
+                            errorMessage = null
+                            showDeleteConfirm = true
                         }
-                        .padding(vertical = 6.dp)
+                        .padding(vertical = 8.dp)
                 )
             }
         }
@@ -2224,18 +2259,18 @@ private fun BannerAdminRow(
                                         isBusy = false
                                     }
                                 }
-                                .padding(vertical = 10.dp),
+                                .padding(vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = if (option.id == banner.dealId) "● " else "○ ",
-                                fontSize = 13.sp,
-                                color = Color(0xFFC41036)
+                                fontSize = 13.sp, lineHeight = 19.5.sp,
+                                color = Color(0xFFD71935)
                             )
                             Text(
                                 text = option.name,
-                                fontSize = 14.sp,
-                                color = Color(0xFF111827)
+                                fontSize = 14.sp, lineHeight = 21.sp,
+                                color = Color(0xFF212121)
                             )
                         }
                     }
@@ -2244,14 +2279,38 @@ private fun BannerAdminRow(
             confirmButton = {
                 Text(
                     text = "Close",
-                    fontSize = 14.sp,
+                    fontSize = 14.sp, lineHeight = 21.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFFC41036),
+                    color = Color(0xFFD71935),
                     modifier = Modifier
                         .clickable { showDealPicker = false }
                         .padding(8.dp)
                 )
             },
+        )
+    }
+
+    if (showDeleteConfirm) {
+        ConfirmDeleteDialog(
+            title = "Delete banner?",
+            message = "This banner will be removed from the home page. This cannot be undone.",
+            isWorking = isBusy,
+            errorMessage = errorMessage,
+            onConfirm = {
+                scope.launch {
+                    isBusy = true
+                    errorMessage = null
+                    when (val result = BannersRepository.deleteBanner(adminUid, banner.id)) {
+                        is AppResult.Success -> {
+                            showDeleteConfirm = false
+                            onChanged()
+                        }
+                        is AppResult.Failure -> errorMessage = result.error.message
+                    }
+                    isBusy = false
+                }
+            },
+            onDismiss = { showDeleteConfirm = false },
         )
     }
 }
@@ -2272,15 +2331,7 @@ fun AddAdmin(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF93051B),
-                        Color(0xFFC41036),
-                        Color(0xFFC62A4E)
-                    )
-                )
-            )
+            .background(brush = Brush.verticalGradient(colors = listOf(Color(0xFF93051B), Color(0xFFC41036), Color(0xFFC62A4E))))
             .safeDrawingPadding()
             .imePadding(),
         contentAlignment = Alignment.Center
@@ -2296,7 +2347,7 @@ fun AddAdmin(
     ){
         Text(
             text = "Admin Create",
-            fontSize = 35.sp,
+            fontSize = 35.sp, lineHeight = 52.5.sp,
             fontWeight = FontWeight.Bold,
             color=Color.White
         )
@@ -2307,13 +2358,13 @@ fun AddAdmin(
                 Spacer(Modifier.size(10.dp))
                 Text("Enter"
                     ,
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color=Color.White)
                 Text("Number:",
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color=Color.White)
+                    color=Color(0xFFFFD4D4))
             }
             BasicTextField(
                 value = number,
@@ -2323,7 +2374,7 @@ fun AddAdmin(
                     successMessage = ""
                 },
                 singleLine = true,
-                textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
+                textStyle = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, color = Color(0xFF2D2D2D)),
                 cursorBrush = SolidColor(Color(0xFFEC5F5F)),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 modifier = Modifier
@@ -2348,7 +2399,7 @@ fun AddAdmin(
                         if (number.isEmpty()) {
                             Text(
                                 text = "Number",
-                                fontSize = 14.sp,
+                                fontSize = 14.sp, lineHeight = 21.sp,
                                 color = Color.White
                             )
                         }
@@ -2364,7 +2415,7 @@ fun AddAdmin(
                 Spacer(Modifier.size(30.dp))
                 Text(
                     "Password:",
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White
                 )
@@ -2377,7 +2428,7 @@ fun AddAdmin(
                     successMessage = ""
                 },
                 singleLine = true,
-                textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
+                textStyle = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, color = Color(0xFF2D2D2D)),
                 cursorBrush = SolidColor(Color(0xFFEC5F5F)),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 visualTransformation = if (passwordVisible) {
@@ -2411,7 +2462,7 @@ fun AddAdmin(
                             if (password.isEmpty()) {
                                 Text(
                                     text = "Password",
-                                    fontSize = 14.sp,
+                                    fontSize = 14.sp, lineHeight = 21.sp,
                                     color = Color.White
                                 )
                             }
@@ -2419,7 +2470,7 @@ fun AddAdmin(
                         }
                         Text(
                             text = if (passwordVisible) "Hide" else "Show",
-                            fontSize = 13.sp,
+                            fontSize = 13.sp, lineHeight = 19.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White,
                             modifier = Modifier
@@ -2434,16 +2485,16 @@ fun AddAdmin(
             Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = errorMessage,
-                fontSize = 14.sp,
-                color = Color.White
+                fontSize = 14.sp, lineHeight = 21.sp,
+                color = Color(0xFFFFD4D4)
             )
         }
         if (successMessage.isNotEmpty()) {
             Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = successMessage,
-                fontSize = 14.sp,
-                color = Color.White
+                fontSize = 14.sp, lineHeight = 21.sp,
+                color = Color(0xFFB9F6CA)
             )
         }
         Spacer(modifier = Modifier.height(20.dp))
@@ -2495,7 +2546,7 @@ fun AddAdmin(
             } else {
                 Text(
                     text = "Save",
-                    fontSize = 16.sp,
+                    fontSize = 16.sp, lineHeight = 24.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White
                 )
@@ -2519,7 +2570,7 @@ fun AddAdmin(
         ){
             Text(
                 text = "Back",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White
             )
@@ -2556,29 +2607,22 @@ fun ForgetPasswordProcess(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF93051B),
-                        Color(0xFFC41036),
-                        Color(0xFFC62A4E)
-                    )
-                )
-            )
-            .safeDrawingPadding(),
+            .background(brush = Brush.verticalGradient(colors = listOf(Color(0xFF93051B), Color(0xFFC41036), Color(0xFFC62A4E))))
+            .safeDrawingPadding()
+            .padding(horizontal = responsiveSidePadding(AppLayout.MaxListWidth)),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Text(
             text = "Forget Password",
-            fontSize = 35.sp,
+            fontSize = 35.sp, lineHeight = 52.5.sp,
             fontWeight = FontWeight.Bold,
             color = Color.White
         )
         Spacer(modifier = Modifier.height(12.dp))
         Text(
             text = "Generate a 6-digit code and read it to the customer.",
-            fontSize = 14.sp,
+            fontSize = 14.sp, lineHeight = 21.sp,
             color = Color.White
         )
         Spacer(modifier = Modifier.height(30.dp))
@@ -2588,13 +2632,13 @@ fun ForgetPasswordProcess(
                 Spacer(Modifier.size(10.dp))
                 Text(
                     "Customer",
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White
                 )
                 Text(
                     "Number:",
-                    fontSize = 15.sp,
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White
                 )
@@ -2608,7 +2652,7 @@ fun ForgetPasswordProcess(
                     code = ""
                 },
                 singleLine = true,
-                textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
+                textStyle = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, color = Color(0xFF2D2D2D)),
                 cursorBrush = SolidColor(Color(0xFFEC5F5F)),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 modifier = Modifier
@@ -2633,7 +2677,7 @@ fun ForgetPasswordProcess(
                         if (number.isEmpty()) {
                             Text(
                                 text = "Number",
-                                fontSize = 14.sp,
+                                fontSize = 14.sp, lineHeight = 21.sp,
                                 color = Color.White
                             )
                         }
@@ -2646,13 +2690,13 @@ fun ForgetPasswordProcess(
             Spacer(modifier = Modifier.height(30.dp))
             Text(
                 text = "Reset code",
-                fontSize = 14.sp,
+                fontSize = 14.sp, lineHeight = 21.sp,
                 color = Color.White
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = code,
-                fontSize = 40.sp,
+                fontSize = 40.sp, lineHeight = 60.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 8.sp,
                 color = Color.White,
@@ -2669,16 +2713,16 @@ fun ForgetPasswordProcess(
             Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = errorMessage,
-                fontSize = 14.sp,
-                color = Color.White
+                fontSize = 14.sp, lineHeight = 21.sp,
+                color = Color(0xFFFFD4D4)
             )
         }
         if (successMessage.isNotEmpty()) {
             Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = successMessage,
-                fontSize = 14.sp,
-                color = Color.White
+                fontSize = 14.sp, lineHeight = 21.sp,
+                color = Color(0xFFB9F6CA)
             )
         }
         Spacer(modifier = Modifier.height(20.dp))
@@ -2727,7 +2771,7 @@ fun ForgetPasswordProcess(
             } else {
                 Text(
                     text = "Generate Code",
-                    fontSize = 16.sp,
+                    fontSize = 16.sp, lineHeight = 24.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White
                 )
@@ -2751,7 +2795,7 @@ fun ForgetPasswordProcess(
         ) {
             Text(
                 text = "Back",
-                fontSize = 16.sp,
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White
             )
@@ -2766,7 +2810,9 @@ fun ViewAllUsers(
 ){
     var isempty by remember { mutableStateOf(true) }
     Column(
-        Modifier.fillMaxSize()
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = responsiveSidePadding(AppLayout.MaxListWidth))
     )
     {
         Spacer(Modifier.size(10.dp))
@@ -2774,8 +2820,8 @@ fun ViewAllUsers(
             Text(
                 text = "All Users",
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 30.sp,
-                modifier = Modifier.padding(5.dp)
+                fontSize = 30.sp, lineHeight = 45.sp,
+                modifier = Modifier.padding(8.dp)
             )
             Box(
                 contentAlignment = Alignment.CenterEnd,
@@ -2784,9 +2830,9 @@ fun ViewAllUsers(
                 Spacer(Modifier.size(10.dp))
                 Text(
                     text = "Back",
-                    fontSize = 15.sp,
-                    color = Color.Red,
-                    modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
+                    color = Color(0xFFB91C1C),
+                    modifier = Modifier.padding(top = 12.dp, end = 8.dp)
                         .clickable(onClick = backed)
                 )
 
@@ -2801,7 +2847,7 @@ fun ViewAllUsers(
                             .background(
                                 Color(0xFFFFFFFF)
                             )
-                            .padding(10.dp)
+                            .padding(12.dp)
                             .fillMaxWidth()
                             .height(50.dp),
                         Alignment.Center
@@ -2817,7 +2863,7 @@ fun ViewAllUsers(
                             .background(
                                 Color(0xFFFFFFFF)
                             )
-                            .padding(10.dp)
+                            .padding(12.dp)
                             .fillMaxWidth()
                             .height(50.dp)
                             .clickable(onClick = { }), //onclick should ask for delete or edit

@@ -61,7 +61,7 @@ class OrderHistoryViewModel(
     fun retry() = reload()
 
     fun loadMore() {
-        loadJob = viewModelScope.launch { OrdersRepository.loadMore() }
+        viewModelScope.launch { OrdersRepository.loadMore() }
     }
 
     fun selectOrder(order: Order?) {

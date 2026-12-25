@@ -12,6 +12,16 @@ object ProfileRepository {
             com.nishan.shubhampowerconnect.loadProfile(uid)
         }
 
+    suspend fun deleteAccount(uid: String): AppResult<Unit> =
+        appResultOf("Could not delete your account.") {
+            com.nishan.shubhampowerconnect.deleteAccount(uid)
+        }
+
+    suspend fun saveEmail(uid: String, email: String): AppResult<Unit> =
+        appResultOf("Could not save your email address.") {
+            com.nishan.shubhampowerconnect.saveContactEmail(uid, email)
+        }
+
     suspend fun saveProfile(
         uid: String,
         name: String,

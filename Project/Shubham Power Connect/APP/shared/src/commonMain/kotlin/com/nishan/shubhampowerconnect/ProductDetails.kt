@@ -12,6 +12,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,12 +43,14 @@ fun ProductDetailScreen(
     val sameBrand = state.sameBrand
     val sameGrade = state.sameGrade
     val sameCategory = state.sameCategory
+    var showImagePreview by remember(current?.id) { mutableStateOf(false) }
+    val previewUrl = rememberSignedStorageUrl(current?.imageUrl.orEmpty())
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xFFFFFFFF))
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = responsiveSidePadding(AppLayout.MaxListWidth, 16.dp), vertical = 12.dp)
     ) {
         Spacer(Modifier.size(10.dp))
         Row(
@@ -56,8 +61,8 @@ fun ProductDetailScreen(
         ) {
             Text(
                 text = "Back",
-                color = Color(0xFFC01C28),
-                fontSize = 16.sp,
+                color = Color(0xFFD71935),
+                fontSize = 16.sp, lineHeight = 24.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier
                     .clickable { onBackClick() }
@@ -66,14 +71,11 @@ fun ProductDetailScreen(
         }
 
         if (isLoading) {
-            Box(
+            ProductDetailSkeleton(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator(color = Color(0xFF93051B))
-            }
+            )
         } else if (errorMessage != null || current == null) {
             Box(
                 modifier = Modifier
@@ -83,8 +85,8 @@ fun ProductDetailScreen(
             ) {
                 Text(
                     text = errorMessage ?: "This product is no longer available.",
-                    color = Color(0xFF93051B),
-                    fontSize = 15.sp
+                    color = Color(0xFFD71935),
+                    fontSize = 15.sp, lineHeight = 22.5.sp
                 )
             }
         } else {
@@ -96,63 +98,88 @@ fun ProductDetailScreen(
             ) {
                 Spacer(modifier = Modifier.height(12.dp))
 
-                RemoteImage(
-                    url = current.imageUrl,
-                    contentDescription = current.name,
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(220.dp)
                         .padding(horizontal = 24.dp)
-                        .clip(RoundedCornerShape(10.dp)),
-                )
+                        .clickable(enabled = current.imageUrl.isNotBlank()) {
+                            showImagePreview = true
+                        },
+                ) {
+                    RemoteImage(
+                        url = current.imageUrl,
+                        contentDescription = current.name,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                    )
+                    if (current.imageUrl.isNotBlank()) {
+                        Text(
+                            text = "Tap image to preview",
+                            color = Color.White,
+                            fontSize = 11.sp, lineHeight = 16.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(AppSpacing.S)
+                                .background(AppColors.Accent, RoundedCornerShape(4.dp))
+                                .padding(horizontal = AppSpacing.S, vertical = AppSpacing.XS),
+                        )
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(20.dp))
 
                 Text(
                     text = current.name,
-                    color = Color(0xFF111827),
-                    fontSize = 28.sp,
+                    color = Color(0xFF212121),
+                    fontSize = 28.sp, lineHeight = 42.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 5.dp)
+                    modifier = Modifier.padding(horizontal = 8.dp)
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = "Brand: ${current.brandName.ifBlank { "—" }}",
-                        color = Color(0xFF111827),
-                        fontSize = 16.sp
+                        color = Color(0xFF212121),
+                        fontSize = 16.sp, lineHeight = 24.sp
                     )
                     Text(
                         text = "Category: ${current.categoryName.ifBlank { "—" }}",
-                        color = Color(0xFF111827),
-                        fontSize = 16.sp
+                        color = Color(0xFF212121),
+                        fontSize = 16.sp, lineHeight = 24.sp
                     )
                     Text(
                         text = "Grade: ${current.gradeName.ifBlank { "—" }}",
-                        color = Color(0xFF111827),
-                        fontSize = 16.sp
+                        color = Color(0xFF212121),
+                        fontSize = 16.sp, lineHeight = 24.sp
                     )
-                    Text(
-                        text = if (current.stockQuantity > 0) {
-                            "In stock: ${current.stockQuantity}"
-                        } else {
-                            "Out of stock"
-                        },
-                        color = if (current.stockQuantity > 0) Color(0xFF2E7D32) else Color(0xFFC01C28),
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = if (current.stockQuantity > 0) {
+                                "In stock: ${current.stockQuantity}"
+                            } else {
+                                "Out of stock"
+                            },
+                            color = if (current.stockQuantity > 0) Color(0xFF2E7D32) else Color(0xFFB91C1C),
+                            fontSize = 16.sp, lineHeight = 24.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(Modifier.width(AppSpacing.S))
+                        InfoTooltip("Stock shows how many units are available to order right now.")
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Text(
                     text = "Rs ${formatPrice(current.price)}",
-                    color = Color(0xFF111827),
-                    fontSize = 28.sp,
+                    color = Color(0xFF212121),
+                    fontSize = 28.sp, lineHeight = 42.sp,
                     fontWeight = FontWeight.Bold
                 )
 
@@ -160,8 +187,8 @@ fun ProductDetailScreen(
 
                 Text(
                     text = current.description.ifBlank { "No description available." },
-                    color = Color(0xFF111827),
-                    fontSize = 16.sp,
+                    color = Color(0xFF212121),
+                    fontSize = 16.sp, lineHeight = 24.sp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 50.dp)
@@ -177,8 +204,8 @@ fun ProductDetailScreen(
                 ) {
                     Text(
                         text = "Reviews",
-                        color = Color(0xFF111827),
-                        fontSize = 16.sp,
+                        color = Color(0xFF212121),
+                        fontSize = 16.sp, lineHeight = 24.sp,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -218,8 +245,8 @@ fun ProductDetailScreen(
                     ) {
                         Text(
                             text = "Qty",
-                            color = Color(0xFF111827),
-                            fontSize = 15.sp,
+                            color = Color(0xFF212121),
+                            fontSize = 15.sp, lineHeight = 22.5.sp,
                             fontWeight = FontWeight.Medium
                         )
                         Spacer(Modifier.size(10.dp))
@@ -229,7 +256,7 @@ fun ProductDetailScreen(
                             max = current.stockQuantity
                         )
                     }
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
                 }
                 Button(
                     onClick = {
@@ -239,8 +266,8 @@ fun ProductDetailScreen(
                     enabled = current.stockQuantity > 0,
                     shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFC62A4E),
-                        disabledContainerColor = Color(0xFFD1D5DB),
+                        containerColor = Color(0xFFD71935),
+                        disabledContainerColor = Color(0xFFE0E0E0),
                         disabledContentColor = Color(0xFF6B7280)
                     ),
                     modifier = Modifier
@@ -254,21 +281,29 @@ fun ProductDetailScreen(
                             "Out of stock"
                         },
                         color = if (current.stockQuantity > 0) Color(0xFFFFFFFF) else Color(0xFF6B7280),
-                        fontSize = 16.sp,
+                        fontSize = 16.sp, lineHeight = 24.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
                 if (state.addedToCart) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     Text(
                         text = "Added to cart · ${state.cartItemCount} item(s)",
                         color = Color(0xFF2E7D32),
-                        fontSize = 13.sp,
+                        fontSize = 13.sp, lineHeight = 19.5.sp,
                         fontWeight = FontWeight.Medium
                     )
                 }
             }
         }
+    }
+
+    if (showImagePreview && previewUrl.isNotBlank()) {
+        ImagePreviewDialog(
+            imageUrl = previewUrl,
+            contentDescription = current?.name,
+            onDismiss = { showImagePreview = false },
+        )
     }
 }
 
@@ -281,7 +316,7 @@ private fun RecommendationRow(
     Spacer(Modifier.size(10.dp))
     Text(title, fontWeight = FontWeight.Bold)
     Spacer(Modifier.size(6.dp))
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         items(products, key = { it.id }) { item ->
             ProductCard(
                 product = item,

@@ -25,6 +25,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +38,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+
+@Serializable
+private data class CatalogEditDraft(
+    val name: String = "",
+    val country: String = "",
+    val exclusive: Boolean = false,
+    val brandId: String? = null,
+)
 
 /**
  * Helpers behind the existing admin screens: the list body fills the placeholders
@@ -157,16 +167,14 @@ fun CatalogListBody(
     if (errorMessage != null) {
         Text(
             text = errorMessage,
-            color = Color.Red,
-            fontSize = 12.sp,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            color = Color(0xFFB91C1C),
+            fontSize = 12.sp, lineHeight = 18.sp,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
         )
     }
 
     if (isLoading) {
-        Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = Color(0xFF93051B))
-        }
+        ListSkeleton(rows = 4, contentPadding = 0.dp)
         return
     }
 
@@ -176,7 +184,7 @@ fun CatalogListBody(
                 Box(
                     Modifier
                         .background(Color(0xFFFFFFFF))
-                        .padding(10.dp)
+                        .padding(12.dp)
                         .fillMaxWidth()
                         .height(50.dp),
                     Alignment.Center,
@@ -189,7 +197,7 @@ fun CatalogListBody(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
                     .background(Color(0xFFFFFFFF), RoundedCornerShape(6.dp))
                     .clickable { onSelect(row) }
                     .padding(12.dp),
@@ -197,19 +205,19 @@ fun CatalogListBody(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = row.name,
-                        fontSize = 16.sp,
+                        fontSize = 16.sp, lineHeight = 24.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (row.isActive) Color(0xFF2D2D2D) else Color.Gray,
+                        color = if (row.isActive) Color(0xFF212121) else Color(0xFF6B7280),
                         modifier = Modifier.weight(1f),
                     )
                     Text(
                         text = if (row.isActive) "Active" else "Inactive",
-                        fontSize = 12.sp,
-                        color = if (row.isActive) Color(0xFF2E7D32) else Color.Gray,
+                        fontSize = 12.sp, lineHeight = 18.sp,
+                        color = if (row.isActive) Color(0xFF2E7D32) else Color(0xFF6B7280),
                     )
                 }
-                Spacer(Modifier.height(2.dp))
-                Text(row.subtitle, fontSize = 12.sp, color = Color.Gray)
+                Spacer(Modifier.height(4.dp))
+                Text(row.subtitle, fontSize = 12.sp, lineHeight = 18.sp, color = Color(0xFF6B7280))
             }
         }
     }
@@ -224,20 +232,38 @@ fun CatalogEditDialog(
     onFinished: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var name by remember(row.id) { mutableStateOf(row.name) }
-    var country by remember(row.id) { mutableStateOf(row.country) }
-    var exclusive by remember(row.id) { mutableStateOf(row.isBrandExclusive) }
-    var brandId by remember(row.id) { mutableStateOf(row.brandId) }
+    val draftStorage = rememberDraftStorage()
+    val draftKey = "catalog_edit_${kind.name}_${row.id}_v${row.version}"
+    val draft = remember(row.id, row.version) {
+        DraftStore.load<CatalogEditDraft>(draftStorage, draftKey)
+    }
+    var name by remember(row.id) { mutableStateOf(draft?.name ?: row.name) }
+    var country by remember(row.id) { mutableStateOf(draft?.country ?: row.country) }
+    var exclusive by remember(row.id) { mutableStateOf(draft?.exclusive ?: row.isBrandExclusive) }
+    var brandId by remember(row.id) {
+        mutableStateOf(if (draft != null) draft.brandId else row.brandId)
+    }
     var isLoading by remember(row.id) { mutableStateOf(false) }
     var errorMessage by remember(row.id) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(name, country, exclusive, brandId) {
+        DraftStore.save(
+            draftStorage,
+            draftKey,
+            CatalogEditDraft(name, country, exclusive, brandId),
+        )
+    }
 
     fun run(action: suspend () -> AppResult<Unit>) {
         scope.launch {
             isLoading = true
             errorMessage = null
             when (val result = action()) {
-                is AppResult.Success -> onFinished()
+                is AppResult.Success -> {
+                    DraftStore.clear(draftStorage, draftKey)
+                    onFinished()
+                }
                 is AppResult.Failure -> errorMessage = result.error.message
             }
             isLoading = false
@@ -258,7 +284,7 @@ fun CatalogEditDialog(
                 )
 
                 if (kind.hasCountry) {
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
                         value = country,
                         onValueChange = { country = it },
@@ -277,7 +303,7 @@ fun CatalogEditDialog(
                                 if (!it) brandId = null
                             },
                         )
-                        Text("Exclusive to one brand", fontSize = 14.sp)
+                        Text("Exclusive to one brand", fontSize = 14.sp, lineHeight = 21.sp)
                     }
 
                     if (exclusive) {
@@ -293,7 +319,7 @@ fun CatalogEditDialog(
                                         text = {
                                             Text(
                                                 brand.name,
-                                                fontSize = 12.sp,
+                                                fontSize = 12.sp, lineHeight = 18.sp,
                                                 maxLines = 1,
                                                 autoSize = TextAutoSize.StepBased(
                                                     minFontSize = 9.sp,
@@ -315,7 +341,7 @@ fun CatalogEditDialog(
 
                 if (errorMessage != null) {
                     Spacer(Modifier.height(8.dp))
-                    Text(errorMessage!!, color = Color.Red, fontSize = 12.sp)
+                    Text(errorMessage!!, color = Color(0xFFB91C1C), fontSize = 12.sp, lineHeight = 18.sp)
                 }
 
                 Spacer(Modifier.height(8.dp))

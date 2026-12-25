@@ -28,6 +28,11 @@ for test in \
     supabase/tests/rate_limit_test.sql \
     supabase/tests/validation_test.sql \
     supabase/tests/auth_test.sql \
+    supabase/tests/unicode_test.sql \
+    supabase/tests/order_idempotency_test.sql \
+    supabase/tests/payment_test.sql \
+    supabase/tests/account_deletion_test.sql \
+    supabase/tests/storage_security_test.sql \
     supabase/tests/smoke_e2e.sql
 do
     echo "== $test =="

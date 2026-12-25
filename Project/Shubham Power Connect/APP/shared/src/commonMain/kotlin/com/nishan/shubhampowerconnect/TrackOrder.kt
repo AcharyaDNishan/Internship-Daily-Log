@@ -23,12 +23,15 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,8 +45,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import coil3.compose.AsyncImage
 
-private val OrderAccent = Color(0xFF93051B)
-private val OrderDark = Color(0xFF111827)
+private val OrderAccent = Color(0xFFD71935)
+private val OrderDark = Color(0xFF212121)
 private val OrderMuted = Color(0xFF6B7280)
 
 @Composable
@@ -65,15 +68,19 @@ fun TrackOrder(
 
     Column(
         Modifier
-            .padding(top = 20.dp, start = 10.dp, end = 10.dp)
+            .padding(
+                top = 24.dp,
+                start = responsiveSidePadding(AppLayout.MaxListWidth, 12.dp),
+                end = responsiveSidePadding(AppLayout.MaxListWidth, 12.dp),
+            )
             .fillMaxSize()
     ) {
         Row() {
             Text(
                 text = if (isAdmin) "Order Management" else "Track Order",
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 30.sp,
-                modifier = Modifier.padding(5.dp)
+                fontSize = 30.sp, lineHeight = 45.sp,
+                modifier = Modifier.padding(8.dp)
             )
             Box(
                 contentAlignment = Alignment.CenterEnd,
@@ -81,9 +88,9 @@ fun TrackOrder(
             ) {
                 Text(
                     text = "Back",
-                    fontSize = 15.sp,
-                    color = Color.Red,
-                    modifier = Modifier.padding(top = 10.dp, end = 5.dp)
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
+                    color = Color(0xFFB91C1C),
+                    modifier = Modifier.padding(top = 12.dp, end = 8.dp)
                         .clickable(onClick = back)
                 )
             }
@@ -114,8 +121,8 @@ fun TrackOrder(
                 Text(
                     text = errorMessage.orEmpty(),
                     color = OrderAccent,
-                    fontSize = 15.sp,
-                    modifier = Modifier.padding(horizontal = 20.dp)
+                    fontSize = 15.sp, lineHeight = 22.5.sp,
+                    modifier = Modifier.padding(horizontal = 24.dp)
                 )
                 Spacer(Modifier.height(12.dp))
                 Button(
@@ -128,28 +135,28 @@ fun TrackOrder(
 
             orders.isEmpty() -> Box(
                 Modifier
-                    .padding(10.dp)
+                    .padding(12.dp)
                     .fillMaxWidth()
             ) {
                 Text(
                     if (isAdmin) "No unfinished orders for this day." else "No Orders Yet",
                     color = OrderMuted,
-                    fontSize = 15.sp
+                    fontSize = 15.sp, lineHeight = 22.5.sp
                 )
             }
 
             else -> LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(top = 10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(top = 12.dp)
             ) {
                 if (!isAdmin) {
                     item {
                         Text(
                             "Your orders",
                             color = OrderDark,
-                            fontSize = 14.sp,
+                            fontSize = 14.sp, lineHeight = 21.sp,
                             fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(start = 4.dp, bottom = 2.dp)
+                            modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
                         )
                     }
                 }
@@ -179,6 +186,9 @@ fun TrackOrder(
                 onAdvance = { status -> viewModel.advanceSelected(status) },
                 onUploadInvoice = { bytes -> viewModel.uploadInvoice(bytes) },
                 onUploadBilty = { bytes -> viewModel.uploadBilty(bytes) },
+                onVerifyPayment = { viewModel.verifySelectedPayment() },
+                onFailPayment = { viewModel.failSelectedPayment() },
+                onRefundPayment = { viewModel.refundSelectedPayment() },
             )
         } else {
             CustomerOrderDialog(
@@ -186,6 +196,7 @@ fun TrackOrder(
                 action = state.action,
                 onClose = { viewModel.selectOrder(null) },
                 onComplete = { viewModel.completeSelected() },
+                onSubmitPayment = { reference -> viewModel.submitSelectedPayment(reference) },
             )
         }
     }
@@ -197,6 +208,15 @@ fun TrackOrder(
  */
 @Composable
 private fun OrderProgress(status: String) {
+    if (status == "REFUNDED") {
+        Text(
+            "This order was refunded.",
+            color = Color(0xFFB91C1C),
+            fontSize = 14.sp, lineHeight = 21.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        return
+    }
     val currentIndex = ORDER_STATUSES.indexOf(status)
     Column {
         ORDER_STATUSES.forEachIndexed { index, step ->
@@ -208,12 +228,12 @@ private fun OrderProgress(status: String) {
                     modifier = Modifier
                         .size(18.dp)
                         .background(
-                            if (reached) OrderAccent else Color(0xFFE5E7EB),
+                            if (reached) OrderAccent else Color(0xFFE0E0E0),
                             RoundedCornerShape(50)
                         )
                 ) {
                     if (reached) {
-                        Text("✓", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text("✓", color = Color.White, fontSize = 10.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 Spacer(Modifier.width(8.dp))
@@ -224,7 +244,7 @@ private fun OrderProgress(status: String) {
                         reached -> OrderDark
                         else -> OrderMuted
                     },
-                    fontSize = 13.sp,
+                    fontSize = 13.sp, lineHeight = 19.5.sp,
                     fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
                 )
             }
@@ -235,7 +255,7 @@ private fun OrderProgress(status: String) {
                         .width(2.dp)
                         .height(14.dp)
                         .background(
-                            if (currentIndex > index) OrderAccent else Color(0xFFE5E7EB)
+                            if (currentIndex > index) OrderAccent else Color(0xFFE0E0E0)
                         )
                 )
             }
@@ -254,33 +274,33 @@ private fun DayFilter(
         modifier = Modifier
             .fillMaxWidth()
             .background(Color(0xFFF5F5F5), RoundedCornerShape(8.dp))
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         TextButton(onClick = onPreviousDay) {
-            Text("‹ Prev", color = OrderAccent, fontSize = 14.sp)
+            Text("‹ Prev", color = OrderAccent, fontSize = 14.sp, lineHeight = 21.sp)
         }
         Text(
             text = formatOrderDate(dayStart),
             modifier = Modifier.weight(1f),
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 15.sp,
+            fontSize = 15.sp, lineHeight = 22.5.sp,
             color = OrderDark
         )
         TextButton(onClick = onNextDay) {
-            Text("Next ›", color = OrderAccent, fontSize = 14.sp)
+            Text("Next ›", color = OrderAccent, fontSize = 14.sp, lineHeight = 21.sp)
         }
         TextButton(onClick = onToday) {
-            Text("Today", color = OrderAccent, fontSize = 13.sp)
+            Text("Today", color = OrderAccent, fontSize = 13.sp, lineHeight = 19.5.sp)
         }
     }
-    Spacer(Modifier.height(6.dp))
+    Spacer(Modifier.height(8.dp))
     Text(
         "Unfinished orders · ${formatOrderDate(dayStart)}",
         color = OrderMuted,
-        fontSize = 12.sp,
-        modifier = Modifier.padding(start = 4.dp, bottom = 2.dp)
+        fontSize = 12.sp, lineHeight = 18.sp,
+        modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
     )
 }
 
@@ -291,7 +311,7 @@ private fun OrderRow(order: Order, onClick: () -> Unit) {
             .fillMaxWidth()
             .background(Color(0xFFF5F5F5), RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
-            .padding(14.dp)
+            .padding(16.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -301,13 +321,13 @@ private fun OrderRow(order: Order, onClick: () -> Unit) {
             Text(
                 text = order.orderNumber.ifBlank { "Order" },
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 17.sp,
+                fontSize = 17.sp, lineHeight = 25.5.sp,
                 color = OrderDark
             )
             Text(
                 text = orderStatusLabel(order.status),
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp,
+                fontSize = 13.sp, lineHeight = 19.5.sp,
                 color = statusColor(order.status)
             )
         }
@@ -315,8 +335,8 @@ private fun OrderRow(order: Order, onClick: () -> Unit) {
             Spacer(Modifier.height(4.dp))
             Text(
                 text = order.summary,
-                fontSize = 14.sp,
-                color = Color.DarkGray,
+                fontSize = 14.sp, lineHeight = 21.sp,
+                color = Color(0xFF212121),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -328,12 +348,12 @@ private fun OrderRow(order: Order, onClick: () -> Unit) {
         ) {
             Text(
                 text = formatOrderDate(order.orderedAt),
-                fontSize = 13.sp,
-                color = Color.Gray
+                fontSize = 13.sp, lineHeight = 19.5.sp,
+                color = Color(0xFF6B7280)
             )
             Text(
                 text = "Rs ${formatPrice(order.total)}",
-                fontSize = 14.sp,
+                fontSize = 14.sp, lineHeight = 21.sp,
                 fontWeight = FontWeight.Bold,
                 color = OrderDark
             )
@@ -347,11 +367,17 @@ private fun CustomerOrderDialog(
     action: OrderActionState,
     onClose: () -> Unit,
     onComplete: () -> Unit,
+    onSubmitPayment: (String) -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
+    val invoiceUrl = rememberSignedStorageUrl(order.invoiceUrl)
+    val biltyUrl = rememberSignedStorageUrl(order.biltyUrl)
     val completing = action.completing
     val actionError = action.actionError
     val orderItems = action.orderItems
+    val payment = action.payment
+    val paying = action.paying
+    var paymentReference by remember(order.id) { mutableStateOf("") }
 
     Dialog(onDismissRequest = { if (!completing) onClose() }) {
         Column(
@@ -365,44 +391,107 @@ private fun CustomerOrderDialog(
             Text(
                 text = order.orderNumber.ifBlank { "Order" },
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 20.sp,
+                fontSize = 20.sp, lineHeight = 30.sp,
                 color = OrderDark
             )
             Spacer(Modifier.height(4.dp))
             Text(
                 text = "${formatOrderDate(order.orderedAt)}  •  Rs ${formatPrice(order.total)}",
-                fontSize = 13.sp,
-                color = Color.Gray
+                fontSize = 13.sp, lineHeight = 19.5.sp,
+                color = Color(0xFF6B7280)
             )
 
-            Spacer(Modifier.height(14.dp))
-            Text("Progress", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = OrderDark)
+            Spacer(Modifier.height(16.dp))
+            Text("Progress", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.5.sp, color = OrderDark)
             Spacer(Modifier.height(8.dp))
             OrderProgress(order.status)
 
-            if (order.status == PAYMENT_PENDING_STATUS) {
-                Spacer(Modifier.height(14.dp))
+            if (order.status == PAYMENT_PENDING_STATUS && payment?.status != "PAID" && payment?.status != "REFUNDED") {
+                Spacer(Modifier.height(16.dp))
                 PaymentQrSection()
             }
 
+            if (order.status == PAYMENT_PENDING_STATUS || payment != null) {
+                Spacer(Modifier.height(16.dp))
+                Text("Payment", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.5.sp, color = OrderDark)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Payment: ${paymentStatusLabel(payment?.status.orEmpty())}" +
+                        if (payment != null && payment.amount > 0) " · Rs ${formatPrice(payment.amount)}" else "",
+                    fontSize = 13.sp, lineHeight = 19.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = paymentStatusColor(payment?.status.orEmpty())
+                )
+                if (payment?.status == "FAILED") {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "The shop could not confirm this payment. Check the details and try again.",
+                        fontSize = 12.sp, lineHeight = 18.sp,
+                        color = Color(0xFFB91C1C)
+                    )
+                }
+                when (payment?.status) {
+                    null, "FAILED" -> if (order.status == PAYMENT_PENDING_STATUS) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = paymentReference,
+                            onValueChange = { if (it.length <= 100) paymentReference = it },
+                            label = { Text("Bank transaction code (optional)") },
+                            singleLine = true,
+                            enabled = !action.isBusy,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = { onSubmitPayment(paymentReference) },
+                            enabled = !action.isBusy,
+                            colors = ButtonDefaults.buttonColors(containerColor = OrderAccent),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (paying) "Submitting…" else "I Have Paid", color = Color.White)
+                        }
+                    }
+                    "PENDING" -> Text(
+                        "Your payment is being checked by the shop.",
+                        fontSize = 13.sp, lineHeight = 19.5.sp,
+                        color = OrderMuted
+                    )
+                    "PAID" -> Text(
+                        "Payment received. Thank you.",
+                        fontSize = 13.sp, lineHeight = 19.5.sp,
+                        color = Color(0xFF2E7D32)
+                    )
+                    "REFUND_PENDING" -> Text(
+                        "A refund is in progress.",
+                        fontSize = 13.sp, lineHeight = 19.5.sp,
+                        color = OrderMuted
+                    )
+                    "REFUNDED" -> Text(
+                        "Your payment was refunded.",
+                        fontSize = 13.sp, lineHeight = 19.5.sp,
+                        color = Color(0xFF2E7D32)
+                    )
+                }
+            }
+
             if (orderItems.isNotEmpty()) {
-                Spacer(Modifier.height(14.dp))
-                Text("Items", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = OrderDark)
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(16.dp))
+                Text("Items", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.5.sp, color = OrderDark)
+                Spacer(Modifier.height(8.dp))
                 orderItems.forEach { item ->
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
                             "${item.quantity} × ${item.productName}",
-                            fontSize = 13.sp,
+                            fontSize = 13.sp, lineHeight = 19.5.sp,
                             color = OrderDark,
                             modifier = Modifier.weight(1f)
                         )
                         Text(
                             "Rs ${formatPrice(item.lineTotal)}",
-                            fontSize = 13.sp,
+                            fontSize = 13.sp, lineHeight = 19.5.sp,
                             color = OrderMuted
                         )
                     }
@@ -410,30 +499,30 @@ private fun CustomerOrderDialog(
             }
 
             if (order.deliveryAddress.isNotBlank()) {
-                Spacer(Modifier.height(14.dp))
-                Text("Delivery", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = OrderDark)
+                Spacer(Modifier.height(16.dp))
+                Text("Delivery", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.5.sp, color = OrderDark)
                 Spacer(Modifier.height(4.dp))
-                Text(order.deliveryAddress, fontSize = 13.sp, color = OrderDark)
+                Text(order.deliveryAddress, fontSize = 13.sp, lineHeight = 19.5.sp, color = OrderDark)
             }
 
-            Spacer(Modifier.height(14.dp))
-            Text("Invoice", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = OrderDark)
+            Spacer(Modifier.height(16.dp))
+            Text("Invoice", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.5.sp, color = OrderDark)
             Spacer(Modifier.height(8.dp))
 
             if (order.invoiceUrl.isBlank()) {
-                Text("The invoice has not been uploaded yet.", fontSize = 14.sp, color = OrderMuted)
+                Text("The invoice has not been uploaded yet.", fontSize = 14.sp, lineHeight = 21.sp, color = OrderMuted)
             } else {
                 AsyncImage(
-                    model = order.invoiceUrl,
+                    model = invoiceUrl,
                     contentDescription = "Invoice ${order.orderNumber}",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 340.dp)
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
                 OutlinedButton(
-                    onClick = { uriHandler.openUri(order.invoiceUrl) },
+                    onClick = { uriHandler.openUri(invoiceUrl) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Download Invoice", color = OrderAccent)
@@ -441,26 +530,26 @@ private fun CustomerOrderDialog(
             }
 
             if (order.biltyUrl.isNotBlank()) {
-                Spacer(Modifier.height(14.dp))
-                Text("Bilty", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = OrderDark)
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(16.dp))
+                Text("Bilty", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.5.sp, color = OrderDark)
+                Spacer(Modifier.height(4.dp))
                 Text(
                     "Transport company's bill for this delivery.",
-                    fontSize = 12.sp,
+                    fontSize = 12.sp, lineHeight = 18.sp,
                     color = OrderMuted
                 )
                 Spacer(Modifier.height(8.dp))
                 AsyncImage(
-                    model = order.biltyUrl,
+                    model = biltyUrl,
                     contentDescription = "Bilty ${order.orderNumber}",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 340.dp)
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
                 OutlinedButton(
-                    onClick = { uriHandler.openUri(order.biltyUrl) },
+                    onClick = { uriHandler.openUri(biltyUrl) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Download Bilty", color = OrderAccent)
@@ -469,11 +558,11 @@ private fun CustomerOrderDialog(
 
             actionError?.let { error ->
                 Spacer(Modifier.height(8.dp))
-                Text(error, color = Color.Red, fontSize = 13.sp)
+                Text(error, color = Color(0xFFB91C1C), fontSize = 13.sp, lineHeight = 19.5.sp)
             }
 
             if (order.status == "DELIVERED") {
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
                 Button(
                     onClick = onComplete,
                     enabled = !completing,
@@ -508,12 +597,19 @@ private fun AdminOrderDialog(
     onAdvance: (String) -> Unit,
     onUploadInvoice: (ByteArray) -> Unit,
     onUploadBilty: (ByteArray) -> Unit,
+    onVerifyPayment: () -> Unit,
+    onFailPayment: () -> Unit,
+    onRefundPayment: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
+    val invoiceUrl = rememberSignedStorageUrl(order.invoiceUrl)
+    val biltyUrl = rememberSignedStorageUrl(order.biltyUrl)
     val savingStatus = action.savingStatus
     val uploading = action.uploading
     val uploadingBilty = action.uploadingBilty
     val actionError = action.actionError
+    val payment = action.payment
+    val updatingPayment = action.updatingPayment
 
     val picker = rememberImagePickerLauncher { bytes ->
         if (bytes == null) return@rememberImagePickerLauncher
@@ -539,47 +635,124 @@ private fun AdminOrderDialog(
             Text(
                 text = order.orderNumber.ifBlank { "Order" },
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 20.sp,
+                fontSize = 20.sp, lineHeight = 30.sp,
                 color = OrderDark
             )
             Spacer(Modifier.height(4.dp))
             Text(
                 text = "${formatOrderDate(order.orderedAt)}  •  Rs ${formatPrice(order.total)}",
-                fontSize = 13.sp,
-                color = Color.Gray
+                fontSize = 13.sp, lineHeight = 19.5.sp,
+                color = Color(0xFF6B7280)
             )
             if (order.summary.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
-                Text(text = order.summary, fontSize = 14.sp, color = OrderDark)
+                Text(text = order.summary, fontSize = 14.sp, lineHeight = 21.sp, color = OrderDark)
             }
             if (order.deliveryAddress.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
-                Text("Delivery: ${order.deliveryAddress}", fontSize = 13.sp, color = OrderMuted)
+                Text("Delivery: ${order.deliveryAddress}", fontSize = 13.sp, lineHeight = 19.5.sp, color = OrderMuted)
             }
 
-            Spacer(Modifier.height(14.dp))
-            Text("Status", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = OrderDark)
+            Spacer(Modifier.height(16.dp))
+            Text("Status", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.5.sp, color = OrderDark)
             Spacer(Modifier.height(8.dp))
             OrderProgress(order.status)
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
 
             if (order.status == PAYMENT_PENDING_STATUS) {
                 PaymentQrSection()
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
+            }
+
+            if (payment != null) {
+                Text("Payment", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.5.sp, color = OrderDark)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Payment: ${paymentStatusLabel(payment.status)}" +
+                        if (payment.amount > 0) " · Rs ${formatPrice(payment.amount)}" else "",
+                    fontSize = 13.sp, lineHeight = 19.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = paymentStatusColor(payment.status)
+                )
+                if (payment.reference.isNotBlank()) {
+                    Text("Reference: ${payment.reference}", fontSize = 12.sp, lineHeight = 18.sp, color = OrderMuted)
+                }
+                if (payment.status == "FAILED" && payment.failureReason.isNotBlank()) {
+                    Text(payment.failureReason, fontSize = 12.sp, lineHeight = 18.sp, color = Color(0xFFB91C1C))
+                }
+                Spacer(Modifier.height(8.dp))
+                when (payment.status) {
+                    "PENDING", "FAILED" -> {
+                        Button(
+                            onClick = onVerifyPayment,
+                            enabled = !isBusy,
+                            colors = ButtonDefaults.buttonColors(containerColor = OrderAccent),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                if (updatingPayment) "Saving…" else "Confirm Payment Received",
+                                color = Color.White
+                            )
+                        }
+                        if (payment.status == "PENDING") {
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = onFailPayment,
+                                enabled = !isBusy,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Payment Not Received", color = OrderAccent)
+                            }
+                        }
+                    }
+                    "PAID" -> OutlinedButton(
+                        onClick = onRefundPayment,
+                        enabled = !isBusy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            if (updatingPayment) "Saving…" else "Refund Payment",
+                            color = OrderAccent
+                        )
+                    }
+                    "REFUND_PENDING" -> OutlinedButton(
+                        onClick = onRefundPayment,
+                        enabled = !isBusy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Complete Refund", color = OrderAccent)
+                    }
+                    else -> Text("Payment refunded.", fontSize = 13.sp, lineHeight = 19.5.sp, color = Color(0xFF2E7D32))
+                }
+                Spacer(Modifier.height(12.dp))
+            } else if (order.status == PAYMENT_PENDING_STATUS) {
+                Text(
+                    "Waiting for the customer to submit payment.",
+                    fontSize = 13.sp, lineHeight = 19.5.sp,
+                    color = OrderMuted
+                )
+                Spacer(Modifier.height(12.dp))
             }
 
             when {
+                order.status == "REFUNDED" -> Text(
+                    "This order was refunded. Payment and stock are closed.",
+                    color = Color(0xFFB91C1C),
+                    fontSize = 13.sp, lineHeight = 19.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+
                 order.status == "COMPLETED" -> Text(
                     "This order is completed.",
                     color = Color(0xFF2E7D32),
-                    fontSize = 13.sp,
+                    fontSize = 13.sp, lineHeight = 19.5.sp,
                     fontWeight = FontWeight.SemiBold
                 )
 
                 order.status == "DELIVERED" -> Text(
                     "Delivered. Waiting for the customer to confirm.",
-                    color = Color(0xFF1565C0),
-                    fontSize = 13.sp
+                    color = Color(0xFFD71935),
+                    fontSize = 13.sp, lineHeight = 19.5.sp
                 )
 
                 else -> {
@@ -614,14 +787,14 @@ private fun AdminOrderDialog(
             }
 
             Spacer(Modifier.height(16.dp))
-            Text("Invoice", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = OrderDark)
+            Text("Invoice", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.5.sp, color = OrderDark)
             Spacer(Modifier.height(8.dp))
 
             if (order.invoiceUrl.isBlank()) {
-                Text("No invoice attached.", fontSize = 14.sp, color = OrderMuted)
+                Text("No invoice attached.", fontSize = 14.sp, lineHeight = 21.sp, color = OrderMuted)
             } else {
                 AsyncImage(
-                    model = order.invoiceUrl,
+                    model = invoiceUrl,
                     contentDescription = "Invoice ${order.orderNumber}",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
@@ -630,12 +803,12 @@ private fun AdminOrderDialog(
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
-                    onClick = { uriHandler.openUri(order.invoiceUrl) },
+                    onClick = { uriHandler.openUri(invoiceUrl) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Download Invoice", color = OrderAccent)
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
             }
 
             Button(
@@ -655,20 +828,20 @@ private fun AdminOrderDialog(
             }
 
             Spacer(Modifier.height(16.dp))
-            Text("Bilty", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = OrderDark)
-            Spacer(Modifier.height(2.dp))
+            Text("Bilty", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.5.sp, color = OrderDark)
+            Spacer(Modifier.height(4.dp))
             Text(
                 "Transport company's bill, kept for deliveries outside the valley.",
-                fontSize = 12.sp,
+                fontSize = 12.sp, lineHeight = 18.sp,
                 color = OrderMuted
             )
             Spacer(Modifier.height(8.dp))
 
             if (order.biltyUrl.isBlank()) {
-                Text("No bilty attached.", fontSize = 14.sp, color = OrderMuted)
+                Text("No bilty attached.", fontSize = 14.sp, lineHeight = 21.sp, color = OrderMuted)
             } else {
                 AsyncImage(
-                    model = order.biltyUrl,
+                    model = biltyUrl,
                     contentDescription = "Bilty ${order.orderNumber}",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
@@ -677,12 +850,12 @@ private fun AdminOrderDialog(
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
-                    onClick = { uriHandler.openUri(order.biltyUrl) },
+                    onClick = { uriHandler.openUri(biltyUrl) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Download Bilty", color = OrderAccent)
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
             }
 
             Button(
@@ -703,7 +876,7 @@ private fun AdminOrderDialog(
 
             actionError?.let { error ->
                 Spacer(Modifier.height(8.dp))
-                Text(error, color = Color.Red, fontSize = 13.sp)
+                Text(error, color = Color(0xFFB91C1C), fontSize = 13.sp, lineHeight = 19.5.sp)
             }
 
             if (isBusy) {
@@ -735,10 +908,19 @@ private fun AdminOrderDialog(
 
 private fun statusColor(status: String): Color = when (status) {
     "COMPLETED" -> Color(0xFF2E7D32)
-    "DELIVERED" -> Color(0xFF1565C0)
-    "ON_DELIVERY_ROUTE" -> Color(0xFF0D47A1)
-    "PACKING" -> Color(0xFFE65100)
+    "DELIVERED" -> Color(0xFFD71935)
+    "ON_DELIVERY_ROUTE" -> Color(0xFFD71935)
+    "PACKING" -> Color(0xFFB45309)
     "PAYMENT_PENDING" -> Color(0xFFB45309)
-    "ORDER_RECEIVED" -> Color(0xFF6A1B9A)
-    else -> Color(0xFF374151)
+    "ORDER_RECEIVED" -> Color(0xFFD71935)
+    "REFUNDED" -> Color(0xFFB91C1C)
+    else -> Color(0xFF6B7280)
+}
+
+private fun paymentStatusColor(status: String): Color = when (status) {
+    "PAID" -> Color(0xFF2E7D32)
+    "PENDING" -> Color(0xFFB45309)
+    "FAILED", "REFUNDED" -> Color(0xFFB91C1C)
+    "REFUND_PENDING" -> Color(0xFFD71935)
+    else -> OrderMuted
 }

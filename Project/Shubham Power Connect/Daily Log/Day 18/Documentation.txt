@@ -1,8 +1,12 @@
-Strict input validation
-Input sanitization
-Secure API handling
-Hide Admin username/password
-Keep API keys secure
-Row-level security
-Keep admin pages hidden from customers
-Analytics visible only to admins
+Limit login attempts
+Logout actually revokes access
+Removing a user cuts access directly
+Duplicate accounts prevention
+Generic account error messages
+Error pages don't expose database passwords
+Anything typed must be validated before database writes
+Slow database queries must be optimized
+Backup should run automatically
+Handle two people editing simultaneously
+Store timestamps consistently
+Long lists should load in pages

@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -59,6 +60,7 @@ fun ForgetPasswordScreen(
     val isLoading = state.isLoading
     val errorMessage = state.errorMessage
     val successMessage = state.successMessage
+    val dialer = rememberPhoneDialer()
 
     Box(
         modifier = modifier
@@ -72,27 +74,41 @@ fun ForgetPasswordScreen(
                 .fillMaxSize()
                 .safeDrawingPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 40.dp, vertical = 24.dp)
+                .padding(horizontal = responsiveSidePadding(AppLayout.MaxFormWidth, 32.dp), vertical = 24.dp)
         ) {
             Text(
                 text = "Forget Password",
-                fontSize = 28.sp,
+                fontSize = 28.sp, lineHeight = 42.sp,
                 fontWeight = FontWeight.Bold
             )
-            Spacer(Modifier.size(5.dp))
+            Spacer(Modifier.size(8.dp))
             Text(
-                text = "Contact Shubham Power for Password Reset before Proceeding.\n" +
-                    "9851143617\n" +
-                    "9761611492",
-                fontSize = 14.sp,
+                text = "Contact Shubham Power for your password reset code before you continue.",
+                fontSize = 14.sp, lineHeight = 21.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White
+                color = Color(0xFF212121)
             )
-            Spacer(Modifier.size(2.dp))
+            Spacer(Modifier.height(8.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                listOf("9851143617", "9761611492").forEach { number ->
+                    Text(
+                        text = number,
+                        fontSize = 14.sp, lineHeight = 21.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier.clickable { dialer(number) },
+                    )
+                }
+                InfoTooltip("Tap a number to call Shubham Power.")
+            }
+            Spacer(Modifier.size(15.dp))
             Text(
                 text = "The code is valid for 15 minutes and can be used only once.",
-                fontSize = 12.sp,
-                color = Color.White
+                fontSize = 12.sp, lineHeight = 18.sp,
+                color = Color(0xFF6B7280)
             )
             Spacer(Modifier.size(24.dp))
             Column(
@@ -132,8 +148,8 @@ fun ForgetPasswordScreen(
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = errorMessage!!,
-                        color = Color.Red,
-                        fontSize = 12.sp
+                        color = Color(0xFFB91C1C),
+                        fontSize = 12.sp, lineHeight = 18.sp
                     )
                 }
                 if (successMessage != null) {
@@ -141,14 +157,14 @@ fun ForgetPasswordScreen(
                     Text(
                         text = successMessage!!,
                         color = Color(0xFF2E7D32),
-                        fontSize = 12.sp
+                        fontSize = 12.sp, lineHeight = 18.sp
                     )
                 }
-                Spacer(Modifier.height(28.dp))
+                Spacer(Modifier.height(32.dp))
                 Button(
                     onClick = { viewModel.submit() },
                     enabled = !isLoading,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF93051B)),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD71935)),
                     shape = RoundedCornerShape(0.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -163,7 +179,7 @@ fun ForgetPasswordScreen(
                     } else {
                         Text(
                             text = "Reset Password",
-                            fontSize = 16.sp,
+                            fontSize = 16.sp, lineHeight = 24.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White
                         )
@@ -173,9 +189,9 @@ fun ForgetPasswordScreen(
                 Text(
                     "Back to Log In",
                     Modifier.clickable(onClick = onBackToLogin),
-                    fontSize = 14.sp,
+                    fontSize = 14.sp, lineHeight = 21.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF93051B)
+                    color = Color(0xFFD71935)
                 )
             }
         }
@@ -194,8 +210,8 @@ private fun UnderlinedField(
         value = value,
         onValueChange = onValueChange,
         singleLine = true,
-        textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
-        cursorBrush = SolidColor(Color(0xFFEC5F5F)),
+        textStyle = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, color = Color(0xFF212121)),
+        cursorBrush = SolidColor(Color(0xFFD71935)),
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         visualTransformation = if (isPassword) {
             PasswordVisualTransformation()
@@ -209,7 +225,7 @@ private fun UnderlinedField(
                 val stroke = 1.5.dp.toPx()
                 val y = size.height - stroke / 2f
                 drawLine(
-                    color = Color.Black,
+                    color = Color(0xFF212121),
                     start = Offset(0f, y),
                     end = Offset(size.width, y),
                     strokeWidth = stroke
@@ -224,8 +240,8 @@ private fun UnderlinedField(
                 if (value.isEmpty()) {
                     Text(
                         text = placeholder,
-                        fontSize = 14.sp,
-                        color = Color.Gray
+                        fontSize = 14.sp, lineHeight = 21.sp,
+                        color = Color(0xFF6B7280)
                     )
                 }
                 innerTextField()

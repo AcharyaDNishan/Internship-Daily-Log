@@ -39,8 +39,8 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 
-private val PayAccent = Color(0xFF93051B)
-private val PayDark = Color(0xFF111827)
+private val PayAccent = Color(0xFFD71935)
+private val PayDark = Color(0xFF212121)
 private val PayMuted = Color(0xFF6B7280)
 
 /** The bank QR picture, or a short note while the admin has not uploaded one. */
@@ -49,13 +49,14 @@ fun PaymentQrImage(qrUrl: String, modifier: Modifier = Modifier) {
     if (qrUrl.isBlank()) {
         Text(
             text = "The shop has not uploaded a payment QR code yet. Please contact Shubham Power.",
-            fontSize = 13.sp,
+            fontSize = 13.sp, lineHeight = 19.5.sp,
             color = PayMuted,
             modifier = modifier
         )
     } else {
+        val signedQrUrl = rememberSignedStorageUrl(qrUrl)
         AsyncImage(
-            model = qrUrl,
+            model = signedQrUrl,
             contentDescription = "Bank QR code for payment",
             contentScale = ContentScale.Fit,
             modifier = modifier
@@ -92,22 +93,22 @@ fun PaymentQrSection(modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color(0xFFFFF7F8), RoundedCornerShape(10.dp))
+            .background(Color(0xFFF5F5F5), RoundedCornerShape(10.dp))
             .padding(12.dp)
     ) {
         Text(
             text = "Payment Pending",
             fontWeight = FontWeight.Bold,
-            fontSize = 16.sp,
+            fontSize = 16.sp, lineHeight = 24.sp,
             color = PayAccent
         )
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(4.dp))
         Text(
             text = "Scan this bank QR code to pay. Your order moves on once the admin confirms the payment.",
-            fontSize = 13.sp,
+            fontSize = 13.sp, lineHeight = 19.5.sp,
             color = PayDark
         )
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
 
         when {
             isLoading -> Box(
@@ -122,8 +123,8 @@ fun PaymentQrSection(modifier: Modifier = Modifier) {
             }
 
             error != null -> Column {
-                Text(error.orEmpty(), color = Color(0xFFB91C1C), fontSize = 13.sp)
-                Spacer(Modifier.height(6.dp))
+                Text(error.orEmpty(), color = Color(0xFFB91C1C), fontSize = 13.sp, lineHeight = 19.5.sp)
+                Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = { reloadKey++ }) {
                     Text("Retry", color = PayAccent)
                 }
@@ -131,11 +132,12 @@ fun PaymentQrSection(modifier: Modifier = Modifier) {
 
             else -> {
                 val url = qrUrl.orEmpty()
+                val signedUrl = rememberSignedStorageUrl(url)
                 PaymentQrImage(qrUrl = url)
                 if (url.isNotBlank()) {
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(
-                        onClick = { uriHandler.openUri(url) },
+                        onClick = { uriHandler.openUri(signedUrl) },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Open QR Full Size", color = PayAccent)
@@ -148,8 +150,8 @@ fun PaymentQrSection(modifier: Modifier = Modifier) {
 
 /**
  * Admin screen: upload or replace the bank QR code that pending orders show.
- * The picture goes to the public `invoices` bucket and the URL is stored by
- * `set_payment_qr`, which checks the admin role on the server.
+ * The picture goes to the private `invoices` bucket and the object URL is
+ * stored by `set_payment_qr`, which checks the admin role on the server.
  */
 @Composable
 fun ManagePaymentQr(
@@ -165,6 +167,7 @@ fun ManagePaymentQr(
     var successMessage by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableStateOf(0) }
     val uriHandler = LocalUriHandler.current
+    val signedQrUrl = rememberSignedStorageUrl(qrUrl)
 
     val picker = rememberImagePickerLauncher { bytes ->
         if (bytes == null || bytes.isEmpty()) return@rememberImagePickerLauncher
@@ -196,9 +199,9 @@ fun ManagePaymentQr(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFFF7F7F8))
+            .background(Color(0xFFF5F5F5))
             .verticalScroll(rememberScrollState())
-            .padding(12.dp)
+            .padding(horizontal = responsiveSidePadding(AppLayout.MaxListWidth, 12.dp), vertical = 12.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -207,14 +210,14 @@ fun ManagePaymentQr(
             Text(
                 text = "Payment QR Code",
                 fontWeight = FontWeight.Bold,
-                fontSize = 24.sp,
+                fontSize = 24.sp, lineHeight = 36.sp,
                 color = PayDark,
                 modifier = Modifier.weight(1f)
             )
             Text(
                 text = "Back",
-                fontSize = 15.sp,
-                color = Color(0xFFC41036),
+                fontSize = 15.sp, lineHeight = 22.5.sp,
+                color = Color(0xFFD71935),
                 modifier = Modifier
                     .padding(8.dp)
                     .clickable(onClick = back)
@@ -222,7 +225,7 @@ fun ManagePaymentQr(
         }
         Text(
             text = "Customers see this QR code while an order is Payment Pending.",
-            fontSize = 13.sp,
+            fontSize = 13.sp, lineHeight = 19.5.sp,
             color = PayMuted,
             modifier = Modifier.padding(bottom = 12.dp)
         )
@@ -231,15 +234,15 @@ fun ManagePaymentQr(
             Text(
                 text = it,
                 color = Color(0xFFB91C1C),
-                fontSize = 13.sp,
+                fontSize = 13.sp, lineHeight = 19.5.sp,
                 modifier = Modifier.padding(bottom = 8.dp)
             )
         }
         successMessage?.let {
             Text(
                 text = it,
-                color = Color(0xFF15803D),
-                fontSize = 13.sp,
+                color = Color(0xFF2E7D32),
+                fontSize = 13.sp, lineHeight = 19.5.sp,
                 modifier = Modifier.padding(bottom = 8.dp)
             )
         }
@@ -262,7 +265,7 @@ fun ManagePaymentQr(
                 if (qrUrl.isNotBlank()) {
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(
-                        onClick = { uriHandler.openUri(qrUrl) },
+                        onClick = { uriHandler.openUri(signedQrUrl) },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Open QR Full Size", color = PayAccent)
@@ -271,7 +274,7 @@ fun ManagePaymentQr(
             }
 
             Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(
                     onClick = { picker.launch() },
                     enabled = !isSaving,
@@ -297,10 +300,10 @@ fun ManagePaymentQr(
                     }
                 }
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             Text(
                 text = "Use the bank's own QR image. A clear square picture works best.",
-                fontSize = 12.sp,
+                fontSize = 12.sp, lineHeight = 18.sp,
                 color = PayMuted
             )
         }

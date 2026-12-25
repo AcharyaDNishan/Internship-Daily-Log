@@ -36,6 +36,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+
+@Serializable
+private data class ProductEditDraft(
+    val name: String = "",
+    val description: String = "",
+    val price: String = "",
+    val stock: String = "",
+    val brandId: String? = null,
+    val categoryId: String? = null,
+    val gradeId: String? = null,
+)
 
 /**
  * Product form helpers: a searchable dropdown bound to the catalog lists and the
@@ -76,9 +88,9 @@ fun SearchableDropdown(
             readOnly = true,
             enabled = enabled,
             singleLine = true,
-            placeholder = { Text(label, fontSize = 12.sp) },
+            placeholder = { Text(label, fontSize = 12.sp, lineHeight = 18.sp) },
             trailingIcon = {
-                Text(if (expanded) "▲" else "▼", fontSize = 10.sp, color = Color.Gray)
+                Text(if (expanded) "▲" else "▼", fontSize = 10.sp, lineHeight = 15.sp, color = Color(0xFF6B7280))
             },
             modifier = Modifier.fillMaxWidth(),
         )
@@ -99,7 +111,7 @@ fun SearchableDropdown(
                     .background(Color.White, RoundedCornerShape(12.dp))
                     .padding(16.dp)
             ) {
-                Text(label, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                Text(label, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 24.sp)
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = query,
@@ -120,7 +132,7 @@ fun SearchableDropdown(
                         item {
                             Text(
                                 "No matches",
-                                color = Color.Gray,
+                                color = Color(0xFF6B7280),
                                 modifier = Modifier.padding(12.dp),
                             )
                         }
@@ -128,7 +140,7 @@ fun SearchableDropdown(
                     items(filtered) { option ->
                         Text(
                             option.name,
-                            fontSize = 12.sp,
+                            fontSize = 12.sp, lineHeight = 18.sp,
                             maxLines = 1,
                             autoSize = TextAutoSize.StepBased(
                                 minFontSize = 9.sp,
@@ -199,16 +211,35 @@ fun ProductEditDialog(
     onFinished: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var name by remember(product.id) { mutableStateOf(product.name) }
-    var description by remember(product.id) { mutableStateOf(product.description) }
-    var price by remember(product.id) { mutableStateOf(formatPrice(product.price)) }
-    var stock by remember(product.id) { mutableStateOf(product.stockQuantity.toString()) }
-    var brandId by remember(product.id) { mutableStateOf(product.brandId.ifBlank { null }) }
-    var categoryId by remember(product.id) { mutableStateOf(product.categoryId.ifBlank { null }) }
-    var gradeId by remember(product.id) { mutableStateOf(product.gradeId.ifBlank { null }) }
+    val draftStorage = rememberDraftStorage()
+    val draftKey = "product_edit_${product.id}_v${product.version}"
+    val draft = remember(product.id, product.version) {
+        DraftStore.load<ProductEditDraft>(draftStorage, draftKey)
+    }
+    var name by remember(product.id) { mutableStateOf(draft?.name ?: product.name) }
+    var description by remember(product.id) { mutableStateOf(draft?.description ?: product.description) }
+    var price by remember(product.id) { mutableStateOf(draft?.price ?: formatPrice(product.price)) }
+    var stock by remember(product.id) { mutableStateOf(draft?.stock ?: product.stockQuantity.toString()) }
+    var brandId by remember(product.id) {
+        mutableStateOf(if (draft != null) draft.brandId else product.brandId.ifBlank { null })
+    }
+    var categoryId by remember(product.id) {
+        mutableStateOf(if (draft != null) draft.categoryId else product.categoryId.ifBlank { null })
+    }
+    var gradeId by remember(product.id) {
+        mutableStateOf(if (draft != null) draft.gradeId else product.gradeId.ifBlank { null })
+    }
     var isLoading by remember(product.id) { mutableStateOf(false) }
     var errorMessage by remember(product.id) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(name, description, price, stock, brandId, categoryId, gradeId) {
+        DraftStore.save(
+            draftStorage,
+            draftKey,
+            ProductEditDraft(name, description, price, stock, brandId, categoryId, gradeId),
+        )
+    }
 
     val brandOptions = brands
         .filter { it.isActive || it.id == product.brandId }
@@ -225,7 +256,10 @@ fun ProductEditDialog(
             isLoading = true
             errorMessage = null
             when (val result = block()) {
-                is AppResult.Success -> onFinished()
+                is AppResult.Success -> {
+                    DraftStore.clear(draftStorage, draftKey)
+                    onFinished()
+                }
                 is AppResult.Failure -> errorMessage = result.error.message
             }
             isLoading = false
@@ -304,7 +338,7 @@ fun ProductEditDialog(
 
                 if (errorMessage != null) {
                     Spacer(Modifier.height(8.dp))
-                    Text(errorMessage!!, color = Color.Red, fontSize = 12.sp)
+                    Text(errorMessage!!, color = Color(0xFFB91C1C), fontSize = 12.sp, lineHeight = 18.sp)
                 }
 
                 Spacer(Modifier.height(4.dp))

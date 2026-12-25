@@ -100,6 +100,7 @@ object OrdersRepository {
         deliveryZone: String,
         deliveryAddress: String,
         deliveryFee: Double,
+        idempotencyKey: String,
     ): AppResult<PlacedOrder> = appResultOf("Could not place the order.") {
         placeOrder(
             userId = userId,
@@ -107,6 +108,7 @@ object OrdersRepository {
             deliveryZone = deliveryZone,
             deliveryAddress = deliveryAddress,
             deliveryFee = deliveryFee,
+            idempotencyKey = idempotencyKey,
         )
     }
 
@@ -123,6 +125,43 @@ object OrdersRepository {
     suspend fun complete(userId: String, orderId: String): AppResult<Unit> =
         appResultOf("Could not complete the order.") {
             completeOrder(userId, orderId)
+        }
+
+    /** Latest payment details for an order, readable by its owner or an admin. */
+    suspend fun loadPayment(actorUid: String, orderId: String): AppResult<OrderPayment?> =
+        appResultOf("Could not load the payment details.") {
+            loadOrderPayment(actorUid, orderId)
+        }
+
+    /** Customer submits a payment claim. Retry with the same key is safe. */
+    suspend fun submitPayment(
+        userId: String,
+        orderId: String,
+        idempotencyKey: String,
+        reference: String,
+    ): AppResult<OrderPayment> = appResultOf("Could not submit the payment.") {
+        submitOrderPayment(userId, orderId, idempotencyKey, reference)
+    }
+
+    /** Admin confirms a payment arrived. */
+    suspend fun verifyPayment(adminUid: String, paymentId: String): AppResult<OrderPayment> =
+        appResultOf("Could not confirm the payment.") {
+            verifyOrderPayment(adminUid, paymentId)
+        }
+
+    /** Admin marks a pending payment as failed. */
+    suspend fun failPayment(
+        adminUid: String,
+        paymentId: String,
+        reason: String,
+    ): AppResult<OrderPayment> = appResultOf("Could not update the payment.") {
+        failOrderPayment(adminUid, paymentId, reason)
+    }
+
+    /** Admin refunds a paid payment. */
+    suspend fun refundPayment(adminUid: String, paymentId: String): AppResult<OrderPayment> =
+        appResultOf("Could not refund the payment.") {
+            refundOrderPayment(adminUid, paymentId)
         }
 
     /** Product lines of one order, readable by its owner or an admin. */

@@ -74,12 +74,12 @@ fun LoginScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
-                .padding(horizontal = 40.dp)
+                .padding(horizontal = responsiveSidePadding(AppLayout.MaxFormWidth, 32.dp))
         ) {
             Spacer(Modifier.size(100.dp))
             Text(
                 text = "Log In",
-                fontSize = 28.sp,
+                fontSize = 28.sp, lineHeight = 42.sp,
                 fontWeight = FontWeight.Bold
             )
             Spacer(Modifier.size(10.dp))
@@ -91,8 +91,8 @@ fun LoginScreen(
                     value = phoneno,
                     onValueChange = viewModel::onPhoneChange,
                     singleLine = true,
-                    textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
-                    cursorBrush = SolidColor(Color(0xFFEC5F5F)),
+                    textStyle = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, color = Color(0xFF212121)),
+                    cursorBrush = SolidColor(Color(0xFFD71935)),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -101,7 +101,7 @@ fun LoginScreen(
                             val stroke = 1.5.dp.toPx()
                             val y = size.height - stroke / 2f
                             drawLine(
-                                color = Color.Black,
+                                color = Color(0xFF212121),
                                 start = Offset(0f, y),
                                 end = Offset(size.width, y),
                                 strokeWidth = stroke
@@ -116,21 +116,21 @@ fun LoginScreen(
                             if (phoneno.isEmpty()) {
                                 Text(
                                     text = "Phone number",
-                                    fontSize = 14.sp,
-                                    color = Color.Gray
+                                    fontSize = 14.sp, lineHeight = 21.sp,
+                                    color = Color(0xFF6B7280)
                                 )
                             }
                             innerTextField()
                         }
                     }
                 )
-                Spacer(Modifier.height(1.dp))
+                Spacer(Modifier.height(4.dp))
                 BasicTextField(
                     value = password,
                     onValueChange = viewModel::onPasswordChange,
                     singleLine = true,
-                    textStyle = TextStyle(fontSize = 18.sp, color = Color(0xFF2D2D2D)),
-                    cursorBrush = SolidColor(Color(0xFFEC5F5F)),
+                    textStyle = TextStyle(fontSize = 18.sp, lineHeight = 27.sp, color = Color(0xFF212121)),
+                    cursorBrush = SolidColor(Color(0xFFD71935)),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     visualTransformation = if (passwordVisible) {
                         VisualTransformation.None
@@ -144,7 +144,7 @@ fun LoginScreen(
                             val stroke = 1.5.dp.toPx()
                             val y = size.height - stroke / 2f
                             drawLine(
-                                color = Color.Black,
+                                color = Color(0xFF212121),
                                 start = Offset(0f, y),
                                 end = Offset(size.width, y),
                                 strokeWidth = stroke
@@ -163,17 +163,17 @@ fun LoginScreen(
                                 if (password.isEmpty()) {
                                     Text(
                                         text = "Password",
-                                        fontSize = 14.sp,
-                                        color = Color.Gray
+                                        fontSize = 14.sp, lineHeight = 21.sp,
+                                        color = Color(0xFF6B7280)
                                     )
                                 }
                                 innerTextField()
                             }
                             Text(
                                 text = if (passwordVisible) "Hide" else "Show",
-                                fontSize = 13.sp,
+                                fontSize = 13.sp, lineHeight = 19.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF93051B),
+                                color = Color(0xFFD71935),
                                 modifier = Modifier
                                     .clickable { viewModel.togglePasswordVisibility() }
                                     .padding(start = 8.dp)
@@ -185,15 +185,15 @@ fun LoginScreen(
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = errorMessage!!,
-                        color = Color.Red,
-                        fontSize = 12.sp
+                        color = Color(0xFFB91C1C),
+                        fontSize = 12.sp, lineHeight = 18.sp
                     )
                 }
-                Spacer(Modifier.height(35.dp))
+                Spacer(Modifier.height(32.dp))
                 Button(
                     onClick = { viewModel.signIn() },
                     enabled = !isLoading,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF93051B)),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD71935)),
                     shape = RoundedCornerShape(0.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -208,7 +208,7 @@ fun LoginScreen(
                     } else {
                         Text(
                             text = "Log In",
-                            fontSize = 16.sp,
+                            fontSize = 16.sp, lineHeight = 24.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White
                         )
@@ -218,9 +218,9 @@ fun LoginScreen(
                 Text(
                     "Forgot Password?",
                     Modifier.clickable(onClick = onForgotPassword),
-                    fontSize = 14.sp,
+                    fontSize = 14.sp, lineHeight = 21.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF93051B)
+                    color = Color(0xFFD71935)
                 )
                 Spacer(Modifier.height(12.dp))
                 Text(

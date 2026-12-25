@@ -9,7 +9,7 @@ fun normalizePhoneNumber(input: String): String? {
     val trimmed = input.trim()
     if (trimmed.isEmpty()) return null
 
-    val digits = trimmed.filter { it.isDigit() }
+    val digits = trimmed.filter { it in '0'..'9' }
     if (digits.isEmpty()) return null
 
     return when {

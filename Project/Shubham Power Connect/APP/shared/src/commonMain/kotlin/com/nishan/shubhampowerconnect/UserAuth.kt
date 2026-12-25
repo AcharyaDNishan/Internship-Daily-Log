@@ -10,7 +10,7 @@ import kotlinx.serialization.Serializable
  * so keep both flows on this function.
  */
 fun userIdForPhone(phoneNumber: String): String =
-    "user_" + phoneNumber.filter(Char::isDigit).takeLast(10)
+    "user_" + phoneNumber.filter { it in '0'..'9' }.takeLast(10)
 
 /** Account roles stored in `users.role`. New signups are always CUSTOMER. */
 object Roles {
@@ -279,7 +279,7 @@ suspend fun saveProfile(
 }
 
 /** A VAT number is valid when it is exactly 9 digits. */
-fun isValidVatNumber(value: String): Boolean = value.length == 9 && value.all(Char::isDigit)
+fun isValidVatNumber(value: String): Boolean = value.length == 9 && value.all { it in '0'..'9' }
 
 /**
  * Creates an ADMIN account. The `create_admin` function rejects the call unless
@@ -321,7 +321,7 @@ suspend fun createPasswordReset(
 ) {
     val normalizedPhone = normalizePhoneNumber(phoneNumber)
         ?: throw IllegalArgumentException("Enter a valid phone number, e.g. 98XXXXXXXX")
-    if (code.length != 6 || !code.all(Char::isDigit)) {
+    if (code.length != 6 || !code.all { it in '0'..'9' }) {
         throw IllegalArgumentException("Reset code must be exactly 6 digits.")
     }
     try {
@@ -349,7 +349,7 @@ suspend fun resetPasswordWithCode(
 ) {
     val normalizedPhone = normalizePhoneNumber(phoneNumber)
         ?: throw IllegalArgumentException("Enter a valid phone number, e.g. 98XXXXXXXX")
-    if (code.length != 6 || !code.all(Char::isDigit)) {
+    if (code.length != 6 || !code.all { it in '0'..'9' }) {
         throw IllegalArgumentException("Enter the 6-digit code from Shubham Power.")
     }
     if (newPassword.isBlank()) {
@@ -431,5 +431,6 @@ private val unsafeErrorPattern = Regex(
         "role\\s+\"|database .* (?:does not exist|password|connection|starting)",
         "\\b(?:fatal|error):|<html|<!doctype",
         "failed to connect|unknownhost|timed? ?out|timeout expired|invalid response status",
-    ).joinToString("|", prefix = "(?i)(", postfix = ")")
+    ).joinToString("|", prefix = "(", postfix = ")"),
+    RegexOption.IGNORE_CASE,
 )

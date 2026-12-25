@@ -22,8 +22,8 @@ import androidx.compose.ui.unit.dp
 
 enum class BottomTab { HOME, CART, PROFILE }
 
-private val BottomBarAccent = Color(0xFFC62A4E)
-private val BottomBarText = Color(0xFF111827)
+private val BottomBarAccent = Color(0xFFD71935)
+private val BottomBarText = Color(0xFF212121)
 
 // One bar for every customer screen. The three tabs share the width equally, so
 // the bar keeps the same shape on small phones, large phones and in landscape.
@@ -39,7 +39,10 @@ fun AppBottomBar(
             .fillMaxWidth()
             .background(Color.White)
             .navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(
+                horizontal = responsiveSidePadding(AppLayout.BottomBarMaxWidth, 12.dp),
+                vertical = 8.dp,
+            ),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -62,7 +65,7 @@ private fun RowScope.BottomBarItem(
             .clip(RoundedCornerShape(35.dp))
             .background(if (selected) BottomBarAccent else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 10.dp),
+            .padding(horizontal = 8.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

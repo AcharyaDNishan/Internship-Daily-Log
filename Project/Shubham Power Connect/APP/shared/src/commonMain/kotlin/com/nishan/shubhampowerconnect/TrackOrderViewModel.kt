@@ -15,11 +15,15 @@ data class OrderActionState(
     val savingStatus: Boolean = false,
     val uploading: Boolean = false,
     val uploadingBilty: Boolean = false,
+    val paying: Boolean = false,
+    val updatingPayment: Boolean = false,
     val actionError: String? = null,
     val orderItems: List<OrderItem> = emptyList(),
+    val payment: OrderPayment? = null,
 ) {
     val isBusy: Boolean
-        get() = completing || savingStatus || uploading || uploadingBilty
+        get() = completing || savingStatus || uploading || uploadingBilty ||
+            paying || updatingPayment
 }
 
 /** Track order / order management state, including the day filter. */
@@ -48,6 +52,9 @@ class TrackOrderViewModel(
         TrackOrderUiState(dayStart = orderDayStart(getCurrentTimeMillis()))
     )
     val uiState: StateFlow<TrackOrderUiState> = _uiState.asStateFlow()
+
+    // One key per order while a payment attempt is open; retries reuse it.
+    private val paymentKeys = mutableMapOf<String, String>()
 
     init {
         viewModelScope.launch {
@@ -96,8 +103,91 @@ class TrackOrderViewModel(
                 action = OrderActionState(),
             )
         }
-        if (order != null && !isAdmin) loadItems(order)
+        if (order != null) {
+            loadPayment(order)
+            if (!isAdmin) loadItems(order)
+        }
     }
+
+    /** Customer confirms they sent the bank transfer. Double taps reuse one key. */
+    fun submitSelectedPayment(reference: String) {
+        val order = _uiState.value.selectedOrder ?: return
+        if (_uiState.value.action.isBusy) return
+        val key = paymentKeys[order.id] ?: newPaymentKey().also { paymentKeys[order.id] = it }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(action = it.action.copy(paying = true, actionError = null))
+            }
+            when (val result = OrdersRepository.submitPayment(uid, order.id, key, reference.trim())) {
+                is AppResult.Success -> {
+                    val status = result.value.status
+                    if (status == "FAILED" || status == "REFUNDED") paymentKeys.remove(order.id)
+                    _uiState.update { state ->
+                        if (state.selectedOrder?.id != order.id) state
+                        else state.copy(
+                            action = state.action.copy(paying = false, payment = result.value)
+                        )
+                    }
+                }
+                is AppResult.Failure -> failAction(result.error.message)
+            }
+        }
+    }
+
+    /** Admin confirms the payment arrived. */
+    fun verifySelectedPayment() {
+        val payment = _uiState.value.action.payment ?: return
+        if (_uiState.value.action.isBusy) return
+        paymentKeys.clear()
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(action = it.action.copy(updatingPayment = true, actionError = null))
+            }
+            when (val result = OrdersRepository.verifyPayment(uid, payment.id)) {
+                is AppResult.Success -> _uiState.update {
+                    it.copy(action = it.action.copy(updatingPayment = false, payment = result.value))
+                }
+                is AppResult.Failure -> failAction(result.error.message)
+            }
+        }
+    }
+
+    /** Admin marks a pending payment as not received. */
+    fun failSelectedPayment() {
+        val payment = _uiState.value.action.payment ?: return
+        if (_uiState.value.action.isBusy) return
+        paymentKeys.clear()
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(action = it.action.copy(updatingPayment = true, actionError = null))
+            }
+            when (val result = OrdersRepository.failPayment(uid, payment.id, "Payment was not received.")) {
+                is AppResult.Success -> _uiState.update {
+                    it.copy(action = it.action.copy(updatingPayment = false, payment = result.value))
+                }
+                is AppResult.Failure -> failAction(result.error.message)
+            }
+        }
+    }
+
+    /** Admin refunds a paid payment. The order closes as REFUNDED. */
+    fun refundSelectedPayment() {
+        val payment = _uiState.value.action.payment ?: return
+        if (_uiState.value.action.isBusy) return
+        paymentKeys.clear()
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(action = it.action.copy(updatingPayment = true, actionError = null))
+            }
+            when (val result = OrdersRepository.refundPayment(uid, payment.id)) {
+                is AppResult.Success -> finishAction()
+                is AppResult.Failure -> failAction(result.error.message)
+            }
+        }
+    }
+
+    private fun newPaymentKey(): String =
+        "pay_${newOrderIdempotencyKey().removePrefix("ord_")}"
 
     fun completeSelected() {
         val order = _uiState.value.selectedOrder ?: return
@@ -167,6 +257,28 @@ class TrackOrderViewModel(
         }
     }
 
+    private fun loadPayment(order: Order) {
+        viewModelScope.launch {
+            when (val result = OrdersRepository.loadPayment(uid, order.id)) {
+                is AppResult.Success -> _uiState.update { state ->
+                    if (state.selectedOrder?.id != order.id) {
+                        state
+                    } else {
+                        val payment = result.value
+                        if (payment != null && (payment.status == "FAILED" || payment.status == "REFUNDED")) {
+                            paymentKeys.remove(order.id)
+                        }
+                        state.copy(action = state.action.copy(payment = payment))
+                    }
+                }
+                is AppResult.Failure -> _uiState.update { state ->
+                    if (state.selectedOrder?.id != order.id) state
+                    else state.copy(action = state.action.copy(actionError = result.error.message))
+                }
+            }
+        }
+    }
+
     private fun loadItems(order: Order) {
         viewModelScope.launch {
             val items = OrdersRepository.loadItems(uid, order.id).getOrDefault(emptyList())
@@ -195,6 +307,8 @@ class TrackOrderViewModel(
                     savingStatus = false,
                     uploading = false,
                     uploadingBilty = false,
+                    paying = false,
+                    updatingPayment = false,
                     actionError = message,
                 )
             )

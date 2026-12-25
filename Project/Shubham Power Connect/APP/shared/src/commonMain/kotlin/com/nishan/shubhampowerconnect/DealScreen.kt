@@ -56,12 +56,12 @@ fun DealScreen(
     Box(modifier = modifier.fillMaxSize()) {
         HomeScreenBG()
         LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
+            columns = GridCells.Fixed(responsiveGridColumns()),
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = responsiveSidePadding(AppLayout.MaxContentWidth, 12.dp)),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(Modifier.padding(top = 8.dp)) {
@@ -71,32 +71,32 @@ fun DealScreen(
                     ) {
                         Text(
                             text = "Back",
-                            fontSize = 15.sp,
+                            fontSize = 15.sp, lineHeight = 22.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFC41036),
+                            color = Color(0xFFD71935),
                             modifier = Modifier
                                 .clickable(onClick = onBack)
-                                .padding(vertical = 6.dp, horizontal = 4.dp)
+                                .padding(vertical = 8.dp, horizontal = 4.dp)
                         )
                         Spacer(Modifier.weight(1f))
                     }
                     Text(
                         text = deal?.title?.ifBlank { "Deal" } ?: "Deal",
-                        fontSize = 22.sp,
+                        fontSize = 22.sp, lineHeight = 33.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF111827),
+                        color = Color(0xFF212121),
                     )
                     deal?.let { current ->
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = current.discountLabel,
-                            fontSize = 16.sp,
+                            fontSize = 16.sp, lineHeight = 24.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFFC41036),
+                            color = Color(0xFFD71935),
                         )
                         Text(
                             text = "${formatDealDate(current.startsAt)} to ${formatDealDate(current.endsAt)}",
-                            fontSize = 12.sp,
+                            fontSize = 12.sp, lineHeight = 18.sp,
                             color = Color(0xFF6B7280),
                         )
                         if (!current.isRunning) {
@@ -106,7 +106,7 @@ fun DealScreen(
                                 } else {
                                     "This deal is switched off."
                                 },
-                                fontSize = 12.sp,
+                                fontSize = 12.sp, lineHeight = 18.sp,
                                 color = Color(0xFFB91C1C),
                             )
                         }
@@ -115,15 +115,8 @@ fun DealScreen(
             }
 
             if (isLoading) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(160.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(color = Color(0xFF93051B))
-                    }
+                items(4) {
+                    ProductCardSkeleton(Modifier.fillMaxWidth())
                 }
             }
 
@@ -132,8 +125,8 @@ fun DealScreen(
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(
                         text = error,
-                        color = Color(0xFF93051B),
-                        fontSize = 14.sp,
+                        color = Color(0xFFD71935),
+                        fontSize = 14.sp, lineHeight = 21.sp,
                         modifier = Modifier.padding(vertical = 12.dp),
                     )
                 }
@@ -144,8 +137,8 @@ fun DealScreen(
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Text(
                             text = "This deal no longer exists.",
-                            color = Color.Gray,
-                            fontSize = 14.sp,
+                            color = Color(0xFF6B7280),
+                            fontSize = 14.sp, lineHeight = 21.sp,
                             modifier = Modifier.padding(vertical = 12.dp),
                         )
                     }
@@ -153,8 +146,8 @@ fun DealScreen(
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Text(
                             text = "No items are in this deal right now.",
-                            color = Color.Gray,
-                            fontSize = 14.sp,
+                            color = Color(0xFF6B7280),
+                            fontSize = 14.sp, lineHeight = 21.sp,
                             modifier = Modifier.padding(vertical = 12.dp),
                         )
                     }
