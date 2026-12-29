@@ -112,6 +112,43 @@ object OrdersRepository {
         )
     }
 
+    /** Sends the cart as an inquiry and returns the created row. */
+    suspend fun inquire(
+        userId: String,
+        items: List<PlaceOrderItem>,
+        deliveryZone: String,
+        deliveryAddress: String,
+        deliveryFee: Double,
+        idempotencyKey: String,
+    ): AppResult<PlacedOrder> = appResultOf("Could not send the inquiry.") {
+        placeInquiry(
+            userId = userId,
+            items = items,
+            deliveryZone = deliveryZone,
+            deliveryAddress = deliveryAddress,
+            deliveryFee = deliveryFee,
+            idempotencyKey = idempotencyKey,
+        )
+    }
+
+    /** Admin only: sends the quotation for an inquiry. */
+    suspend fun quote(
+        adminUid: String,
+        orderId: String,
+        items: List<QuotationItem>,
+    ): AppResult<Unit> = appResultOf("Could not send the quotation.") {
+        sendQuotation(adminUid, orderId, items)
+    }
+
+    /** Customer only: accepts the quotation and sends the order. */
+    suspend fun confirmQuote(
+        userId: String,
+        orderId: String,
+        keepProductIds: List<String>,
+    ): AppResult<PlacedOrder> = appResultOf("Could not send the order.") {
+        confirmQuotation(userId, orderId, keepProductIds)
+    }
+
     /** Moves an order forward by one step. The screen reloads afterwards. */
     suspend fun advanceStatus(
         adminUid: String,

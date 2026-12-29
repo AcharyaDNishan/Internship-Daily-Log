@@ -223,7 +223,7 @@ fun CartScreen(
                     onClick = { viewModel.placeOrder(uid) }
                 ) {
                     Text(
-                        if (state.placingOrder) "Placing…" else "Place Order",
+                        if (state.placingOrder) "Sending…" else "Send Inquiry",
                         color = Accent,
                         fontWeight = FontWeight.Bold
                     )
@@ -235,24 +235,24 @@ fun CartScreen(
     state.placedOrder?.let { order ->
         AlertDialog(
             onDismissRequest = { viewModel.dismissPlacedOrder() },
-            title = { Text("Order Placed", fontWeight = FontWeight.Bold) },
+            title = { Text("Inquiry Sent", fontWeight = FontWeight.Bold) },
             text = {
                 Column {
                     Text(
-                        "Your order ${order.orderNumber} was received.",
+                        "Your inquiry ${order.orderNumber} was sent.",
                         color = DarkText,
                         fontSize = 14.sp, lineHeight = 21.sp
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Total: Rs ${formatPrice(order.total)}",
+                        "Estimated total: Rs ${formatPrice(order.total)}",
                         color = DarkText,
                         fontSize = 14.sp, lineHeight = 21.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "You can follow its progress from Track Order in your profile.",
+                        "The shop will send you a quotation. Open Track Order in your profile to see it.",
                         color = MutedText,
                         fontSize = 12.sp, lineHeight = 18.sp
                     )

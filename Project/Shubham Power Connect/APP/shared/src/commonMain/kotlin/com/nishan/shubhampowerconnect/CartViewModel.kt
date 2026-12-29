@@ -113,7 +113,9 @@ class CartViewModel : ViewModel() {
         }
         viewModelScope.launch {
             _uiState.update { it.copy(placingOrder = true, checkoutError = null) }
-            val result = OrdersRepository.place(
+            // The cart sends an inquiry; the shop answers with a quotation and
+            // the customer sends the real order from there.
+            val result = OrdersRepository.inquire(
                 userId = uid,
                 items = state.items.map {
                     PlaceOrderItem(productId = it.productId, quantity = it.quantity)

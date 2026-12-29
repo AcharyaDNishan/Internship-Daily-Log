@@ -18,13 +18,15 @@ data class OrderActionState(
     val paying: Boolean = false,
     val updatingPayment: Boolean = false,
     val cancelling: Boolean = false,
+    val savingQuotation: Boolean = false,
+    val ordering: Boolean = false,
     val actionError: String? = null,
     val orderItems: List<OrderItem> = emptyList(),
     val payment: OrderPayment? = null,
 ) {
     val isBusy: Boolean
         get() = completing || savingStatus || uploading || uploadingBilty ||
-            paying || updatingPayment || cancelling
+            paying || updatingPayment || cancelling || savingQuotation || ordering
 }
 
 /** Track order / order management state, including the day filter. */
@@ -106,7 +108,9 @@ class TrackOrderViewModel(
         }
         if (order != null) {
             loadPayment(order)
-            if (!isAdmin) loadItems(order)
+            // The admin edits the quotation from these lines, so both sides
+            // need them.
+            loadItems(order)
         }
     }
 
@@ -213,6 +217,36 @@ class TrackOrderViewModel(
                 it.copy(action = it.action.copy(cancelling = true, actionError = null))
             }
             when (val result = OrdersRepository.cancel(uid, order.id, reason.trim())) {
+                is AppResult.Success -> finishAction()
+                is AppResult.Failure -> failAction(result.error.message)
+            }
+        }
+    }
+
+    /** Admin: answers an inquiry with a quotation. */
+    fun sendQuotation(items: List<QuotationItem>) {
+        val order = _uiState.value.selectedOrder ?: return
+        if (_uiState.value.action.isBusy) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(action = it.action.copy(savingQuotation = true, actionError = null))
+            }
+            when (val result = OrdersRepository.quote(uid, order.id, items)) {
+                is AppResult.Success -> finishAction()
+                is AppResult.Failure -> failAction(result.error.message)
+            }
+        }
+    }
+
+    /** Customer: accepts the quotation with the kept items and sends the order. */
+    fun confirmQuotation(keepProductIds: List<String>) {
+        val order = _uiState.value.selectedOrder ?: return
+        if (_uiState.value.action.isBusy) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(action = it.action.copy(ordering = true, actionError = null))
+            }
+            when (val result = OrdersRepository.confirmQuote(uid, order.id, keepProductIds)) {
                 is AppResult.Success -> finishAction()
                 is AppResult.Failure -> failAction(result.error.message)
             }
@@ -326,6 +360,8 @@ class TrackOrderViewModel(
                     paying = false,
                     updatingPayment = false,
                     cancelling = false,
+                    savingQuotation = false,
+                    ordering = false,
                     actionError = message,
                 )
             )

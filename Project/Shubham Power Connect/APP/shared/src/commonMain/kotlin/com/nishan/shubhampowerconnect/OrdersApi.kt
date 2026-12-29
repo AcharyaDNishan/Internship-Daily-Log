@@ -11,6 +11,8 @@ import kotlinx.serialization.Serializable
  * customer can apply COMPLETED, through [completeOrder].
  */
 val ORDER_STATUSES = listOf(
+    "INQUIRY",
+    "QUOTED",
     "ORDER_RECEIVED",
     "PAYMENT_PENDING",
     "PACKING",
@@ -22,12 +24,16 @@ val ORDER_STATUSES = listOf(
 const val COMPLETED_ORDER_STATUS = "COMPLETED"
 const val PAYMENT_PENDING_STATUS = "PAYMENT_PENDING"
 const val CANCELLED_ORDER_STATUS = "CANCELLED"
+const val INQUIRY_ORDER_STATUS = "INQUIRY"
+const val QUOTED_ORDER_STATUS = "QUOTED"
 
 /**
  * True while a customer may still cancel the order: before dispatch. A paid
  * order must be refunded by the shop instead.
  */
 fun canCancelOrder(status: String): Boolean = status in setOf(
+    INQUIRY_ORDER_STATUS,
+    QUOTED_ORDER_STATUS,
     "ORDER_RECEIVED",
     "PAYMENT_PENDING",
     "PACKING",
@@ -54,6 +60,8 @@ fun canRequestPayment(status: String): Boolean = status in setOf(
 
 /** Human-readable label for a status code. */
 fun orderStatusLabel(status: String): String = when (status) {
+    INQUIRY_ORDER_STATUS -> "Inquiry"
+    QUOTED_ORDER_STATUS -> "Quotation"
     "ORDER_RECEIVED" -> "Order Received"
     "PAYMENT_PENDING" -> "Payment Pending"
     "PACKING" -> "Packing"
@@ -89,7 +97,7 @@ const val ORDER_PAGE_SIZE = 20
 data class Order(
     val id: String,
     @SerialName("order_number") val orderNumber: String = "",
-    val status: String = ORDER_STATUSES.first(),
+    val status: String = "ORDER_RECEIVED",
     val total: Double = 0.0,
     val summary: String = "",
     @SerialName("delivery_zone") val deliveryZone: String = "",
@@ -246,6 +254,93 @@ suspend fun placeOrder(
             .decodeList<PlacedOrder>()
     } catch (e: Exception) {
         throw IllegalStateException(readableError(e, "Could not place the order."))
+    }
+    return placed.firstOrNull()
+        ?: throw IllegalStateException("The order could not be created.")
+}
+
+/**
+ * Sends the cart as an inquiry. It is like [placeOrder] but reserves no stock;
+ * the shop answers with a quotation and the customer sends the order later.
+ */
+suspend fun placeInquiry(
+    userId: String,
+    items: List<PlaceOrderItem>,
+    deliveryZone: String,
+    deliveryAddress: String,
+    deliveryFee: Double,
+    idempotencyKey: String,
+): PlacedOrder {
+    val placed = try {
+        supabase.postgrest
+            .rpc(
+                "place_inquiry",
+                PlaceOrderParams(
+                    userId = userId,
+                    items = items,
+                    deliveryZone = deliveryZone,
+                    deliveryAddress = deliveryAddress,
+                    deliveryFee = deliveryFee,
+                    idempotencyKey = idempotencyKey,
+                )
+            )
+            .decodeList<PlacedOrder>()
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not send the inquiry."))
+    }
+    return placed.firstOrNull()
+        ?: throw IllegalStateException("The inquiry could not be created.")
+}
+
+/** One line of a quotation. The server rejects a higher quantity or price. */
+@Serializable
+data class QuotationItem(
+    @SerialName("product_id") val productId: String,
+    val quantity: Int,
+    @SerialName("unit_price") val unitPrice: Double,
+)
+
+@Serializable
+private data class SendQuotationParams(
+    @SerialName("p_admin_id") val adminId: String,
+    @SerialName("p_order_id") val orderId: String,
+    @SerialName("p_items") val items: List<QuotationItem>,
+)
+
+@Serializable
+private data class ConfirmQuotationParams(
+    @SerialName("p_user_id") val userId: String,
+    @SerialName("p_order_id") val orderId: String,
+    @SerialName("p_keep_product_ids") val keepProductIds: List<String>,
+)
+
+/** Admin only: answers an inquiry with a quotation and notifies the customer. */
+suspend fun sendQuotation(adminUid: String, orderId: String, items: List<QuotationItem>) {
+    try {
+        supabase.postgrest
+            .rpc("send_quotation", SendQuotationParams(adminUid, orderId, items))
+    } catch (e: Exception) {
+        throw IllegalStateException(
+            readableError(e, "Could not send the quotation. Quantity and price may only go down.")
+        )
+    }
+}
+
+/** Customer only: accepts the quotation with the items they keep and orders. */
+suspend fun confirmQuotation(
+    userId: String,
+    orderId: String,
+    keepProductIds: List<String>,
+): PlacedOrder {
+    val placed = try {
+        supabase.postgrest
+            .rpc(
+                "confirm_quotation",
+                ConfirmQuotationParams(userId, orderId, keepProductIds)
+            )
+            .decodeList<PlacedOrder>()
+    } catch (e: Exception) {
+        throw IllegalStateException(readableError(e, "Could not send the order."))
     }
     return placed.firstOrNull()
         ?: throw IllegalStateException("The order could not be created.")

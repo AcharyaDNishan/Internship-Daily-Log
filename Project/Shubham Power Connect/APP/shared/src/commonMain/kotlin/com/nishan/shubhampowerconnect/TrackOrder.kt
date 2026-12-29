@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -189,6 +190,7 @@ fun TrackOrder(
                 onVerifyPayment = { viewModel.verifySelectedPayment() },
                 onFailPayment = { viewModel.failSelectedPayment() },
                 onRefundPayment = { viewModel.refundSelectedPayment() },
+                onSendQuotation = { items -> viewModel.sendQuotation(items) },
             )
         } else {
             CustomerOrderDialog(
@@ -198,6 +200,7 @@ fun TrackOrder(
                 onComplete = { viewModel.completeSelected() },
                 onCancel = { reason -> viewModel.cancelSelected(reason) },
                 onSubmitPayment = { reference -> viewModel.submitSelectedPayment(reference) },
+                onConfirmQuotation = { ids -> viewModel.confirmQuotation(ids) },
             )
         }
     }
@@ -387,6 +390,7 @@ private fun CustomerOrderDialog(
     onComplete: () -> Unit,
     onCancel: (String) -> Unit,
     onSubmitPayment: (String) -> Unit,
+    onConfirmQuotation: (List<String>) -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
     val invoiceUrl = rememberSignedStorageUrl(order.invoiceUrl)
@@ -426,6 +430,25 @@ private fun CustomerOrderDialog(
             Text("Progress", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.5.sp, color = OrderDark)
             Spacer(Modifier.height(8.dp))
             OrderProgress(order.status, order.cancelReason)
+
+            if (order.status == INQUIRY_ORDER_STATUS) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "Waiting for the shop to send you a quotation.",
+                    fontSize = 13.sp, lineHeight = 19.5.sp,
+                    color = OrderMuted
+                )
+            }
+
+            if (order.status == QUOTED_ORDER_STATUS) {
+                Spacer(Modifier.height(16.dp))
+                QuotationAccept(
+                    order = order,
+                    items = orderItems,
+                    action = action,
+                    onConfirmQuotation = onConfirmQuotation,
+                )
+            }
 
             if (order.status == PAYMENT_PENDING_STATUS && payment?.status != "PAID" && payment?.status != "REFUNDED") {
                 Spacer(Modifier.height(16.dp))
@@ -495,7 +518,7 @@ private fun CustomerOrderDialog(
                 }
             }
 
-            if (orderItems.isNotEmpty()) {
+            if (orderItems.isNotEmpty() && order.status != QUOTED_ORDER_STATUS) {
                 Spacer(Modifier.height(16.dp))
                 Text("Items", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.5.sp, color = OrderDark)
                 Spacer(Modifier.height(8.dp))
@@ -713,6 +736,7 @@ private fun AdminOrderDialog(
     onVerifyPayment: () -> Unit,
     onFailPayment: () -> Unit,
     onRefundPayment: () -> Unit,
+    onSendQuotation: (List<QuotationItem>) -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
     val invoiceUrl = rememberSignedStorageUrl(order.invoiceUrl)
@@ -771,6 +795,16 @@ private fun AdminOrderDialog(
             Spacer(Modifier.height(8.dp))
             OrderProgress(order.status, order.cancelReason)
             Spacer(Modifier.height(12.dp))
+
+            if (order.status == INQUIRY_ORDER_STATUS || order.status == QUOTED_ORDER_STATUS) {
+                QuotationEditor(
+                    order = order,
+                    items = action.orderItems,
+                    action = action,
+                    onSendQuotation = onSendQuotation,
+                )
+                Spacer(Modifier.height(16.dp))
+            }
 
             if (order.status == PAYMENT_PENDING_STATUS) {
                 PaymentQrSection()
@@ -1023,6 +1057,234 @@ private fun AdminOrderDialog(
             ) {
                 Text("Close", color = Color.White)
             }
+        }
+    }
+}
+
+/** One editable line while the admin builds a quotation. */
+private data class QuoteDraft(
+    val productId: String,
+    val name: String,
+    val maxQuantity: Int,
+    val maxPrice: Double,
+    val quantity: Int,
+    val priceText: String,
+    val kept: Boolean,
+)
+
+private fun plainPrice(value: Double): String =
+    if (value == value.toLong().toDouble()) value.toLong().toString() else value.toString()
+
+/**
+ * Admin side of the quotation. Items can be removed and quantity and price can
+ * go down only; the server enforces the same rule.
+ */
+@Composable
+private fun QuotationEditor(
+    order: Order,
+    items: List<OrderItem>,
+    action: OrderActionState,
+    onSendQuotation: (List<QuotationItem>) -> Unit,
+) {
+    var drafts by remember(order.id, items) {
+        mutableStateOf(
+            items.map {
+                QuoteDraft(
+                    productId = it.productId,
+                    name = it.productName,
+                    maxQuantity = it.quantity,
+                    maxPrice = it.unitPrice,
+                    quantity = it.quantity,
+                    priceText = plainPrice(it.unitPrice),
+                    kept = true,
+                )
+            }
+        )
+    }
+    val update: (QuoteDraft) -> Unit = { changed ->
+        drafts = drafts.map { if (it.productId == changed.productId) changed else it }
+    }
+    val quoted = drafts.filter { it.kept }
+    val pricesOk = quoted.all { draft ->
+        val price = draft.priceText.toDoubleOrNull()
+        price != null && price >= 0 && price <= draft.maxPrice
+    }
+    val total = quoted.sumOf { draft ->
+        draft.quantity * (draft.priceText.toDoubleOrNull() ?: draft.maxPrice)
+    } + order.deliveryFee
+
+    Column(Modifier.fillMaxWidth()) {
+        Text("Quotation", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.5.sp, color = OrderDark)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Remove items, or lower a quantity or a price. They cannot go up.",
+            fontSize = 12.sp, lineHeight = 18.sp, color = OrderMuted
+        )
+        Spacer(Modifier.height(8.dp))
+
+        if (drafts.isEmpty()) {
+            Text("Loading items…", fontSize = 13.sp, lineHeight = 19.5.sp, color = OrderMuted)
+        }
+
+        drafts.forEach { draft ->
+            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        draft.name,
+                        modifier = Modifier.weight(1f),
+                        fontSize = 13.sp, lineHeight = 19.5.sp,
+                        color = if (draft.kept) OrderDark else OrderMuted
+                    )
+                    TextButton(
+                        onClick = { update(draft.copy(kept = !draft.kept)) },
+                        enabled = !action.isBusy
+                    ) {
+                        Text(
+                            if (draft.kept) "Remove" else "Restore",
+                            color = OrderAccent,
+                            fontSize = 12.sp, lineHeight = 18.sp
+                        )
+                    }
+                }
+                if (draft.kept) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = { if (draft.quantity > 1) update(draft.copy(quantity = draft.quantity - 1)) },
+                            enabled = !action.isBusy
+                        ) {
+                            Text("−", color = OrderAccent, fontSize = 16.sp, lineHeight = 24.sp)
+                        }
+                        Text(
+                            "${draft.quantity} / ${draft.maxQuantity}",
+                            fontSize = 13.sp, lineHeight = 19.5.sp, color = OrderDark
+                        )
+                        TextButton(
+                            onClick = { if (draft.quantity < draft.maxQuantity) update(draft.copy(quantity = draft.quantity + 1)) },
+                            enabled = !action.isBusy
+                        ) {
+                            Text("+", color = OrderAccent, fontSize = 16.sp, lineHeight = 24.sp)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedTextField(
+                            value = draft.priceText,
+                            onValueChange = { text ->
+                                if (text.length <= 9 && text.all { it.isDigit() || it == '.' }) {
+                                    update(draft.copy(priceText = text))
+                                }
+                            },
+                            label = { Text("Price") },
+                            singleLine = true,
+                            enabled = !action.isBusy,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Quotation total: Rs ${formatPrice(total)}",
+            fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 21.sp, color = OrderDark
+        )
+        if (!pricesOk) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "A price is not a number between 0 and the price of the inquiry.",
+                fontSize = 12.sp, lineHeight = 18.sp, color = Color(0xFFB91C1C)
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Button(
+            onClick = {
+                onSendQuotation(
+                    quoted.map {
+                        QuotationItem(
+                            productId = it.productId,
+                            quantity = it.quantity,
+                            unitPrice = it.priceText.toDoubleOrNull() ?: it.maxPrice,
+                        )
+                    }
+                )
+            },
+            enabled = !action.isBusy && quoted.isNotEmpty() && pricesOk,
+            colors = ButtonDefaults.buttonColors(containerColor = OrderAccent),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                when {
+                    action.savingQuotation -> "Sending…"
+                    order.status == QUOTED_ORDER_STATUS -> "Update Quotation"
+                    else -> "Send Quotation"
+                },
+                color = Color.White
+            )
+        }
+    }
+}
+
+/** Customer side of the quotation: the customer may only drop items. */
+@Composable
+private fun QuotationAccept(
+    order: Order,
+    items: List<OrderItem>,
+    action: OrderActionState,
+    onConfirmQuotation: (List<String>) -> Unit,
+) {
+    var kept by remember(items) { mutableStateOf(items.map { it.productId }.toSet()) }
+    val total = items.filter { it.productId in kept }.sumOf { it.lineTotal } + order.deliveryFee
+
+    Column(Modifier.fillMaxWidth()) {
+        Text("Quotation", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.5.sp, color = OrderDark)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Remove any item you do not want. Prices are set by the shop.",
+            fontSize = 12.sp, lineHeight = 18.sp, color = OrderMuted
+        )
+        Spacer(Modifier.height(8.dp))
+
+        items.forEach { item ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        kept = if (item.productId in kept) kept - item.productId
+                        else kept + item.productId
+                    }
+            ) {
+                Checkbox(
+                    checked = item.productId in kept,
+                    onCheckedChange = { checked ->
+                        kept = if (checked) kept + item.productId else kept - item.productId
+                    },
+                    enabled = !action.isBusy
+                )
+                Text(
+                    "${item.quantity} × ${item.productName}",
+                    modifier = Modifier.weight(1f),
+                    fontSize = 13.sp, lineHeight = 19.5.sp, color = OrderDark
+                )
+                Text(
+                    "Rs ${formatPrice(item.lineTotal)}",
+                    fontSize = 13.sp, lineHeight = 19.5.sp, color = OrderMuted
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Total: Rs ${formatPrice(total)}",
+            fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 21.sp, color = OrderDark
+        )
+        Spacer(Modifier.height(8.dp))
+        Button(
+            onClick = { onConfirmQuotation(kept.toList()) },
+            enabled = kept.isNotEmpty() && !action.isBusy,
+            colors = ButtonDefaults.buttonColors(containerColor = OrderAccent),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (action.ordering) "Sending…" else "Send Order", color = Color.White)
         }
     }
 }
