@@ -21,6 +21,10 @@ data class UserProfile(
     val email: String = "",
 )
 
+/** True when the account has no saved name yet, so Profile Set must run first. */
+fun UserProfile?.needsProfileSetup(): Boolean =
+    this == null || representativeName.isBlank()
+
 @Serializable
 private data class GetProfileParams(
     @SerialName("p_id") val id: String,
@@ -29,6 +33,7 @@ private data class GetProfileParams(
 @Serializable
 private data class DeleteAccountParams(
     @SerialName("p_user_id") val userId: String,
+    @SerialName("p_password") val password: String,
 )
 
 @Serializable
@@ -46,10 +51,16 @@ suspend fun saveContactEmail(uid: String, email: String) {
     }
 }
 
-/** Deletes the signed-in account and its data on the server. */
-suspend fun deleteAccount(uid: String) {
+/**
+ * Closes the signed-in account after the password check. The server keeps the
+ * orders, invoices, chats and payment records; only the access stops.
+ */
+suspend fun deleteAccount(uid: String, password: String) {
     try {
-        supabase.postgrest.rpc("delete_account", DeleteAccountParams(userId = uid))
+        supabase.postgrest.rpc(
+            "delete_account",
+            DeleteAccountParams(userId = uid, password = password)
+        )
     } catch (e: Exception) {
         throw IllegalStateException(readableError(e, "Could not delete your account."))
     }

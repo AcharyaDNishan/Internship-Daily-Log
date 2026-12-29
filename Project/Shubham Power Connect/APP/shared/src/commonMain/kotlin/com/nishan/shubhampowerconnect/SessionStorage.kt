@@ -26,10 +26,11 @@ data class SavedSession(
 )
 
 /**
- * Durable slot for the session file. Each platform uses its secure store:
- * Android Keystore encryption, an iOS protected file excluded from backup, a
- * user-only desktop file, or browser sessionStorage. Tokens are never kept in
- * plain text or shared browser storage.
+ * Durable slot for the session file. Each platform uses its store: Android
+ * Keystore encryption, an iOS protected file excluded from backup, a user-only
+ * desktop file, or browser localStorage, so a new browser tab keeps the login.
+ * On the web the saved tokens are readable by page scripts, so keep the site
+ * free of third-party scripts.
  */
 interface SessionStorage {
     fun read(): String?

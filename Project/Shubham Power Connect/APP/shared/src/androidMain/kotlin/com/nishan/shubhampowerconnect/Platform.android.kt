@@ -8,6 +8,8 @@ class AndroidPlatform : Platform {
 
 actual fun getPlatform(): Platform = AndroidPlatform()
 
+actual fun isWebBuild(): Boolean = false
+
 actual fun getCurrentTimeMillis(): Long = System.currentTimeMillis()
 
 actual fun localTimezoneOffsetMs(epochMillis: Long): Long =

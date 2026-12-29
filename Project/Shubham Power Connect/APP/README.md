@@ -83,7 +83,8 @@ The backend is Supabase (PostgreSQL functions, storage and an Edge Function for 
    revoked or mismatched tokens are rejected. The database stores only token
    hashes; the app keeps the access token in memory and stores the session in
    Android Keystore-encrypted storage, an iOS protected file excluded from
-   backup, a user-only desktop file, or browser sessionStorage.
+   backup, a user-only desktop file, or browser localStorage (so a new tab
+   keeps the login).
 7. Sessions expire: access tokens last 1 hour and refresh tokens 30 days. The
    app refreshes the access token while it is open, and returns to the start
    screen when the session is missing, expired or revoked. Logout revokes the
@@ -274,10 +275,11 @@ It runs:
 - `supabase/tests/payment_test.sql` — checks idempotent payment submission,
   server-side amounts, admin verification, failure and retry, refunds with
   stock restore, webhook role guard and event idempotency, and email format.
-- `supabase/tests/account_deletion_test.sql` — checks account deletion removes
-  related rows, blocks deleting another account, and protects the last admin.
-- `supabase/tests/storage_security_test.sql` — checks all buckets are private
-  and storage reads/writes follow the owner and admin rules.
+- `supabase/tests/account_deletion_test.sql` — checks account deletion closes
+  the account and keeps its orders, invoices, chats and payments, needs the
+  password, blocks closing another account, and protects the last admin.
+- `supabase/tests/storage_security_test.sql` — checks all buckets are private,
+  limit upload size and type, and follow the owner and admin rules.
 - `supabase/tests/smoke_e2e.sql` — end-to-end database smoke test:
   signup → browse catalog/deal/banner → cart price + delivery quote → order →
   status advance → customer completion → chat. It rolls back all rows.

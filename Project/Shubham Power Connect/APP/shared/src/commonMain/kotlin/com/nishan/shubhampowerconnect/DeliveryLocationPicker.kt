@@ -5,8 +5,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
@@ -46,9 +50,12 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -411,38 +418,161 @@ private fun ValleyMapPicker(
     onPinChange: (GeoPoint) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val scope = rememberCoroutineScope()
+    var scale by remember { mutableStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    var mapSize by remember { mutableStateOf(IntSize.Zero) }
+    var query by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var searchError by remember { mutableStateOf("") }
+
+    // Keep the map covering the whole box at the current zoom.
+    fun clampOffset(candidate: Offset, atScale: Float): Offset {
+        val maxX = mapSize.width * (atScale - 1f)
+        val maxY = mapSize.height * (atScale - 1f)
+        return Offset(
+            candidate.x.coerceIn(-maxX, 0f),
+            candidate.y.coerceIn(-maxY, 0f),
+        )
+    }
+
+    // Zoom around the middle of the box, for the plus and minus buttons.
+    fun zoomBy(factor: Float) {
+        if (mapSize.width == 0 || mapSize.height == 0) return
+        val newScale = (scale * factor).coerceIn(1f, 5f)
+        val ratio = newScale / scale
+        val center = Offset(mapSize.width / 2f, mapSize.height / 2f)
+        offset = clampOffset(center + (offset - center) * ratio, newScale)
+        scale = newScale
+    }
+
+    // Move the map so the found place sits in the middle.
+    fun showOnMap(point: GeoPoint) {
+        if (mapSize.width == 0 || mapSize.height == 0) return
+        val newScale = scale.coerceAtLeast(2.5f)
+        val fraction = ValleyMap.fractionOf(point)
+        val center = Offset(mapSize.width / 2f, mapSize.height / 2f)
+        val target = Offset(
+            center.x - fraction.x * mapSize.width * newScale,
+            center.y - fraction.y * mapSize.height * newScale,
+        )
+        scale = newScale
+        offset = clampOffset(target, newScale)
+    }
+
+    fun startSearch() {
+        val text = query.trim()
+        if (text.isBlank() || searching) return
+        scope.launch {
+            searching = true
+            searchError = ""
+            val point = withTimeoutOrNull(10000) {
+                geocodePlaceName(
+                    query = text,
+                    west = ValleyMap.westLongitude,
+                    south = ValleyMap.southLatitude,
+                    east = ValleyMap.eastLongitude,
+                    north = ValleyMap.northLatitude,
+                )
+            }
+            if (point == null) {
+                searchError = "Place not found on this map. Move the map and tap your spot."
+            } else {
+                onPinChange(point)
+                showOnMap(point)
+            }
+            searching = false
+        }
+    }
+
     Column(modifier = modifier) {
-        var scale by remember { mutableStateOf(1f) }
-        var offset by remember { mutableStateOf(Offset.Zero) }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = {
+                    query = it
+                    searchError = ""
+                },
+                placeholder = { Text("Search a place, e.g. Thamel", fontSize = 12.sp, lineHeight = 18.sp) },
+                singleLine = true,
+                textStyle = TextStyle(fontSize = 13.sp, lineHeight = 19.5.sp, color = Color(0xFF212121)),
+                shape = RoundedCornerShape(8.dp),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { startSearch() }),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Color(0xFFD71935),
+                    unfocusedBorderColor = Color(0xFFE0E0E0),
+                    cursorColor = Color(0xFFD71935),
+                ),
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = { startSearch() }, enabled = !searching) {
+                if (searching) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = Color(0xFFD71935)
+                    )
+                } else {
+                    Text("Search", color = Color(0xFFD71935), fontSize = 12.sp, lineHeight = 18.sp)
+                }
+            }
+        }
+        if (searchError.isNotBlank()) {
+            Text(
+                searchError,
+                color = Color(0xFFB91C1C),
+                fontSize = 11.sp, lineHeight = 16.5.sp,
+                modifier = Modifier.padding(bottom = 4.dp)
+            )
+        }
+        Spacer(Modifier.height(4.dp))
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(ValleyMap.ASPECT_RATIO)
                 .clip(RoundedCornerShape(8.dp))
                 .background(Color(0xFFE0E0E0))
+                .onSizeChanged { mapSize = it }
                 .pointerInput(Unit) {
-                    detectTransformGestures { centroid, pan, zoom, _ ->
-                        val oldScale = scale
-                        val newScale = (oldScale * zoom).coerceIn(1f, 5f)
-                        val ratio = newScale / oldScale
-                        // Keep the point under the fingers fixed while zooming.
-                        var newOffset = centroid + (offset - centroid) * ratio + pan
-                        // Keep the map covering the whole box.
-                        val maxX = size.width * (newScale - 1f)
-                        val maxY = size.height * (newScale - 1f)
-                        newOffset = Offset(
-                            newOffset.x.coerceIn(-maxX, 0f),
-                            newOffset.y.coerceIn(-maxY, 0f),
-                        )
-                        scale = newScale
-                        offset = newOffset
-                    }
-                }
-                .pointerInput(Unit) {
-                    detectTapGestures { position ->
-                        val fx = ((position.x - offset.x) / (size.width * scale)).toDouble()
-                        val fy = ((position.y - offset.y) / (size.height * scale)).toDouble()
-                        onPinChange(ValleyMap.pointAt(fx, fy))
+                    // One handler for drag, pinch and tap, so a drag never
+                    // drops a pin and a tap never fights the pan.
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var dragged = false
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.changes.none { it.pressed }) break
+                            val zoom = event.calculateZoom()
+                            val pan = event.calculatePan()
+                            val centroid = event.calculateCentroid(useCurrent = false)
+                            if (pan != Offset.Zero || zoom != 1f) {
+                                if (pan.getDistance() > viewConfiguration.touchSlop) {
+                                    dragged = true
+                                }
+                                val oldScale = scale
+                                val newScale = (oldScale * zoom).coerceIn(1f, 5f)
+                                val ratio = newScale / oldScale
+                                offset = clampOffset(
+                                    centroid + (offset - centroid) * ratio + pan,
+                                    newScale,
+                                )
+                                scale = newScale
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                        if (!dragged) {
+                            val widthPx = size.width.toFloat()
+                            val heightPx = size.height.toFloat()
+                            val fx = ((down.position.x - offset.x) / (widthPx * scale)).toDouble()
+                            val fy = ((down.position.y - offset.y) / (heightPx * scale)).toDouble()
+                            if (fx in 0.0..1.0 && fy in 0.0..1.0) {
+                                onPinChange(ValleyMap.pointAt(fx, fy))
+                            }
+                        }
                     }
                 }
         ) {
@@ -471,15 +601,49 @@ private fun ValleyMapPicker(
                 drawCircle(Color(0xFFD71935), radius = 7.dp.toPx(), center = center)
                 drawCircle(Color.White, radius = 2.5.dp.toPx(), center = center)
             }
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ZoomButton(label = "+", enabled = scale < 5f) { zoomBy(1.5f) }
+                ZoomButton(label = "−", enabled = scale > 1f) { zoomBy(1f / 1.5f) }
+            }
         }
         Spacer(Modifier.height(4.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text("Pinch to zoom · Tap to drop your pin", color = Color(0xFF6B7280), fontSize = 10.sp, lineHeight = 15.sp)
+            Text("Drag to move · +/− to zoom · Tap to drop your pin", color = Color(0xFF6B7280), fontSize = 10.sp, lineHeight = 15.sp)
             Text("© OpenStreetMap contributors", color = Color(0xFF6B7280), fontSize = 9.sp, lineHeight = 13.5.sp)
         }
+    }
+}
+
+/** Round plus or minus button that floats over the map. */
+@Composable
+private fun ZoomButton(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(Color.White)
+            .border(1.dp, Color(0xFFE0E0E0), CircleShape)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            fontSize = 18.sp, lineHeight = 27.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (enabled) Color(0xFF212121) else Color(0xFFBDBDBD),
+        )
     }
 }
 
@@ -511,6 +675,11 @@ private object ValleyMap {
     }
 
     private fun sinhApprox(x: Double): Double = (exp(x) - exp(-x)) / 2.0
+
+    val westLongitude: Double get() = west
+    val eastLongitude: Double get() = east
+    val northLatitude: Double get() = latForTileY(TILE_Y.toDouble())
+    val southLatitude: Double get() = latForTileY((TILE_Y + TILES_TALL).toDouble())
 
     fun pointAt(fx: Double, fy: Double): GeoPoint {
         val x = fx.coerceIn(0.0, 1.0) * TILES_WIDE + TILE_X

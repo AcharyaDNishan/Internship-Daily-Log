@@ -78,6 +78,31 @@ fun rememberSignedStorageUrl(storedUrl: String): String {
     return resolved
 }
 
+/** Downloads a stored object with the signed-in app client. */
+suspend fun storageObjectBytes(storedUrl: String): ByteArray? {
+    val ref = parseStorageObjectUrl(storedUrl) ?: return null
+    return try {
+        supabase.storage.from(ref.bucket).downloadAuthenticated(ref.path)
+    } catch (_: Exception) {
+        null
+    }
+}
+
+/**
+ * Compose helper for web: loads the picture bytes through the app client.
+ * Browser image requests to a private storage bucket can fail, so the web
+ * build downloads the file the same way it downloads other app data.
+ * Returns null on other platforms.
+ */
+@Composable
+fun rememberStorageImageBytesOnWeb(storedUrl: String): ByteArray? {
+    var bytes by remember(storedUrl) { mutableStateOf<ByteArray?>(null) }
+    LaunchedEffect(storedUrl) {
+        bytes = if (storedUrl.isNotBlank() && isWebBuild()) storageObjectBytes(storedUrl) else null
+    }
+    return bytes
+}
+
 private fun percentDecode(value: String): String {
     if ('%' !in value) return value
     val out = StringBuilder()

@@ -17,13 +17,14 @@ data class OrderActionState(
     val uploadingBilty: Boolean = false,
     val paying: Boolean = false,
     val updatingPayment: Boolean = false,
+    val cancelling: Boolean = false,
     val actionError: String? = null,
     val orderItems: List<OrderItem> = emptyList(),
     val payment: OrderPayment? = null,
 ) {
     val isBusy: Boolean
         get() = completing || savingStatus || uploading || uploadingBilty ||
-            paying || updatingPayment
+            paying || updatingPayment || cancelling
 }
 
 /** Track order / order management state, including the day filter. */
@@ -203,6 +204,21 @@ class TrackOrderViewModel(
         }
     }
 
+    /** Customer cancels the order before dispatch and saves the reason. */
+    fun cancelSelected(reason: String) {
+        val order = _uiState.value.selectedOrder ?: return
+        if (_uiState.value.action.isBusy) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(action = it.action.copy(cancelling = true, actionError = null))
+            }
+            when (val result = OrdersRepository.cancel(uid, order.id, reason.trim())) {
+                is AppResult.Success -> finishAction()
+                is AppResult.Failure -> failAction(result.error.message)
+            }
+        }
+    }
+
     fun advanceSelected(status: String) {
         val order = _uiState.value.selectedOrder ?: return
         if (_uiState.value.action.isBusy) return
@@ -309,6 +325,7 @@ class TrackOrderViewModel(
                     uploadingBilty = false,
                     paying = false,
                     updatingPayment = false,
+                    cancelling = false,
                     actionError = message,
                 )
             )

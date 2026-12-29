@@ -11,6 +11,8 @@ class WasmJsPlatform : Platform {
 
 actual fun getPlatform(): Platform = WasmJsPlatform()
 
+actual fun isWebBuild(): Boolean = true
+
 @JsFun("() => Date.now()")
 private external fun jsNow(): Double
 

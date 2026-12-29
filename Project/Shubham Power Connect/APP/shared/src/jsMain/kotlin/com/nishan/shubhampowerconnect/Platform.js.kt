@@ -13,6 +13,8 @@ class JsPlatform: Platform {
 
 actual fun getPlatform(): Platform = JsPlatform()
 
+actual fun isWebBuild(): Boolean = true
+
 actual fun getCurrentTimeMillis(): Long = kotlin.js.Date.now().toLong()
 
 actual fun localTimezoneOffsetMs(epochMillis: Long): Long =

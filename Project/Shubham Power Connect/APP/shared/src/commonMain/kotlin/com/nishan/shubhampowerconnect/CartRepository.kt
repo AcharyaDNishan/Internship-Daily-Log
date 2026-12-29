@@ -72,6 +72,28 @@ object CartRepository {
     /** Delivery choice made at checkout; kept while the customer browses. */
     val delivery = DeliveryLocationState()
 
+    /** Account that owns the cart in memory. Blank means nobody is signed in. */
+    var owner: String = ""
+        private set
+
+    private var hydrated = false
+
+    /**
+     * Points the cart at [userId] and loads that account's saved cart. A switch
+     * to another account always starts empty, so one person can never see or
+     * change another person's cart.
+     */
+    fun switchOwner(userId: String, storage: CartStorage) {
+        val next = userId.trim()
+        if (hydrated && next == owner) return
+        owner = next
+        _state.value = CartState()
+        delivery.reset()
+        val saved = runCatching { storage.read(next) }.getOrNull()
+        restore(saved)
+        hydrated = true
+    }
+
     /**
      * Puts [quantity] units of [product] in the cart. The amount is clamped to
      * the stock limit, so a bulk add can never exceed what is on hand.

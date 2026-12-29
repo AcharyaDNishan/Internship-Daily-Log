@@ -58,9 +58,10 @@ function supabaseConfig(): { url: string; key: string; keys: string[] } {
 }
 
 function clientIp(req: Request): string {
+  // The proxy sets cf-connecting-ip itself; a client can send x-forwarded-for.
   const forwarded = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim()
-  const ip = forwarded ||
-    (req.headers.get("cf-connecting-ip") ?? "").trim() ||
+  const ip = (req.headers.get("cf-connecting-ip") ?? "").trim() ||
+    forwarded ||
     (req.headers.get("x-real-ip") ?? "").trim()
   const clean = ip.replace(/[^\x20-\x7e]/g, "").slice(0, 128)
   return clean || "webhook"

@@ -31,13 +31,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 @Composable
 fun SplashSc(
     modifier: Modifier = Modifier,
-    onTimeout: (SavedSession?) -> Unit = {}
+    onTimeout: (SavedSession?, Boolean) -> Unit = { _, _ -> }
 ) {
     val sessionStorage = rememberSessionStorage()
     val viewModel: SplashViewModel = viewModel { SplashViewModel(sessionStorage) }
     val state by viewModel.uiState.collectAsState()
     LaunchedEffect(state.ready) {
-        if (state.ready) onTimeout(state.session)
+        if (state.ready) onTimeout(state.session, state.needsProfileSetup)
     }
     val spokeCount = 12
     val transition = rememberInfiniteTransition(label = "spinner")

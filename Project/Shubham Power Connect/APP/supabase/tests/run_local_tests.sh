@@ -33,6 +33,7 @@ for test in \
     supabase/tests/payment_test.sql \
     supabase/tests/account_deletion_test.sql \
     supabase/tests/storage_security_test.sql \
+    supabase/tests/chat_privacy_test.sql \
     supabase/tests/smoke_e2e.sql
 do
     echo "== $test =="

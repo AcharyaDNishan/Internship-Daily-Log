@@ -34,10 +34,12 @@ private class IosSessionStorage : SessionStorage {
     private fun ensureDirectory(): Boolean {
         val manager = NSFileManager.defaultManager
         if (manager.fileExistsAtPath(directory)) return true
+        // New files inside the folder inherit this protection, so the session
+        // file is never written unprotected.
         return manager.createDirectoryAtPath(
             directory,
             withIntermediateDirectories = true,
-            attributes = null,
+            attributes = mapOf(NSFileProtectionKey to NSFileProtectionComplete),
             error = null,
         )
     }

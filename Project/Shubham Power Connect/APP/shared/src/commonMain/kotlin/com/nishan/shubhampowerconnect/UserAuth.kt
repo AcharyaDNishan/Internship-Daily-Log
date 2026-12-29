@@ -117,6 +117,9 @@ suspend fun savePasswordCredentials(
 ) {
     val normalizedPhone = normalizePhoneNumber(phoneNumber)
         ?: throw IllegalArgumentException("Enter a valid phone number, e.g. 98XXXXXXXX")
+    if (!isValidPassword(password)) {
+        throw IllegalArgumentException(PASSWORD_RULE_MESSAGE)
+    }
     supabase.postgrest.rpc(
         function = "register_user",
         parameters = RegisterParams(
@@ -282,6 +285,30 @@ suspend fun saveProfile(
 fun isValidVatNumber(value: String): Boolean = value.length == 9 && value.all { it in '0'..'9' }
 
 /**
+ * The reason a VAT number is rejected, or null when it is fine.
+ *
+ * The field is optional, so a blank value is allowed and keeps the saved one.
+ */
+fun vatNumberError(value: String): String? {
+    val text = value.trim()
+    if (text.isEmpty() || isValidVatNumber(text)) return null
+    return "VAT number must be exactly 9 digits."
+}
+
+/**
+ * The reason a person name is rejected, or null when it is fine.
+ *
+ * A name holds letters only: no digits and no other symbols instead of
+ * letters. A blank name is still allowed, because the save keeps the old name.
+ */
+fun profileNameError(value: String): String? {
+    val text = value.trim()
+    if (text.isEmpty()) return null
+    if (text.any { it.isDigit() }) return "Name must not contain numbers."
+    return null
+}
+
+/**
  * Creates an ADMIN account. The `create_admin` function rejects the call unless
  * [adminUid] belongs to an existing admin, so customers cannot call it.
  */
@@ -294,6 +321,9 @@ suspend fun createAdminAccount(
         ?: throw IllegalArgumentException("Enter a valid phone number, e.g. 98XXXXXXXX")
     if (password.isBlank()) {
         throw IllegalArgumentException("Please set a password")
+    }
+    if (!isValidPassword(password)) {
+        throw IllegalArgumentException(PASSWORD_RULE_MESSAGE)
     }
     try {
         supabase.postgrest.rpc(
@@ -354,6 +384,9 @@ suspend fun resetPasswordWithCode(
     }
     if (newPassword.isBlank()) {
         throw IllegalArgumentException("Please set a new password")
+    }
+    if (!isValidPassword(newPassword)) {
+        throw IllegalArgumentException(PASSWORD_RULE_MESSAGE)
     }
     try {
         val rows = supabase.postgrest.rpc(

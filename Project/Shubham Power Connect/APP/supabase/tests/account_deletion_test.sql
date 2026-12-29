@@ -1,23 +1,29 @@
 -- Account deletion assertions.
 --
--- Deleting an account removes the user row and its orders, invoices, chats,
--- sessions and tokens. Only the signed-in owner may delete their account and
--- the last active admin cannot be removed. The script rolls back.
+-- Deleting an account closes it: the row, orders, invoices, chats, messages and
+-- payments stay on the server, and only the access stops. The user must type
+-- the password, a stolen session alone cannot close the account, the last
+-- active admin cannot be closed and the closed account cannot log in again.
+-- The script rolls back.
 
 begin;
 
 insert into public.users (id, phone_number, role, password_hash)
 values
-    ('del_customer', '9800000931', 'CUSTOMER', 'x'),
-    ('del_other', '9800000932', 'CUSTOMER', 'x'),
-    ('del_admin', '9800000933', 'ADMIN', 'x')
+    ('del_customer', '9800000931', 'CUSTOMER', extensions.crypt('Pa55word1', extensions.gen_salt('bf'))),
+    ('del_other', '9800000932', 'CUSTOMER', extensions.crypt('Pa55word2', extensions.gen_salt('bf'))),
+    ('del_admin', '9800000933', 'ADMIN', extensions.crypt('Pa55word3', extensions.gen_salt('bf')))
 on conflict (id) do nothing;
 
 insert into public.orders (id, order_number, user_id, status, total)
 values
-    ('del_order', 'DEL-ORDER-1', 'del_customer', 'ORDER_RECEIVED', 100),
+    ('del_order', 'DEL-ORDER-1', 'del_customer', 'COMPLETED', 100),
     ('del_other_order', 'DEL-ORDER-2', 'del_other', 'ORDER_RECEIVED', 100)
 on conflict (id) do nothing;
+
+insert into public.payments (order_id, user_id, idempotency_key, amount, status)
+values ('del_order', 'del_customer', 'del-pay-1', 100, 'PAID')
+on conflict (order_id, idempotency_key) do nothing;
 
 insert into public.invoices (id, user_id, invoice_number, title, amount)
 values ('del_invoice', 'del_customer', 'INV-1', 'Invoice', 100)
@@ -102,93 +108,153 @@ begin
 end;
 $$;
 
--- 1. A signed-in customer cannot delete another account ---------------------
+-- 1. A signed-in customer cannot close another account ----------------------
 
 set local role anon;
 select pg_temp.use_token(repeat('o', 64));
 
 select pg_temp.assert_denied(
-    'select public.delete_account(''del_customer'')',
+    'select public.delete_account(''del_customer'', ''Pa55word1'')',
     '%another account%',
-    'customer cannot delete another account'
+    'customer cannot close another account'
 );
 select pg_temp.assert_denied(
-    'select public.delete_account(''del_admin'')',
+    'select public.delete_account(''del_admin'', ''Pa55word3'')',
     '%another account%',
-    'customer cannot delete an admin account'
+    'customer cannot close an admin account'
 );
 
--- 2. The owner can delete their own account ---------------------------------
+-- 2. The password must be right ---------------------------------------------
 
 select pg_temp.use_token(repeat('m', 64));
-select public.delete_account('del_customer');
+
+select pg_temp.assert_denied(
+    'select public.delete_account(''del_customer'', ''WrongPass1'')',
+    '%wrong password%',
+    'delete_account rejects a wrong password'
+);
+select pg_temp.assert_denied(
+    'select public.delete_account(''del_customer'', '''')',
+    '%wrong password%',
+    'delete_account rejects an empty password'
+);
+
+reset role;
+
+do $$
+begin
+    if (select account_status from public.users where id = 'del_customer') <> 'ACTIVE' then
+        raise exception 'FAIL: a wrong password changed the account status';
+    end if;
+    raise notice 'PASS: a wrong password leaves the account open';
+end
+$$;
+
+-- 3. The owner closes their own account -------------------------------------
+
+set local role anon;
+select pg_temp.use_token(repeat('m', 64));
+select public.delete_account('del_customer', 'Pa55word1');
 
 reset role;
 
 do $$
 declare
     v_count integer;
+    v_status text;
 begin
-    select count(*) into v_count from public.users where id = 'del_customer';
-    if v_count <> 0 then
-        raise exception 'FAIL: account row still exists after deletion';
+    select account_status into v_status from public.users where id = 'del_customer';
+    if v_status is distinct from 'DELETED' then
+        raise exception 'FAIL: account status after deletion is %', coalesce(v_status, 'missing');
     end if;
 
     select count(*) into v_count from public.orders where user_id = 'del_customer';
-    if v_count <> 0 then
-        raise exception 'FAIL: orders still exist after account deletion';
+    if v_count <> 1 then
+        raise exception 'FAIL: the order of the closed account was removed';
     end if;
 
     select count(*) into v_count from public.invoices where user_id = 'del_customer';
-    if v_count <> 0 then
-        raise exception 'FAIL: invoices still exist after account deletion';
+    if v_count <> 1 then
+        raise exception 'FAIL: the invoice of the closed account was removed';
     end if;
 
-    select count(*) into v_count from public.user_sessions where user_id = 'del_customer';
+    select count(*) into v_count from public.payments where user_id = 'del_customer';
+    if v_count <> 1 then
+        raise exception 'FAIL: the payment of the closed account was removed';
+    end if;
+
+    select count(*) into v_count
+    from public.user_sessions
+    where user_id = 'del_customer' and revoked_at is null;
     if v_count <> 0 then
-        raise exception 'FAIL: sessions still exist after account deletion';
+        raise exception 'FAIL: a session of the closed account is still live';
     end if;
 
     select count(*) into v_count from public.device_tokens where user_id = 'del_customer';
     if v_count <> 0 then
-        raise exception 'FAIL: push tokens still exist after account deletion';
+        raise exception 'FAIL: push tokens of the closed account still exist';
     end if;
 
     select count(*) into v_count from public.password_resets where user_id = 'del_customer';
     if v_count <> 0 then
-        raise exception 'FAIL: password resets still exist after account deletion';
+        raise exception 'FAIL: reset codes of the closed account still exist';
     end if;
 
     select count(*) into v_count
     from public.conversations
     where customer_id = 'del_customer' or admin_id = 'del_customer';
-    if v_count <> 0 then
-        raise exception 'FAIL: chats still exist after account deletion';
+    if v_count < 1 then
+        raise exception 'FAIL: the chat of the closed account was removed';
     end if;
 
     select count(*) into v_count from public.messages where sender_id = 'del_customer';
-    if v_count <> 0 then
-        raise exception 'FAIL: messages still exist after account deletion';
+    if v_count < 1 then
+        raise exception 'FAIL: the messages of the closed account were removed';
     end if;
 
-    raise notice 'PASS: account deletion removes the user and its data';
+    raise notice 'PASS: closing an account keeps its records and stops the access';
 end
 $$;
 
--- 3. The last active admin cannot delete themselves -------------------------
+-- 4. The closed account cannot be used again --------------------------------
 
 set local role anon;
-select pg_temp.use_token(repeat('q', 64));
+
+select pg_temp.use_token(repeat('m', 64));
 select pg_temp.assert_denied(
-    'select public.delete_account(''del_admin'')',
-    '%last admin%',
-    'last active admin cannot be deleted'
+    'select * from public.get_profile(''del_customer'')',
+    '%session has expired%',
+    'old access token after closing the account'
 );
 
--- A sessionless client cannot delete any account.
+select pg_temp.use_token(null);
+
+do $$
+declare
+    v_error text;
+begin
+    select error_message into v_error
+    from public.issue_session('9800000931', 'Pa55word1');
+    if coalesce(v_error, '') not ilike '%not active%' then
+        raise exception 'FAIL: a closed account could log in (message: %)', coalesce(v_error, 'none');
+    end if;
+    raise notice 'PASS: a closed account cannot log in';
+end
+$$;
+
+-- 5. The last active admin cannot close themselves --------------------------
+
+select pg_temp.use_token(repeat('q', 64));
+select pg_temp.assert_denied(
+    'select public.delete_account(''del_admin'', ''Pa55word3'')',
+    '%last admin%',
+    'last active admin cannot be closed'
+);
+
+-- A sessionless client cannot close any account.
 select pg_temp.use_token(null);
 select pg_temp.assert_denied(
-    'select public.delete_account(''del_other'')',
+    'select public.delete_account(''del_other'', ''Pa55word2'')',
     '%sign in again%',
     'delete_account requires a session'
 );

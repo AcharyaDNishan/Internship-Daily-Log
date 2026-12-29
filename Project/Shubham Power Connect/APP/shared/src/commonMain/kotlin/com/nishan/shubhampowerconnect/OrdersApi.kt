@@ -21,6 +21,17 @@ val ORDER_STATUSES = listOf(
 
 const val COMPLETED_ORDER_STATUS = "COMPLETED"
 const val PAYMENT_PENDING_STATUS = "PAYMENT_PENDING"
+const val CANCELLED_ORDER_STATUS = "CANCELLED"
+
+/**
+ * True while a customer may still cancel the order: before dispatch. A paid
+ * order must be refunded by the shop instead.
+ */
+fun canCancelOrder(status: String): Boolean = status in setOf(
+    "ORDER_RECEIVED",
+    "PAYMENT_PENDING",
+    "PACKING",
+)
 
 /** The single forward step an admin may apply, or null when only the customer can act. */
 fun nextAdminOrderStatus(status: String): String? = when (status) {
@@ -50,6 +61,7 @@ fun orderStatusLabel(status: String): String = when (status) {
     "DELIVERED" -> "Delivered"
     "COMPLETED" -> "Completed"
     "REFUNDED" -> "Refunded"
+    "CANCELLED" -> "Cancelled"
     else -> status
 }
 
@@ -87,6 +99,8 @@ data class Order(
     @SerialName("bilty_url") val biltyUrl: String = "",
     @SerialName("ordered_at") val orderedAt: Long = 0L,
     @SerialName("completed_at") val completedAt: Long? = null,
+    /** The reason the customer wrote when cancelling; empty otherwise. */
+    @SerialName("cancel_reason") val cancelReason: String = "",
     /** Only filled in by the admin list; blank for a customer's own orders. */
     @SerialName("customer_name") val customerName: String = "",
     @SerialName("customer_phone") val customerPhone: String = "",
@@ -138,6 +152,13 @@ private data class OrderItemsParams(
 private data class CompleteOrderParams(
     @SerialName("p_user_id") val userId: String,
     @SerialName("p_order_id") val orderId: String,
+)
+
+@Serializable
+private data class CancelOrderParams(
+    @SerialName("p_user_id") val userId: String,
+    @SerialName("p_order_id") val orderId: String,
+    @SerialName("p_reason") val reason: String,
 )
 
 @Serializable
@@ -307,6 +328,17 @@ suspend fun completeOrder(userId: String, orderId: String) {
     } catch (e: Exception) {
         throw IllegalStateException(
             readableError(e, "Could not complete the order. It must be delivered first.")
+        )
+    }
+}
+
+/** Customer-only: cancels an order before dispatch and saves the reason. */
+suspend fun cancelOrder(userId: String, orderId: String, reason: String) {
+    try {
+        supabase.postgrest.rpc("cancel_order", CancelOrderParams(userId, orderId, reason))
+    } catch (e: Exception) {
+        throw IllegalStateException(
+            readableError(e, "Could not cancel the order. It may have been dispatched already.")
         )
     }
 }

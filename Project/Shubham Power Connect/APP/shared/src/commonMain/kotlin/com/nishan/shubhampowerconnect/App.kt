@@ -13,6 +13,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.ui.Modifier
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -37,11 +38,12 @@ fun App(modifier: Modifier = Modifier) {
             .crossfade(true)
             .build()
     }
-    // Restore the saved cart once, then keep the stored snapshot in sync with it.
+    // Each account keeps its own cart, and the stored snapshot follows it.
     val cartStorage = rememberCartStorage()
     LaunchedEffect(cartStorage) {
-        CartRepository.restore(cartStorage.read())
-        CartRepository.state.collect { cartStorage.write(CartRepository.snapshot()) }
+        CartRepository.state.collect {
+            cartStorage.write(CartRepository.owner, CartRepository.snapshot())
+        }
     }
     // Load the last catalog snapshot from the device before the first refresh.
     val catalogStorage = rememberCatalogStorage()
@@ -56,9 +58,15 @@ fun App(modifier: Modifier = Modifier) {
     val sessionStorage = rememberSessionStorage()
     val appScope = rememberCoroutineScope()
     var showSplash by remember { mutableStateOf(true) }
+    var needsProfileSetup by remember { mutableStateOf(false) }
     // Session lives in AuthRepository; screens follow its StateFlow.
     val auth by AuthRepository.state.collectAsState()
     val userUid = auth.uid
+    // Load the cart that belongs to this account. A sign-out or a different
+    // account clears the old cart before anything is shown.
+    LaunchedEffect(userUid, cartStorage) {
+        CartRepository.switchOwner(userUid, cartStorage)
+    }
     val userPhone = auth.phoneNumber
     val isAdmin = auth.isAdmin
     var isNewAccount by remember { mutableStateOf(false) }
@@ -95,7 +103,11 @@ fun App(modifier: Modifier = Modifier) {
     // Re-evaluated when the splash ends: a saved session sends the user straight
     // to home. It then stays fixed so later changes cannot reset the back stack.
     val startDestination = remember(showSplash) {
-        if (userUid.isNotBlank()) "home" else "start"
+        when {
+            userUid.isBlank() -> "start"
+            needsProfileSetup -> "profileset"
+            else -> "home"
+        }
     }
 
     // Refresh the short-lived access token while the app stays open, so API
@@ -135,7 +147,10 @@ fun App(modifier: Modifier = Modifier) {
             label = "SplashToSignIn"
         ) { isSplash ->
             if (isSplash) {
-                SplashSc(onTimeout = { showSplash = false })
+                SplashSc(onTimeout = { _, setup ->
+                    needsProfileSetup = setup
+                    showSplash = false
+                })
             } else {
                 // Open the order or chat asked for by a notification tap once
                 // the user is signed in and the navigation graph is ready.
@@ -230,7 +245,10 @@ fun App(modifier: Modifier = Modifier) {
                             phoneNumber = userPhone.ifBlank { pendingPhone },
                             home = {
                                 navController.navigate("home") {
-                                    popUpTo("start") { inclusive = true }
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        inclusive = true
+                                    }
+                                    launchSingleTop = true
                                 }
                             }
                         )
@@ -281,6 +299,12 @@ fun App(modifier: Modifier = Modifier) {
                             homev = { navController.navigate("home") },
                             logout = signOut,
                             proedit = { navController.navigate("proedit") },
+                            onProfileNeedsSetup = {
+                                navController.navigate("profileset") {
+                                    popUpTo("profileview") { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            },
                             termsandcon = { navController.navigate("terms") },
                             orderhistory = { navController.navigate("orderhistory") },
                             trackorder = { navController.navigate("trackorder?orderId=") },
@@ -438,7 +462,12 @@ fun App(modifier: Modifier = Modifier) {
                             AdminAnalyticsScreen(
                                 modifier = screenModifier,
                                 adminUid = userUid,
-                                back = { navController.popBackStack() }
+                                back = { navController.popBackStack() },
+                                openProducts = { navController.navigate("viewallpro") },
+                                openBrands = { navController.navigate("viewallbra") },
+                                openCategories = { navController.navigate("viewallcat") },
+                                openGrades = { navController.navigate("viewallgrade") },
+                                openDeals = { navController.navigate("managedeals") },
                             )
                         } else {
                             AdminAccessDenied(onBack = { navController.popBackStack() })

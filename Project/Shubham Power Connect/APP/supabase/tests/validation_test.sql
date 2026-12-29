@@ -186,6 +186,11 @@ select pg_temp.assert_denied(
     'save_profile rejects a long name'
 );
 select pg_temp.assert_denied(
+    'select public.save_profile(''validation_customer'', ''Name 123'', '''', '''', '''', '''')',
+    '%must not contain numbers%',
+    'save_profile rejects a name with numbers'
+);
+select pg_temp.assert_denied(
     'select public.save_profile(''validation_customer'', ''Name'', '''', '''', '''', ''javascript:alert(1)'')',
     '%valid profile picture URL%',
     'save_profile rejects a non-http image URL'
@@ -231,6 +236,37 @@ insert into public.grades (id, name) values ('val_grade', 'Val Grade') on confli
 insert into public.products (id, name, brand_id, category_id, grade_id, price)
 values ('val_product', 'Val Product', 'val_brand', 'val_cat', 'val_grade', 100)
 on conflict (id) do nothing;
+
+-- A blank brand, category or grade is allowed and stored as null, so an
+-- imported row with empty cells still saves.
+select public.create_product(
+    'validation_admin', 'Blank Brand Product', '', null, null, null, 12.5, '', 4
+);
+do $$
+declare
+    v_brand_id text;
+    v_row record;
+begin
+    select p.brand_id into v_brand_id
+      from public.products p
+     where p.name = 'Blank Brand Product';
+    if v_brand_id is not null then
+        raise exception 'FAIL: create_product stored a blank brand as %', quote_nullable(v_brand_id);
+    end if;
+
+    select * into v_row
+      from public.list_products() lp
+     where lp.name = 'Blank Brand Product';
+    if not found then
+        raise exception 'FAIL: list_products does not show the blank-brand product';
+    end if;
+    if v_row.brand_id is distinct from '' or v_row.brand_name is distinct from ''
+       or v_row.category_id is distinct from '' or v_row.grade_id is distinct from ''
+       or v_row.stock_quantity is distinct from 4 then
+        raise exception 'FAIL: list_products does not show blanks for the blank-brand product';
+    end if;
+    raise notice 'PASS: create_product allows a blank brand, category and grade';
+end $$;
 insert into public.inventory (product_id, stock_quantity) values ('val_product', 10)
 on conflict (product_id) do nothing;
 
@@ -286,15 +322,41 @@ select pg_temp.assert_denied(
     '%changed by another person%',
     'update_product rejects a stale version'
 );
-select public.update_delivery_settings(
-    'validation_admin', 50, 25, 27.69017327651295, 85.27912908697715,
-    '[[27.6,85.2],[27.8,85.4],[27.6,85.4]]'::jsonb, 1
-);
-select pg_temp.assert_denied(
-    'select public.update_delivery_settings(''validation_admin'', 50, 25, 27.69017327651295, 85.27912908697715, ''[[27.6,85.2],[27.8,85.4],[27.6,85.4]]''::jsonb, 1)',
-    '%changed by another person%',
-    'update_delivery_settings rejects a stale version'
-);
+-- The settings row is shared, so its version is not reset by this test.
+-- Read the saved version, save with it, then reuse it as a stale version.
+do $$
+declare
+    v_start integer;
+begin
+    select version into v_start
+      from public.delivery_settings
+     where setting_id = 'default';
+
+    perform public.update_delivery_settings(
+        'validation_admin', 50, 25, 27.69017327651295, 85.27912908697715,
+        '[[27.6,85.2],[27.8,85.4],[27.6,85.4]]'::jsonb, v_start
+    );
+
+    begin
+        perform public.update_delivery_settings(
+            'validation_admin', 50, 25, 27.69017327651295, 85.27912908697715,
+            '[[27.6,85.2],[27.8,85.4],[27.6,85.4]]'::jsonb, v_start
+        );
+        raise exception 'FAIL: update_delivery_settings was allowed with a stale version';
+    exception when others then
+        if sqlerrm ilike '%changed by another person%' then
+            raise notice 'PASS: update_delivery_settings rejects a stale version (%)', sqlerrm;
+        else
+            raise exception 'FAIL: update_delivery_settings raised an unexpected error: %', sqlerrm;
+        end if;
+    end;
+
+    if (select version from public.delivery_settings where setting_id = 'default')
+       <> v_start + 1 then
+        raise exception 'FAIL: update_delivery_settings did not increase the version';
+    end if;
+    raise notice 'PASS: update_delivery_settings version increases on save';
+end $$;
 do $$
 begin
     if (select version from public.brands where id = 'val_brand') <> 2 then
@@ -302,9 +364,6 @@ begin
     end if;
     if (select version from public.products where id = 'val_product') <> 2 then
         raise exception 'FAIL: update_product did not increase the version';
-    end if;
-    if (select version from public.delivery_settings where setting_id = 'default') <> 2 then
-        raise exception 'FAIL: update_delivery_settings did not increase the version';
     end if;
     raise notice 'PASS: optimistic concurrency versions increase on save';
 end $$;

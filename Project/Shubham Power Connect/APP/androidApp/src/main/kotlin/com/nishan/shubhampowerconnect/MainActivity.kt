@@ -1,8 +1,6 @@
 package com.nishan.shubhampowerconnect
 
 import android.Manifest
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -17,7 +15,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         initAndroidPush(applicationContext)
         refreshAndroidPushTokenForSavedUser(applicationContext)
-        createNotificationChannel()
+        ensurePushChannel(applicationContext)
         askNotificationPermission()
         handleNotificationIntent(intent)
         setContent {
@@ -45,15 +43,6 @@ class MainActivity : ComponentActivity() {
         intent.removeExtra("kind")
         intent.removeExtra("order_id")
         intent.removeExtra("conversation_id")
-    }
-
-    private fun createNotificationChannel() {
-        val channel = NotificationChannel(
-            "notifications",
-            "Notifications",
-            NotificationManager.IMPORTANCE_DEFAULT,
-        )
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
     private fun askNotificationPermission() {

@@ -31,8 +31,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -128,6 +131,11 @@ private fun StepperButton(
     }
 }
 
+/** White glow behind the caption text so it stays readable over dark pictures. */
+private val captionGlow = TextStyle(
+    shadow = Shadow(color = Color.White, offset = Offset(0f, 0f), blurRadius = 6f)
+)
+
 /** Product tile used on the home grid and in the recommendation rows. */
 @Composable
 fun ProductCard(
@@ -145,7 +153,7 @@ fun ProductCard(
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        modifier = modifier.border(1.dp, Color(0xFFE0E0E0), RoundedCornerShape(12.dp)),
+        modifier = modifier.border(2.dp, Color.White, RoundedCornerShape(12.dp)),
     ) {
         Column {
             // Image with a flat caption panel at the bottom.
@@ -164,7 +172,6 @@ fun ProductCard(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .background(Color(0xFFF5F5F5))
                         .padding(8.dp),
                 ) {
                     Text(
@@ -172,6 +179,7 @@ fun ProductCard(
                         fontSize = 13.sp, lineHeight = 19.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color(0xFF212121),
+                        style = captionGlow,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -181,6 +189,7 @@ fun ProductCard(
                             text = product.brandName,
                             fontSize = 10.sp, lineHeight = 15.sp,
                             color = Color(0xFF6B7280),
+                            style = captionGlow,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -196,6 +205,7 @@ fun ProductCard(
                             fontSize = 14.sp, lineHeight = 21.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFFD71935),
+                            style = captionGlow,
                         )
                         Text(
                             text = if (inStock) {
@@ -206,6 +216,7 @@ fun ProductCard(
                             fontSize = 10.sp, lineHeight = 15.sp,
                             fontWeight = FontWeight.Medium,
                             color = if (inStock) Color(0xFF2E7D32) else Color(0xFFD71935),
+                            style = captionGlow,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )

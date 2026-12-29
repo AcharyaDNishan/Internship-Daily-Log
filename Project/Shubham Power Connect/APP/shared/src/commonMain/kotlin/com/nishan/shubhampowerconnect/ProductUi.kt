@@ -231,7 +231,15 @@ fun ProductEditDialog(
     }
     var isLoading by remember(product.id) { mutableStateOf(false) }
     var errorMessage by remember(product.id) { mutableStateOf<String?>(null) }
+    // A newly picked picture is uploaded when the form is saved.
+    var photoBytes by remember(product.id) { mutableStateOf<ByteArray?>(null) }
     val scope = rememberCoroutineScope()
+    val photoPicker = rememberImagePickerLauncher { bytes ->
+        if (bytes != null && bytes.isNotEmpty()) {
+            photoBytes = bytes
+            errorMessage = null
+        }
+    }
 
     LaunchedEffect(name, description, price, stock, brandId, categoryId, gradeId) {
         DraftStore.save(
@@ -335,6 +343,19 @@ fun ProductEditDialog(
                     enabled = !isLoading,
                     onSelect = { gradeId = it.id },
                 )
+                Spacer(Modifier.height(4.dp))
+                TextButton(
+                    enabled = !isLoading,
+                    onClick = { photoPicker.launch() },
+                ) {
+                    Text(
+                        when {
+                            photoBytes != null -> "New photo ready — choose another"
+                            product.imageUrl.isNotBlank() -> "Change product photo"
+                            else -> "Add product photo"
+                        }
+                    )
+                }
 
                 if (errorMessage != null) {
                     Spacer(Modifier.height(8.dp))
@@ -366,26 +387,35 @@ fun ProductEditDialog(
                         name.isBlank() -> errorMessage = "Enter a product name."
                         parsedPrice == null || parsedPrice < 0 -> errorMessage = "Enter a valid price."
                         parsedStock == null || parsedStock < 0 -> errorMessage = "Enter a valid stock quantity."
-                        brandId == null -> errorMessage = "Select a brand."
-                        categoryId == null -> errorMessage = "Select a category."
-                        gradeId == null -> errorMessage = "Select a grade."
                         else -> run(
                             block = {
-                                when (val update = CatalogAdminRepository.updateProduct(
-                                    adminUid = adminUid,
-                                    id = product.id,
-                                    name = name.trim(),
-                                    description = description.trim(),
-                                    brandId = brandId!!,
-                                    categoryId = categoryId!!,
-                                    gradeId = gradeId!!,
-                                    price = parsedPrice,
-                                    imageUrl = product.imageUrl,
-                                    expectedVersion = product.version,
-                                )) {
-                                    is AppResult.Success ->
-                                        CatalogAdminRepository.setStock(adminUid, product.id, parsedStock!!)
-                                    is AppResult.Failure -> update
+                                suspend fun saveWith(imageUrl: String): AppResult<*> {
+                                    val update = CatalogAdminRepository.updateProduct(
+                                        adminUid = adminUid,
+                                        id = product.id,
+                                        name = name.trim(),
+                                        description = description.trim(),
+                                        brandId = brandId,
+                                        categoryId = categoryId,
+                                        gradeId = gradeId,
+                                        price = parsedPrice,
+                                        imageUrl = imageUrl,
+                                        expectedVersion = product.version,
+                                    )
+                                    return if (update is AppResult.Failure) update
+                                    else CatalogAdminRepository.setStock(
+                                        adminUid, product.id, parsedStock,
+                                    )
+                                }
+                                val chosen = photoBytes
+                                if (chosen == null) {
+                                    saveWith(product.imageUrl)
+                                } else {
+                                    when (val upload = CatalogAdminRepository
+                                        .uploadProductImage(name.trim(), chosen)) {
+                                        is AppResult.Failure -> upload
+                                        is AppResult.Success -> saveWith(upload.value)
+                                    }
                                 }
                             },
                         )

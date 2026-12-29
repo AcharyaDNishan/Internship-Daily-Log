@@ -2,6 +2,7 @@ package com.nishan.shubhampowerconnect
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,15 +33,28 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Admin dashboard with live counts for users, orders, payments and stock. */
+/** One dashboard row. A row with [onClick] opens the matching list. */
+private data class AnalyticsStat(
+    val label: String,
+    val value: String,
+    val onClick: (() -> Unit)? = null,
+)
+
+/** Admin dashboard with live counts for users, orders, payments, stock and catalog. */
 @Composable
 fun AdminAnalyticsScreen(
     modifier: Modifier = Modifier,
     adminUid: String = "",
-    back: () -> Unit = {}
+    back: () -> Unit = {},
+    openProducts: () -> Unit = {},
+    openBrands: () -> Unit = {},
+    openCategories: () -> Unit = {},
+    openGrades: () -> Unit = {},
+    openDeals: () -> Unit = {},
 ) {
     var analytics by remember { mutableStateOf<AdminAnalytics?>(null) }
     var isLoading by remember { mutableStateOf(true) }
@@ -88,7 +102,7 @@ fun AdminAnalyticsScreen(
                 color = Color.White
             )
             Spacer(Modifier.width(8.dp))
-            InfoTooltip("Numbers are read from the live database. Tap Refresh to update.")
+            InfoTooltip("Numbers are read from the live database. Tap Refresh to update. In Catalog, tap a row to open its list.")
         }
         Spacer(Modifier.height(20.dp))
 
@@ -113,40 +127,51 @@ fun AdminAnalyticsScreen(
                 AnalyticsSection(
                     title = "Users",
                     rows = listOf(
-                        "Total users" to stats.totalUsers.toString(),
-                        "Customers" to stats.totalCustomers.toString(),
-                        "Admins" to stats.totalAdmins.toString(),
-                        "New in last 30 days" to stats.newUsers30d.toString(),
+                        AnalyticsStat("Total users", stats.totalUsers.toString()),
+                        AnalyticsStat("Customers", stats.totalCustomers.toString()),
+                        AnalyticsStat("Admins", stats.totalAdmins.toString()),
+                        AnalyticsStat("New in last 30 days", stats.newUsers30d.toString()),
                     )
                 )
                 Spacer(Modifier.height(16.dp))
                 AnalyticsSection(
                     title = "Orders",
                     rows = listOf(
-                        "Total orders" to stats.totalOrders.toString(),
-                        "Open orders" to stats.openOrders.toString(),
-                        "Completed orders" to stats.completedOrders.toString(),
-                        "Refunded orders" to stats.refundedOrders.toString(),
-                        "Orders in last 30 days" to stats.orders30d.toString(),
-                        "Order value (NPR)" to formatPrice(stats.orderValueTotal),
+                        AnalyticsStat("Total orders", stats.totalOrders.toString()),
+                        AnalyticsStat("Open orders", stats.openOrders.toString()),
+                        AnalyticsStat("Completed orders", stats.completedOrders.toString()),
+                        AnalyticsStat("Refunded orders", stats.refundedOrders.toString()),
+                        AnalyticsStat("Orders in last 30 days", stats.orders30d.toString()),
+                        AnalyticsStat("Order value (NPR)", formatPrice(stats.orderValueTotal)),
                     )
                 )
                 Spacer(Modifier.height(16.dp))
                 AnalyticsSection(
                     title = "Payments",
                     rows = listOf(
-                        "Paid revenue (NPR)" to formatPrice(stats.paidRevenue),
-                        "Refunded amount (NPR)" to formatPrice(stats.refundedAmount),
-                        "Pending payments" to stats.pendingPayments.toString(),
-                        "Failed payments" to stats.failedPayments.toString(),
+                        AnalyticsStat("Paid revenue (NPR)", formatPrice(stats.paidRevenue)),
+                        AnalyticsStat("Refunded amount (NPR)", formatPrice(stats.refundedAmount)),
+                        AnalyticsStat("Pending payments", stats.pendingPayments.toString()),
+                        AnalyticsStat("Failed payments", stats.failedPayments.toString()),
+                    )
+                )
+                Spacer(Modifier.height(16.dp))
+                AnalyticsSection(
+                    title = "Catalog",
+                    rows = listOf(
+                        AnalyticsStat("Total items", stats.totalProducts.toString(), openProducts),
+                        AnalyticsStat("Brands", stats.totalBrands.toString(), openBrands),
+                        AnalyticsStat("Categories", stats.totalCategories.toString(), openCategories),
+                        AnalyticsStat("Grades", stats.totalGrades.toString(), openGrades),
+                        AnalyticsStat("Active deals", stats.activeDeals.toString(), openDeals),
                     )
                 )
                 Spacer(Modifier.height(16.dp))
                 AnalyticsSection(
                     title = "Stock",
                     rows = listOf(
-                        "Low stock products (1 to 5 left)" to stats.lowStockProducts.toString(),
-                        "Out of stock products" to stats.outOfStockProducts.toString(),
+                        AnalyticsStat("Low stock products (1 to 5 left)", stats.lowStockProducts.toString()),
+                        AnalyticsStat("Out of stock products", stats.outOfStockProducts.toString()),
                     )
                 )
             }
@@ -192,7 +217,7 @@ fun AdminAnalyticsScreen(
 }
 
 @Composable
-private fun AnalyticsSection(title: String, rows: List<Pair<String, String>>) {
+private fun AnalyticsSection(title: String, rows: List<AnalyticsStat>) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -205,20 +230,27 @@ private fun AnalyticsSection(title: String, rows: List<Pair<String, String>>) {
             fontWeight = FontWeight.Bold,
             color = Color.White
         )
-        rows.forEach { (label, value) ->
+        rows.forEach { stat ->
+            val rowModifier = if (stat.onClick != null) {
+                Modifier.clickable(onClick = stat.onClick)
+            } else {
+                Modifier
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(rowModifier)
                     .padding(vertical = 4.dp)
             ) {
                 Text(
-                    text = label,
+                    text = stat.label,
                     fontSize = 14.sp, lineHeight = 21.sp,
                     color = Color.White,
+                    textDecoration = if (stat.onClick != null) TextDecoration.Underline else null,
                     modifier = Modifier.align(Alignment.CenterStart).padding(end = 84.dp)
                 )
                 Text(
-                    text = value,
+                    text = stat.value,
                     fontSize = 15.sp, lineHeight = 22.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White,

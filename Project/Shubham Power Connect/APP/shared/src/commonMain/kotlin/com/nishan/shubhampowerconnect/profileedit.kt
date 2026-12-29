@@ -432,8 +432,14 @@ fun ProfileEdit(
                 Button(
                     onClick = {
                         scope.launch {
-                            if (!isValidVatNumber(vatno)) {
-                                errorMessage = "VAT number must be exactly 9 digits."
+                            val nameError = profileNameError(name)
+                            if (nameError != null) {
+                                errorMessage = nameError
+                                return@launch
+                            }
+                            val vatError = vatNumberError(vatno)
+                            if (vatError != null) {
+                                errorMessage = vatError
                                 return@launch
                             }
                             isLoading = true

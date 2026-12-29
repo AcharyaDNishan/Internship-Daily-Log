@@ -13,6 +13,15 @@ import kotlinx.coroutines.launch
 const val HOME_PAGE_SIZE = 20
 
 /** Everything the home screen shows, after applying the active filters. */
+/** Sort choices for the product grid on the home screen. */
+enum class ProductSort(val label: String) {
+    NONE("Sort"),
+    PRICE_LOW_HIGH("Price low to high"),
+    PRICE_HIGH_LOW("Price high to low"),
+    NAME_A_Z("A to Z"),
+    NAME_Z_A("Z to A"),
+}
+
 data class HomeUiState(
     val products: List<Product> = emptyList(),
     val brands: List<Brand> = emptyList(),
@@ -26,6 +35,7 @@ data class HomeUiState(
     val selectedGradeId: String? = null,
     val searching: String = "",
     val dealsOnly: Boolean = false,
+    val sort: ProductSort = ProductSort.NONE,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val visibleCount: Int = HOME_PAGE_SIZE,
@@ -48,7 +58,7 @@ data class HomeUiState(
     val visibleProducts: List<Product>
         get() {
             val query = searching.trim()
-            return products.filter { product ->
+            val filtered = products.filter { product ->
                 val matchesBrand = selectedBrandId == null || product.brandId == selectedBrandId
                 val matchesCategory = selectedCategoryId == null || product.categoryId == selectedCategoryId
                 val matchesGrade = selectedGradeId == null || product.gradeId == selectedGradeId
@@ -57,6 +67,13 @@ data class HomeUiState(
                     product.name.contains(query, ignoreCase = true) ||
                     product.brandName.contains(query, ignoreCase = true)
                 matchesBrand && matchesCategory && matchesGrade && matchesDeal && matchesSearch
+            }
+            return when (sort) {
+                ProductSort.NONE -> filtered
+                ProductSort.PRICE_LOW_HIGH -> filtered.sortedBy { it.price }
+                ProductSort.PRICE_HIGH_LOW -> filtered.sortedByDescending { it.price }
+                ProductSort.NAME_A_Z -> filtered.sortedBy { it.name.lowercase() }
+                ProductSort.NAME_Z_A -> filtered.sortedByDescending { it.name.lowercase() }
             }
         }
 
@@ -147,6 +164,10 @@ class HomeViewModel : ViewModel() {
 
     fun toggleDealsOnly() {
         _uiState.update { it.copy(dealsOnly = !it.dealsOnly, visibleCount = HOME_PAGE_SIZE) }
+    }
+
+    fun onSortSelect(sort: ProductSort) {
+        _uiState.update { it.copy(sort = sort, visibleCount = HOME_PAGE_SIZE) }
     }
 
     // Stock lives in its own table; patch the loaded products on each change.

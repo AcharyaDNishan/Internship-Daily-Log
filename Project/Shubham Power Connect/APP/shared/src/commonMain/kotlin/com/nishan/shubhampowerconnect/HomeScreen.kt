@@ -16,6 +16,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -23,6 +25,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -208,13 +213,24 @@ fun HomeScreen(
 
             if (!isLoading && error == null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text(
-                        text = if (dealsOnly) "Deals" else "Products",
-                        fontSize = 20.sp, lineHeight = 30.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF212121),
-                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (dealsOnly) "Deals" else "Products",
+                            fontSize = 20.sp, lineHeight = 30.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF212121),
+                            modifier = Modifier.weight(1f)
+                        )
+                        ProductSortMenu(
+                            selected = state.sort,
+                            onSelect = viewModel::onSortSelect,
+                        )
+                    }
                 }
 
                 if (allVisibleProducts.isEmpty()) {
@@ -254,6 +270,46 @@ fun HomeScreen(
                 Spacer(Modifier.height(12.dp))
             }
         }
+        }
+    }
+}
+
+/** Small sort control that sits beside the Products title. */
+@Composable
+private fun ProductSortMenu(
+    selected: ProductSort,
+    onSelect: (ProductSort) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        Text(
+            text = selected.label,
+            fontSize = 13.sp, lineHeight = 19.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(0xFFD71935),
+            modifier = Modifier
+                .clickable { expanded = true }
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+        )
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            ProductSort.entries.filter { it != ProductSort.NONE }.forEach { option ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = option.label,
+                            fontSize = 14.sp, lineHeight = 21.sp,
+                            fontWeight = if (option == selected) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    },
+                    onClick = {
+                        onSelect(option)
+                        expanded = false
+                    }
+                )
+            }
         }
     }
 }

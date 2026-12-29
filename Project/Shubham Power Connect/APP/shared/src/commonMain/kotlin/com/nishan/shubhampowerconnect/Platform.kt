@@ -6,6 +6,9 @@ interface Platform {
 
 expect fun getPlatform(): Platform
 
+/** True on browser builds (JavaScript and WebAssembly). */
+expect fun isWebBuild(): Boolean
+
 expect fun getCurrentTimeMillis(): Long
 
 /**

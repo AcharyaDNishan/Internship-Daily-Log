@@ -7,11 +7,12 @@ import java.util.prefs.Preferences
 private const val KEY_SNAPSHOT = "cart_snapshot"
 
 private class JvmCartStorage(private val prefs: Preferences) : CartStorage {
-    override fun read(): String? = runCatching { prefs.get(KEY_SNAPSHOT, null) }.getOrNull()
+    override fun read(userId: String): String? =
+        runCatching { prefs.get(cartStorageKey(KEY_SNAPSHOT, userId), null) }.getOrNull()
 
-    override fun write(value: String) {
+    override fun write(userId: String, value: String) {
         runCatching {
-            prefs.put(KEY_SNAPSHOT, value)
+            prefs.put(cartStorageKey(KEY_SNAPSHOT, userId), value)
             prefs.flush()
         }
     }

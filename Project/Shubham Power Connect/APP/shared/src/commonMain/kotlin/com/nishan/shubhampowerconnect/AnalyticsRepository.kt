@@ -4,6 +4,7 @@ import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.rpc
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlin.coroutines.cancellation.CancellationException
 
 /** Live business numbers shown on the admin dashboard. */
 @Serializable
@@ -24,6 +25,11 @@ data class AdminAnalytics(
     @SerialName("failed_payments") val failedPayments: Long = 0,
     @SerialName("low_stock_products") val lowStockProducts: Long = 0,
     @SerialName("out_of_stock_products") val outOfStockProducts: Long = 0,
+    @SerialName("total_products") val totalProducts: Long = 0,
+    @SerialName("total_brands") val totalBrands: Long = 0,
+    @SerialName("total_categories") val totalCategories: Long = 0,
+    @SerialName("total_grades") val totalGrades: Long = 0,
+    @SerialName("active_deals") val activeDeals: Long = 0,
     @SerialName("generated_at") val generatedAt: Long = 0,
 )
 
@@ -43,11 +49,35 @@ suspend fun loadAdminAnalytics(adminUid: String): AdminAnalytics? =
         throw IllegalStateException(readableError(e, "Could not load analytics."))
     }
 
+/**
+ * Catalog counts come from the same list calls that the tap-through screens use.
+ * That keeps the numbers correct even before the newest `admin_analytics`
+ * function is applied to the database.
+ */
+suspend fun withCatalogCounts(stats: AdminAnalytics): AdminAnalytics {
+    suspend fun countOrNull(block: suspend () -> Int): Long? =
+        try {
+            block().toLong()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    return stats.copy(
+        totalProducts = countOrNull { listProducts().size } ?: stats.totalProducts,
+        totalBrands = countOrNull { listBrands().size } ?: stats.totalBrands,
+        totalCategories = countOrNull { listCategories().size } ?: stats.totalCategories,
+        totalGrades = countOrNull { listGrades().size } ?: stats.totalGrades,
+        activeDeals = countOrNull { listActiveDeals().size } ?: stats.activeDeals,
+    )
+}
+
 /** Repository for the admin dashboard numbers. */
 object AnalyticsRepository {
     suspend fun load(adminUid: String): AppResult<AdminAnalytics> =
         appResultOf("Could not load analytics.") {
-            loadAdminAnalytics(adminUid)
+            val stats = loadAdminAnalytics(adminUid)
                 ?: throw IllegalStateException("No analytics returned.")
+            withCatalogCounts(stats)
         }
 }

@@ -10,10 +10,11 @@ private const val PREFS_NAME = "shubham_power_connect_cart"
 private const val KEY_SNAPSHOT = "cart_snapshot"
 
 private class AndroidCartStorage(private val prefs: SharedPreferences) : CartStorage {
-    override fun read(): String? = prefs.getString(KEY_SNAPSHOT, null)
+    override fun read(userId: String): String? =
+        prefs.getString(cartStorageKey(KEY_SNAPSHOT, userId), null)
 
-    override fun write(value: String) {
-        prefs.edit().putString(KEY_SNAPSHOT, value).apply()
+    override fun write(userId: String, value: String) {
+        prefs.edit().putString(cartStorageKey(KEY_SNAPSHOT, userId), value).apply()
     }
 }
 

@@ -1153,9 +1153,6 @@ fun AddProduct(
                     trimmedName.isEmpty() -> errorMessage = "Enter a product name."
                     parsedPrice == null || parsedPrice < 0 -> errorMessage = "Enter a valid price."
                     parsedStock == null || parsedStock < 0 -> errorMessage = "Enter a valid stock quantity."
-                    brandId == null -> errorMessage = "Select a brand."
-                    categoryId == null -> errorMessage = "Select a category."
-                    gradeId == null -> errorMessage = "Select a grade."
                     else -> scope.launch {
                         isLoading = true
                         errorMessage = null
@@ -1169,9 +1166,9 @@ fun AddProduct(
                                 adminUid = adminUid,
                                 name = trimmedName,
                                 description = desc.trim(),
-                                brandId = brandId!!,
-                                categoryId = categoryId!!,
-                                gradeId = gradeId!!,
+                                brandId = brandId,
+                                categoryId = categoryId,
+                                gradeId = gradeId,
                                 price = parsedPrice,
                                 imageUrl = imageResult.value,
                                 stockQuantity = parsedStock!!,
@@ -1320,12 +1317,50 @@ fun ViewAllProducts(
                     is AppResult.Failure -> sheetMessage = decodeResult.error.message
                     is AppResult.Success -> {
                         var updated = 0
+                        var created = 0
                         var skipped = 0
+                        // New rows that the sheet marks inactive, fixed up after
+                        // the loop when their ids are known.
+                        val hideAfterCreate = mutableListOf<String>()
                         decodeResult.value.forEach { row ->
-                            val product = products.firstOrNull { it.id == row.id }
-                                ?: products.firstOrNull { it.name.equals(row.name, ignoreCase = true) }
-                            if (product == null) {
+                            val name = row.name.trim()
+                            if (name.isEmpty()) {
                                 skipped++
+                                return@forEach
+                            }
+                            val product = products.firstOrNull { it.id == row.id }
+                                ?: products.firstOrNull { it.name.equals(name, ignoreCase = true) }
+                            // A blank cell in the sheet becomes null, so the row
+                            // saves without a brand, category or grade. A sheet
+                            // with all three cells blank keeps what a matched
+                            // product already has.
+                            val sheetHasRelations = row.brand.isNotBlank() ||
+                                row.category.isNotBlank() || row.grade.isNotBlank()
+                            val brandId = brands
+                                .firstOrNull { it.name.equals(row.brand.trim(), ignoreCase = true) }?.id
+                            val categoryId = categories
+                                .firstOrNull { it.name.equals(row.category.trim(), ignoreCase = true) }?.id
+                            val gradeId = grades
+                                .firstOrNull { it.name.equals(row.grade.trim(), ignoreCase = true) }?.id
+                            if (product == null) {
+                                // A row with no match is a new product.
+                                val createResult = CatalogAdminRepository.createProduct(
+                                    adminUid = adminUid,
+                                    name = name,
+                                    description = "",
+                                    brandId = brandId,
+                                    categoryId = categoryId,
+                                    gradeId = gradeId,
+                                    price = row.price,
+                                    imageUrl = "",
+                                    stockQuantity = row.stock,
+                                )
+                                if (createResult is AppResult.Failure) {
+                                    skipped++
+                                } else {
+                                    created++
+                                    if (!row.active) hideAfterCreate += name
+                                }
                                 return@forEach
                             }
                             val stockResult = if (row.stock != product.stockQuantity) {
@@ -1333,26 +1368,52 @@ fun ViewAllProducts(
                             } else {
                                 AppResult.Success(Unit)
                             }
+                            val relationsChanged = sheetHasRelations && (
+                                brandId != product.brandId.ifBlank { null } ||
+                                    categoryId != product.categoryId.ifBlank { null } ||
+                                    gradeId != product.gradeId.ifBlank { null }
+                                )
                             val priceResult = when {
                                 stockResult is AppResult.Failure -> stockResult
-                                row.price != product.price -> CatalogAdminRepository.updateProduct(
-                                    adminUid = adminUid,
-                                    id = product.id,
-                                    name = product.name,
-                                    description = product.description,
-                                    brandId = product.brandId,
-                                    categoryId = product.categoryId,
-                                    gradeId = product.gradeId,
-                                    price = row.price,
-                                    imageUrl = product.imageUrl,
-                                    expectedVersion = product.version,
-                                )
+                                row.price != product.price || relationsChanged ->
+                                    CatalogAdminRepository.updateProduct(
+                                        adminUid = adminUid,
+                                        id = product.id,
+                                        name = product.name,
+                                        description = product.description,
+                                        brandId = if (sheetHasRelations) brandId
+                                        else product.brandId.ifBlank { null },
+                                        categoryId = if (sheetHasRelations) categoryId
+                                        else product.categoryId.ifBlank { null },
+                                        gradeId = if (sheetHasRelations) gradeId
+                                        else product.gradeId.ifBlank { null },
+                                        price = row.price,
+                                        imageUrl = product.imageUrl,
+                                        expectedVersion = product.version,
+                                    )
                                 else -> AppResult.Success(Unit)
                             }
                             if (priceResult is AppResult.Failure) skipped++ else updated++
                         }
+                        if (hideAfterCreate.isNotEmpty()) {
+                            val reloaded = CatalogAdminRepository.listProducts()
+                            if (reloaded is AppResult.Success) {
+                                reloaded.value
+                                    .filter { product ->
+                                        product.isActive && hideAfterCreate.any {
+                                            it.equals(product.name, ignoreCase = true)
+                                        }
+                                    }
+                                    .forEach { product ->
+                                        CatalogAdminRepository.setProductActive(
+                                            adminUid, product.id, false,
+                                        )
+                                    }
+                            }
+                        }
                         sheetMessage = buildString {
-                            append("Imported $updated product(s) from Excel.")
+                            append("Imported ${updated + created} product(s) from Excel.")
+                            if (created > 0) append(" $created added.")
                             if (skipped > 0) append(" $skipped row(s) skipped.")
                         }
                         reloadKey++
@@ -2370,7 +2431,7 @@ fun AddAdmin(
             BasicTextField(
                 value = number,
                 onValueChange = {
-                    number = it.filter(Char::isDigit).take(13)
+                    number = it.filter(Char::isDigit).take(10)
                     errorMessage = ""
                     successMessage = ""
                 },
@@ -2501,12 +2562,16 @@ fun AddAdmin(
         Spacer(modifier = Modifier.height(20.dp))
         Button(
             onClick = {
-                if (number.isBlank()) {
-                    errorMessage = "Please enter a phone number"
+                if (!isValidPhoneNumber(number)) {
+                    errorMessage = "Enter a 10-digit phone number"
                     return@Button
                 }
                 if (password.isBlank()) {
                     errorMessage = "Please set a password"
+                    return@Button
+                }
+                if (!isValidPassword(password)) {
+                    errorMessage = PASSWORD_RULE_MESSAGE
                     return@Button
                 }
                 scope.launch {
@@ -2729,7 +2794,7 @@ fun ForgetPasswordProcess(
         Spacer(modifier = Modifier.height(20.dp))
         Button(
             onClick = {
-                if (number.length != 10) {
+                if (!isValidPhoneNumber(number)) {
                     errorMessage = "Enter the customer's 10-digit phone number"
                     return@Button
                 }

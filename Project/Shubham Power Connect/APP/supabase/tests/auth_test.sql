@@ -99,6 +99,15 @@ select pg_temp.assert_denied(
     'anon call assert_authenticated'
 );
 
+-- A client role with no request header block is not trusted either.
+select set_config('request.headers', '', true);
+select pg_temp.assert_denied(
+    'select * from public.get_profile(''auth_customer'')',
+    '%sign in again%',
+    'get_profile with no request headers as a client'
+);
+select pg_temp.use_token(null);
+
 -- 2. Missing token is rejected ---------------------------------------------
 
 select pg_temp.assert_denied(
@@ -344,6 +353,15 @@ values (
     (extract(epoch from now()) * 1000)::bigint,
     (extract(epoch from now()) * 1000)::bigint + 900000
 );
+-- A second live code must stop working when the first one is used.
+insert into public.password_resets (user_id, code_hash, created_at, expires_at)
+values (
+    'auth_reset',
+    extensions.crypt('654321', extensions.gen_salt('bf')),
+    (extract(epoch from now()) * 1000)::bigint,
+    (extract(epoch from now()) * 1000)::bigint + 900000
+);
+
 set local role anon;
 select pg_temp.use_token(null);
 
@@ -381,6 +399,20 @@ begin
         end if;
         raise notice 'PASS: password reset revokes live sessions';
     end;
+end
+$$;
+
+reset role;
+
+do $$
+begin
+    if exists (
+        select 1 from public.password_resets
+        where user_id = 'auth_reset' and used_at is null
+    ) then
+        raise exception 'FAIL: another reset code is still live after a reset';
+    end if;
+    raise notice 'PASS: a reset ends every other live code of the account';
 end
 $$;
 

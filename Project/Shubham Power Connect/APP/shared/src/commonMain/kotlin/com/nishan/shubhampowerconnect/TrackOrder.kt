@@ -196,6 +196,7 @@ fun TrackOrder(
                 action = state.action,
                 onClose = { viewModel.selectOrder(null) },
                 onComplete = { viewModel.completeSelected() },
+                onCancel = { reason -> viewModel.cancelSelected(reason) },
                 onSubmitPayment = { reference -> viewModel.submitSelectedPayment(reference) },
             )
         }
@@ -207,7 +208,7 @@ fun TrackOrder(
  * stay muted, so the customer and the admin read the same picture.
  */
 @Composable
-private fun OrderProgress(status: String) {
+private fun OrderProgress(status: String, cancelReason: String = "") {
     if (status == "REFUNDED") {
         Text(
             "This order was refunded.",
@@ -215,6 +216,23 @@ private fun OrderProgress(status: String) {
             fontSize = 14.sp, lineHeight = 21.sp,
             fontWeight = FontWeight.SemiBold
         )
+        return
+    }
+    if (status == CANCELLED_ORDER_STATUS) {
+        Text(
+            "This order was cancelled.",
+            color = Color(0xFFB91C1C),
+            fontSize = 14.sp, lineHeight = 21.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        if (cancelReason.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Reason: $cancelReason",
+                color = OrderMuted,
+                fontSize = 13.sp, lineHeight = 19.5.sp
+            )
+        }
         return
     }
     val currentIndex = ORDER_STATUSES.indexOf(status)
@@ -367,6 +385,7 @@ private fun CustomerOrderDialog(
     action: OrderActionState,
     onClose: () -> Unit,
     onComplete: () -> Unit,
+    onCancel: (String) -> Unit,
     onSubmitPayment: (String) -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
@@ -377,7 +396,9 @@ private fun CustomerOrderDialog(
     val orderItems = action.orderItems
     val payment = action.payment
     val paying = action.paying
+    val cancelling = action.cancelling
     var paymentReference by remember(order.id) { mutableStateOf("") }
+    var showCancelDialog by remember(order.id) { mutableStateOf(false) }
 
     Dialog(onDismissRequest = { if (!completing) onClose() }) {
         Column(
@@ -404,7 +425,7 @@ private fun CustomerOrderDialog(
             Spacer(Modifier.height(16.dp))
             Text("Progress", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.5.sp, color = OrderDark)
             Spacer(Modifier.height(8.dp))
-            OrderProgress(order.status)
+            OrderProgress(order.status, order.cancelReason)
 
             if (order.status == PAYMENT_PENDING_STATUS && payment?.status != "PAID" && payment?.status != "REFUNDED") {
                 Spacer(Modifier.height(16.dp))
@@ -576,6 +597,21 @@ private fun CustomerOrderDialog(
                 }
             }
 
+            // Cancelling is allowed only before the order leaves the shop.
+            if (canCancelOrder(order.status)) {
+                Spacer(Modifier.height(16.dp))
+                OutlinedButton(
+                    onClick = { showCancelDialog = true },
+                    enabled = !action.isBusy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        if (cancelling) "Cancelling…" else "Cancel Order",
+                        color = Color(0xFFB91C1C)
+                    )
+                }
+            }
+
             Spacer(Modifier.height(16.dp))
             Button(
                 onClick = onClose,
@@ -584,6 +620,83 @@ private fun CustomerOrderDialog(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Close", color = Color.White)
+            }
+        }
+    }
+
+    if (showCancelDialog) {
+        CancelOrderDialog(
+            isLoading = cancelling,
+            onDismiss = { if (!cancelling) showCancelDialog = false },
+            onConfirm = { reason ->
+                showCancelDialog = false
+                onCancel(reason)
+            },
+        )
+    }
+}
+
+/** Asks the customer why the order is cancelled before it is sent. */
+@Composable
+private fun CancelOrderDialog(
+    isLoading: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var reason by remember { mutableStateOf("") }
+    val canSend = reason.trim().length >= 3
+
+    Dialog(onDismissRequest = { if (!isLoading) onDismiss() }) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(Color.White, RoundedCornerShape(10.dp))
+                .padding(16.dp)
+        ) {
+            Text(
+                "Cancel this order?",
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 18.sp, lineHeight = 27.sp,
+                color = OrderDark
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Tell the shop why you want to cancel. Reserving this order is undone and the stock goes back.",
+                fontSize = 13.sp, lineHeight = 19.5.sp,
+                color = OrderMuted
+            )
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = reason,
+                onValueChange = { if (it.length <= 200) reason = it },
+                label = { Text("Reason") },
+                placeholder = { Text("For example: I ordered the wrong product.") },
+                minLines = 3,
+                enabled = !isLoading,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "At least 3 characters.",
+                fontSize = 12.sp, lineHeight = 18.sp,
+                color = OrderMuted
+            )
+            Spacer(Modifier.height(16.dp))
+            OutlinedButton(
+                onClick = onDismiss,
+                enabled = !isLoading,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Keep Order", color = OrderAccent)
+            }
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = { onConfirm(reason) },
+                enabled = canSend && !isLoading,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB91C1C)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (isLoading) "Cancelling…" else "Cancel Order", color = Color.White)
             }
         }
     }
@@ -656,7 +769,7 @@ private fun AdminOrderDialog(
             Spacer(Modifier.height(16.dp))
             Text("Status", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.5.sp, color = OrderDark)
             Spacer(Modifier.height(8.dp))
-            OrderProgress(order.status)
+            OrderProgress(order.status, order.cancelReason)
             Spacer(Modifier.height(12.dp))
 
             if (order.status == PAYMENT_PENDING_STATUS) {
@@ -735,6 +848,14 @@ private fun AdminOrderDialog(
             }
 
             when {
+                order.status == CANCELLED_ORDER_STATUS -> Text(
+                    "Cancelled by the customer." +
+                        if (order.cancelReason.isNotBlank()) " Reason: ${order.cancelReason}" else "",
+                    color = Color(0xFFB91C1C),
+                    fontSize = 13.sp, lineHeight = 19.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+
                 order.status == "REFUNDED" -> Text(
                     "This order was refunded. Payment and stock are closed.",
                     color = Color(0xFFB91C1C),
@@ -907,6 +1028,7 @@ private fun AdminOrderDialog(
 }
 
 private fun statusColor(status: String): Color = when (status) {
+    "CANCELLED" -> Color(0xFFB91C1C)
     "COMPLETED" -> Color(0xFF2E7D32)
     "DELIVERED" -> Color(0xFFD71935)
     "ON_DELIVERY_ROUTE" -> Color(0xFFD71935)

@@ -99,12 +99,16 @@ class ProfileViewModel(private val uid: String) : ViewModel() {
         _uiState.update { it.copy(emailSaved = false, emailError = null) }
     }
 
-    /** Deletes the signed-in account after the user confirms in the dialog. */
-    fun deleteAccount() {
+    /** Closes the signed-in account after the user types the password. */
+    fun deleteAccount(password: String) {
         if (uid.isBlank() || _uiState.value.isDeleting) return
+        if (password.isEmpty()) {
+            _uiState.update { it.copy(deleteError = "Enter your password.") }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isDeleting = true, deleteError = null) }
-            when (val result = ProfileRepository.deleteAccount(uid)) {
+            when (val result = ProfileRepository.deleteAccount(uid, password)) {
                 is AppResult.Success -> _uiState.update {
                     it.copy(isDeleting = false, accountDeleted = true)
                 }

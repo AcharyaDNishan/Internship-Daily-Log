@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 data class SplashUiState(
     val ready: Boolean = false,
     val session: SavedSession? = null,
+    val needsProfileSetup: Boolean = false,
 )
 
 /** Restores the saved sign-in during the splash animation. */
@@ -24,7 +25,20 @@ class SplashViewModel(private val storage: SessionStorage) : ViewModel() {
         viewModelScope.launch {
             delay(1000L)
             val session = AuthRepository.restore(storage)
-            _uiState.value = SplashUiState(ready = true, session = session)
+            val needsProfileSetup = if (session == null || session.uid.isBlank()) {
+                false
+            } else {
+                when (val result = ProfileRepository.loadProfile(session.uid)) {
+                    is AppResult.Success -> result.value.needsProfileSetup()
+                    // On a network error, do not force the setup screen.
+                    is AppResult.Failure -> false
+                }
+            }
+            _uiState.value = SplashUiState(
+                ready = true,
+                session = session,
+                needsProfileSetup = needsProfileSetup,
+            )
         }
     }
 }
@@ -60,6 +74,10 @@ class LoginViewModel : ViewModel() {
         if (state.isLoading) return
         if (state.phone.isBlank()) {
             _uiState.update { it.copy(errorMessage = "Please enter your phone number") }
+            return
+        }
+        if (!isValidPhoneNumber(state.phone)) {
+            _uiState.update { it.copy(errorMessage = "Enter your 10-digit phone number") }
             return
         }
         if (state.password.isBlank()) {
@@ -102,14 +120,20 @@ class SignInPhoneViewModel : ViewModel() {
      */
     fun submit(): String? {
         val phone = _uiState.value.phone
-        val normalized = normalizePhoneNumber(phone)
         if (phone.isBlank()) {
             _uiState.update { it.copy(errorMessage = "Please enter a valid phone number") }
             return null
         }
+        if (!isValidPhoneNumber(phone)) {
+            _uiState.update {
+                it.copy(errorMessage = "Enter your 10-digit phone number, e.g. 98XXXXXXXX")
+            }
+            return null
+        }
+        val normalized = normalizePhoneNumber(phone)
         if (normalized == null) {
             _uiState.update {
-                it.copy(errorMessage = "Enter a valid phone number, e.g. 98XXXXXXXX")
+                it.copy(errorMessage = "Enter your 10-digit phone number, e.g. 98XXXXXXXX")
             }
             return null
         }
@@ -146,6 +170,10 @@ class SetPasswordViewModel(
         if (state.isLoading) return
         if (state.password.isBlank()) {
             _uiState.update { it.copy(errorMessage = "Please set a password") }
+            return
+        }
+        if (!isValidPassword(state.password)) {
+            _uiState.update { it.copy(errorMessage = PASSWORD_RULE_MESSAGE) }
             return
         }
         viewModelScope.launch {
@@ -212,9 +240,10 @@ class ForgotPasswordViewModel : ViewModel() {
         val state = _uiState.value
         if (state.isLoading) return
         val validation = when {
-            state.phone.length != 10 -> "Enter your 10-digit phone number"
+            !isValidPhoneNumber(state.phone) -> "Enter your 10-digit phone number"
             state.code.length != 6 -> "Enter the 6-digit code from Shubham Power"
             state.password.isBlank() -> "Please set a new password"
+            !isValidPassword(state.password) -> PASSWORD_RULE_MESSAGE
             state.password != state.confirmPassword -> "The two passwords do not match"
             else -> null
         }

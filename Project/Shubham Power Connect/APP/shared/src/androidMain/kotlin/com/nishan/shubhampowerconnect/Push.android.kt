@@ -1,6 +1,7 @@
 package com.nishan.shubhampowerconnect
 
 import android.content.Context
+import android.util.Log
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,10 +20,16 @@ fun initAndroidPush(context: Context) {
 actual fun syncPushToken(uid: String) {
     if (uid.isBlank()) return
     val context = appContext ?: return
-    FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
-        val current = savedSessionUid(context) ?: uid
-        if (token.isNotBlank()) registerAndroidPushToken(current, token)
-    }
+    FirebaseMessaging.getInstance().token
+        .addOnSuccessListener { token ->
+            val current = savedSessionUid(context) ?: uid
+            if (token.isNotBlank()) registerAndroidPushToken(current, token)
+        }
+        .addOnFailureListener { error ->
+            // A device without Google Play services cannot get a token. The
+            // rest of the app keeps working; the next start tries again.
+            Log.w("Push", "No FCM token: ${error.message}")
+        }
 }
 
 /** Reads the current FCM token at app start and saves it for the saved session. */

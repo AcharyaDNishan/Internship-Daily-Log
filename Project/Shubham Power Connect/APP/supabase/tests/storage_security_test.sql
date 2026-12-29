@@ -243,4 +243,27 @@ $$;
 
 reset role;
 
+-- Every bucket also caps the upload size and the file type on the server, so a
+-- client that skips the app cannot upload a huge file or another file type.
+do $$
+declare
+    r record;
+    v_buckets integer := 0;
+begin
+    for r in select id, file_size_limit, allowed_mime_types from storage.buckets loop
+        v_buckets := v_buckets + 1;
+        if coalesce(r.file_size_limit, 0) <= 0 then
+            raise exception 'FAIL: bucket % has no file size limit', r.id;
+        end if;
+        if coalesce(array_length(r.allowed_mime_types, 1), 0) = 0 then
+            raise exception 'FAIL: bucket % has no allowed file types', r.id;
+        end if;
+    end loop;
+    if v_buckets < 4 then
+        raise exception 'FAIL: expected 4 buckets, found %', v_buckets;
+    end if;
+    raise notice 'PASS: every bucket limits upload size and file type';
+end
+$$;
+
 rollback;

@@ -1,8 +1,9 @@
 -- End-to-end smoke test against the database API:
 -- signup -> browse -> cart -> order -> status advance -> chat.
 --
--- Runs as the same database role the app uses (anon) after promoting one admin
--- row, and rolls the whole transaction back at the end.
+-- Runs as the same database role the app uses (anon), signs in for real and
+-- sends the same session header the app sends, and rolls the whole transaction
+-- back at the end.
 
 begin;
 
@@ -11,6 +12,41 @@ begin;
 select public.register_user('smoke_customer', '9800000401', 'secret123');
 select public.register_user('smoke_admin', '9800000402', 'secret123');
 update public.users set role = 'ADMIN' where id = 'smoke_admin';
+
+-- Real app sessions, so the guards see a token exactly like in the app.
+do $$
+declare
+    v_token text;
+begin
+    select access_token into v_token from public.issue_session('9800000401', 'secret123');
+    if coalesce(v_token, '') = '' then
+        raise exception 'SMOKE FAIL: customer login failed';
+    end if;
+    perform set_config('smoke.token_customer', v_token, true);
+
+    select access_token into v_token from public.issue_session('9800000402', 'secret123');
+    if coalesce(v_token, '') = '' then
+        raise exception 'SMOKE FAIL: admin login failed';
+    end if;
+    perform set_config('smoke.token_admin', v_token, true);
+end
+$$;
+
+create or replace function pg_temp.act_as(p_who text)
+returns void
+language plpgsql
+as $$
+begin
+    perform set_config(
+        'request.headers',
+        jsonb_build_object(
+            'x-app-access-token',
+            current_setting('smoke.token_' || p_who)
+        )::text,
+        true
+    );
+end;
+$$;
 
 set local role anon;
 
@@ -44,12 +80,14 @@ begin
     end if;
     raise notice 'SMOKE 1/6: signup + login (customer role=%)', login.role;
 
+    perform pg_temp.act_as('customer');
     perform public.save_profile(
         v_customer, 'Smoke Tester', 'Smoke Traders', '123456789',
         'Kathmandu', '', 27.7172, 85.3240
     );
 
     -- 2. Browse: admin creates the catalog, customer reads it.
+    perform pg_temp.act_as('admin');
     perform public.create_brand(v_admin, 'Smoke Brand', 'Nepal');
     select id into v_brand from public.list_brands() where name = 'Smoke Brand';
     perform public.create_category(v_admin, 'Smoke Category', false, null);
@@ -91,6 +129,7 @@ begin
     if price.final_price <> 450 then
         raise exception 'SMOKE FAIL: expected deal price 450, got %', price.final_price;
     end if;
+    perform pg_temp.act_as('customer');
     select * into q from public.quote_delivery_for_user(v_customer, null);
     if q.inside_valley is not true or q.delivery_fee <= 0 then
         raise exception 'SMOKE FAIL: delivery quote failed: %', row_to_json(q);
@@ -127,9 +166,11 @@ begin
     raise notice 'SMOKE 4/6: order % placed total=% stock 10->8', placed.order_number, placed.total;
 
     -- 5. Status advance: admin walks the chain, customer completes it.
+    perform pg_temp.act_as('admin');
     perform public.advance_order_status(v_admin, placed.id, 'PACKING');
     perform public.advance_order_status(v_admin, placed.id, 'ON_DELIVERY_ROUTE');
     perform public.advance_order_status(v_admin, placed.id, 'DELIVERED');
+    perform pg_temp.act_as('customer');
     select * into ord from public.list_my_orders(v_customer) where id = placed.id;
     if ord.status <> 'DELIVERED' then
         raise exception 'SMOKE FAIL: expected DELIVERED, got %', ord.status;
@@ -152,15 +193,19 @@ begin
     end if;
     perform public.send_message(v_customer, v_conversation, 'Hello, where is my order?');
     perform pg_sleep(0.01);
+    perform pg_temp.act_as('admin');
     perform public.send_message(v_admin, v_conversation, 'It is on the way.');
+    perform pg_temp.act_as('customer');
     select count(*) into v_count from public.list_messages(v_customer, v_conversation);
     if v_count <> 2 then
         raise exception 'SMOKE FAIL: expected 2 messages, got %', v_count;
     end if;
+    perform pg_temp.act_as('admin');
     unread := public.mark_messages_read(v_admin, v_conversation);
     if unread <> 1 then
         raise exception 'SMOKE FAIL: admin should mark 1 unread message, got %', unread;
     end if;
+    perform pg_temp.act_as('customer');
     select * into chat from public.chat_conversations(v_customer) limit 1;
     if chat.partner_id <> v_admin
        or chat.last_message not in ('Hello, where is my order?', 'It is on the way.')

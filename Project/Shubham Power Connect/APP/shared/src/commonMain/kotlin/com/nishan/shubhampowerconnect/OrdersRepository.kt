@@ -127,6 +127,12 @@ object OrdersRepository {
             completeOrder(userId, orderId)
         }
 
+    /** Customer-only: cancels an order before dispatch with a reason. */
+    suspend fun cancel(userId: String, orderId: String, reason: String): AppResult<Unit> =
+        appResultOf("Could not cancel the order.") {
+            cancelOrder(userId, orderId, reason)
+        }
+
     /** Latest payment details for an order, readable by its owner or an admin. */
     suspend fun loadPayment(actorUid: String, orderId: String): AppResult<OrderPayment?> =
         appResultOf("Could not load the payment details.") {

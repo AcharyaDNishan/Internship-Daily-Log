@@ -140,6 +140,15 @@ fun PassSet(
                         }
                     }
                 )
+                if (password.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    val passwordValid = isValidPassword(password)
+                    Text(
+                        text = if (passwordValid) "Password is valid" else PASSWORD_RULE_MESSAGE,
+                        color = if (passwordValid) Color(0xFF15803D) else Color(0xFFB91C1C),
+                        fontSize = 12.sp, lineHeight = 18.sp
+                    )
+                }
                 if (errorMessage != null) {
                     Spacer(Modifier.height(8.dp))
                     Text(

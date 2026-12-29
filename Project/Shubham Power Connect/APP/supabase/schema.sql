@@ -474,6 +474,13 @@ declare
     v_user_id text;
 begin
     if nullif(current_setting('request.headers', true), '') is null then
+        -- A direct database session (owner, migration, local test) has no
+        -- PostgREST header block and is trusted. A client role must never skip
+        -- the token check because the header block is missing. Read the role
+        -- setting, because current_user is this function owner.
+        if coalesce(current_setting('role', true), 'none') in ('anon', 'authenticated') then
+            raise exception 'Please sign in again.';
+        end if;
         return null;
     end if;
 
@@ -933,6 +940,9 @@ begin
     );
 
     v_name := public.valid_text(p_name, 120, 'Name');
+    if v_name ~ '[0-9]' then
+        raise exception 'Name must not contain numbers.';
+    end if;
     perform public.assert_authenticated(v_id);
 
     v_company_input := public.valid_text(p_company, 160, 'Company name');
@@ -1125,46 +1135,60 @@ grant execute on function public.create_admin(text, text, text) to anon, authent
 -- Deletes the caller's account together with its orders, chats, sessions and
 -- other rows. The app asks for confirmation first; the server checks the live
 -- session again and never deletes the last active admin account.
-create or replace function public.delete_account(p_user_id text)
+-- Closes the signed-in account. The password must be typed, so a stolen
+-- session alone cannot close an account. The row, orders, invoices, chats and
+-- payments stay for the shop records. Only the access stops: the status
+-- trigger revokes every session, and every guard and login needs ACTIVE.
+drop function if exists public.delete_account(text);
+
+create or replace function public.delete_account(
+    p_user_id text,
+    p_password text
+)
 returns void
 language plpgsql
 security definer
-set search_path = public, pg_temp
+set search_path = public, extensions, pg_temp
 as $$
 declare
     v_user_id text := public.valid_id(p_user_id, 'user ID');
+    v_user public.users%rowtype;
 begin
     perform public.assert_authenticated(v_user_id);
     perform public.enforce_rate_limit('delete_account', v_user_id, 5, 3600);
 
-    if not exists (select 1 from public.users u where u.id = v_user_id) then
+    select * into v_user from public.users u where u.id = v_user_id;
+    if v_user.id is null then
         raise exception 'Account not found.';
     end if;
+    if coalesce(v_user.account_status, 'ACTIVE') <> 'ACTIVE' then
+        raise exception 'This account is already closed.';
+    end if;
 
-    if exists (
-        select 1 from public.users u
-        where u.id = v_user_id and u.role = 'ADMIN' and u.account_status = 'ACTIVE'
-    ) and not exists (
+    if coalesce(v_user.password_hash, '') = ''
+       or crypt(coalesce(p_password, ''), v_user.password_hash) is distinct from v_user.password_hash then
+        raise exception 'Wrong password.';
+    end if;
+
+    if v_user.role = 'ADMIN' and not exists (
         select 1 from public.users u
         where u.id <> v_user_id and u.role = 'ADMIN' and u.account_status = 'ACTIVE'
     ) then
         raise exception 'You cannot delete the last admin account.';
     end if;
 
-    delete from public.conversations c
-    where c.customer_id = v_user_id or c.admin_id = v_user_id;
+    -- Push tokens and reset codes must stop working with the access. Orders,
+    -- invoices, chats, messages and payments are kept on purpose.
+    delete from public.device_tokens d where d.user_id = v_user_id;
+    delete from public.password_resets r where r.user_id = v_user_id;
 
-    delete from public.orders o where o.user_id = v_user_id;
-
-    delete from public.users u where u.id = v_user_id;
-
-    if not found then
-        raise exception 'Account not found.';
-    end if;
+    update public.users u
+    set account_status = 'DELETED'
+    where u.id = v_user_id;
 end;
 $$;
 
-grant execute on function public.delete_account(text) to anon, authenticated;
+grant execute on function public.delete_account(text, text) to anon, authenticated;
 
 -- 6. Catalog: brands, categories, grades --------------------------------
 --
@@ -1696,9 +1720,11 @@ create table if not exists public.products (
     id text primary key default gen_random_uuid()::text,
     name text not null,
     description text not null default '',
-    brand_id text not null references public.brands (id),
-    category_id text not null references public.categories (id),
-    grade_id text not null references public.grades (id),
+    -- Brand, category and grade are optional. A blank cell in an imported
+    -- sheet is stored as null, so the product still saves.
+    brand_id text references public.brands (id),
+    category_id text references public.categories (id),
+    grade_id text references public.grades (id),
     price numeric(12, 2) not null default 0 check (price >= 0),
     image_url text not null default '',
     is_active boolean not null default true,
@@ -1713,6 +1739,11 @@ create index if not exists products_active_name_idx
     on public.products (is_active desc, lower(name));
 
 alter table public.products add column if not exists version integer not null default 1;
+-- An older table allowed no blank brand, category or grade. Drop the rule so
+-- the columns can hold null.
+alter table public.products alter column brand_id drop not null;
+alter table public.products alter column category_id drop not null;
+alter table public.products alter column grade_id drop not null;
 
 alter table public.products enable row level security;
 revoke all on table public.products from anon, authenticated;
@@ -1766,34 +1797,39 @@ security definer
 set search_path = public, pg_temp
 as $$
 begin
-    if not exists (select 1 from public.brands b where b.id = p_brand_id) then
+    if p_brand_id is not null
+       and not exists (select 1 from public.brands b where b.id = p_brand_id) then
         raise exception 'Brand not found.';
     end if;
 
-    if not exists (select 1 from public.categories c where c.id = p_category_id) then
-        raise exception 'Category not found.';
+    if p_category_id is not null then
+        if not exists (select 1 from public.categories c where c.id = p_category_id) then
+            raise exception 'Category not found.';
+        end if;
+
+        if exists (
+            select 1 from public.categories c
+            where c.id = p_category_id
+              and c.is_brand_exclusive
+              and c.associated_brand_id is distinct from p_brand_id
+        ) then
+            raise exception 'The selected category is exclusive to another brand.';
+        end if;
     end if;
 
-    if exists (
-        select 1 from public.categories c
-        where c.id = p_category_id
-          and c.is_brand_exclusive
-          and c.associated_brand_id is distinct from p_brand_id
-    ) then
-        raise exception 'The selected category is exclusive to another brand.';
-    end if;
+    if p_grade_id is not null then
+        if not exists (select 1 from public.grades g where g.id = p_grade_id) then
+            raise exception 'Grade not found.';
+        end if;
 
-    if not exists (select 1 from public.grades g where g.id = p_grade_id) then
-        raise exception 'Grade not found.';
-    end if;
-
-    if exists (
-        select 1 from public.grades g
-        where g.id = p_grade_id
-          and g.is_brand_exclusive
-          and g.associated_brand_id is distinct from p_brand_id
-    ) then
-        raise exception 'The selected grade is exclusive to another brand.';
+        if exists (
+            select 1 from public.grades g
+            where g.id = p_grade_id
+              and g.is_brand_exclusive
+              and g.associated_brand_id is distinct from p_brand_id
+        ) then
+            raise exception 'The selected grade is exclusive to another brand.';
+        end if;
     end if;
 end;
 $$;
@@ -1824,16 +1860,16 @@ security definer
 set search_path = public, pg_temp
 as $$
     select p.id, p.name, p.description,
-           p.brand_id, b.name,
-           p.category_id, c.name,
-           p.grade_id, g.name,
+           coalesce(p.brand_id, ''), coalesce(b.name, ''),
+           coalesce(p.category_id, ''), coalesce(c.name, ''),
+           coalesce(p.grade_id, ''), coalesce(g.name, ''),
            p.price, p.image_url, p.is_active,
            coalesce(i.stock_quantity, 0),
            p.version
     from public.products p
-    join public.brands b on b.id = p.brand_id
-    join public.categories c on c.id = p.category_id
-    join public.grades g on g.id = p.grade_id
+    left join public.brands b on b.id = p.brand_id
+    left join public.categories c on c.id = p.category_id
+    left join public.grades g on g.id = p.grade_id
     left join public.inventory i on i.product_id = p.id
     order by p.is_active desc, lower(p.name);
 $$;
@@ -2271,6 +2307,12 @@ alter table public.orders
 -- order instead of creating a duplicate one.
 alter table public.orders
     add column if not exists idempotency_key text not null default '';
+-- The customer may cancel before dispatch and must write a reason. Both stay
+-- on the order so the shop can read why it was cancelled.
+alter table public.orders
+    add column if not exists cancel_reason text not null default '';
+alter table public.orders
+    add column if not exists cancelled_at bigint;
 
 -- Migrate rows written before the status machine existed, then enforce it.
 alter table public.orders drop constraint if exists orders_status_check;
@@ -2301,7 +2343,8 @@ alter table public.orders add constraint orders_status_check
         'ON_DELIVERY_ROUTE',
         'DELIVERED',
         'COMPLETED',
-        'REFUNDED'
+        'REFUNDED',
+        'CANCELLED'
     ));
 
 create index if not exists orders_user_idx
@@ -2319,7 +2362,7 @@ create index if not exists orders_recent_idx
 -- partial index avoids walking completed orders for every date range.
 create index if not exists orders_open_day_idx
     on public.orders (ordered_at, id)
-    where status not in ('COMPLETED', 'REFUNDED');
+    where status not in ('COMPLETED', 'REFUNDED', 'CANCELLED');
 
 alter table public.orders enable row level security;
 revoke all on table public.orders from anon, authenticated;
@@ -2344,6 +2387,7 @@ alter table public.order_items enable row level security;
 revoke all on table public.order_items from anon, authenticated;
 
 drop function if exists public.list_my_orders(text);
+drop function if exists public.list_my_orders(text, integer, integer);
 
 create or replace function public.list_my_orders(
     p_user_id text,
@@ -2362,7 +2406,8 @@ returns table (
     invoice_url text,
     bilty_url text,
     ordered_at bigint,
-    completed_at bigint
+    completed_at bigint,
+    cancel_reason text
 )
 language plpgsql
 stable
@@ -2378,7 +2423,8 @@ begin
     return query
     select o.id, o.order_number, o.status, o.total, o.summary,
            o.delivery_zone, o.delivery_address, o.delivery_fee,
-           o.invoice_url, o.bilty_url, o.ordered_at, o.completed_at
+           o.invoice_url, o.bilty_url, o.ordered_at, o.completed_at,
+           o.cancel_reason
     from public.orders o
     where o.user_id = p_user_id
     order by o.ordered_at desc, o.id desc
@@ -2387,6 +2433,7 @@ end;
 $$;
 
 drop function if exists public.list_orders_for_admin(text, bigint, bigint);
+drop function if exists public.list_orders_for_admin(text, bigint, bigint, integer, integer);
 
 create or replace function public.list_orders_for_admin(
     p_admin_id text,
@@ -2407,7 +2454,8 @@ returns table (
     invoice_url text,
     bilty_url text,
     ordered_at bigint,
-    completed_at bigint
+    completed_at bigint,
+    cancel_reason text
 )
 language plpgsql
 stable
@@ -2429,17 +2477,19 @@ begin
     return query
         select o.id, o.order_number, o.status, o.total, o.summary,
                o.delivery_zone, o.delivery_address, o.delivery_fee,
-               o.invoice_url, o.bilty_url, o.ordered_at, o.completed_at
+               o.invoice_url, o.bilty_url, o.ordered_at, o.completed_at,
+               o.cancel_reason
         from public.orders o
         where o.ordered_at >= v_from
           and o.ordered_at < v_to
-          and o.status not in ('COMPLETED', 'REFUNDED')
+          and o.status not in ('COMPLETED', 'REFUNDED', 'CANCELLED')
         order by o.ordered_at asc, o.id asc
         limit v_limit offset v_offset;
 end;
 $$;
 
 drop function if exists public.list_all_orders_for_admin(text, text);
+drop function if exists public.list_all_orders_for_admin(text, text, integer, integer);
 
 -- Every order ever placed, newest first, for the admin order history. A blank
 -- p_search returns everything; otherwise order number, summary, customer name
@@ -2463,6 +2513,7 @@ returns table (
     bilty_url text,
     ordered_at bigint,
     completed_at bigint,
+    cancel_reason text,
     customer_name text,
     customer_phone text
 )
@@ -2485,6 +2536,7 @@ begin
         select o.id, o.order_number, o.status, o.total, o.summary,
                o.delivery_zone, o.delivery_address, o.delivery_fee,
                o.invoice_url, o.bilty_url, o.ordered_at, o.completed_at,
+               o.cancel_reason,
                coalesce(
                    nullif(trim(coalesce(u.company_name, '')), ''),
                    nullif(trim(coalesce(u.representative_name, '')), ''),
@@ -2751,6 +2803,17 @@ begin
            summary = v_summary
      where o.id = v_id;
 
+    -- Tell the customer the order is in and which status it has. The push
+    -- webhook sends this to the phone, so no app process is needed.
+    insert into public.notifications (user_id, title, body, kind, order_id)
+    values (
+        v_user_id,
+        'Order ' || v_number,
+        'Your order was received. Total Rs ' || v_total || '. We will message you at each step.',
+        'ORDER',
+        v_id
+    );
+
     return query select v_id, v_number, 'ORDER_RECEIVED'::text, v_total;
 end;
 $$;
@@ -2869,6 +2932,89 @@ begin
 end;
 $$;
 
+-- The customer cancels an order that has not left the shop yet and writes
+-- the reason. Reserved stock goes back once. A paid order waits for the
+-- shop's refund instead.
+create or replace function public.cancel_order(
+    p_user_id text,
+    p_order_id text,
+    p_reason text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_now bigint := (extract(epoch from now()) * 1000)::bigint;
+    v_user_id text := public.valid_id(p_user_id, 'user ID');
+    v_order_id text := public.valid_id(p_order_id, 'order ID');
+    v_reason text := public.valid_text(p_reason, 200, 'Reason', true);
+    v_order public.orders%rowtype;
+begin
+    perform public.assert_authenticated(v_user_id);
+
+    if char_length(v_reason) < 3 then
+        raise exception 'Write a short reason for the cancellation.';
+    end if;
+
+    select o.* into v_order
+    from public.orders o
+    where o.id = v_order_id
+      for update;
+
+    if v_order.id is null or v_order.user_id <> v_user_id then
+        raise exception 'Order not found.';
+    end if;
+
+    if v_order.status = 'CANCELLED' then
+        raise exception 'This order is already cancelled.';
+    end if;
+
+    if v_order.status not in ('ORDER_RECEIVED', 'PAYMENT_PENDING', 'PACKING') then
+        raise exception 'This order can no longer be cancelled because it has been dispatched.';
+    end if;
+
+    if exists (
+        select 1 from public.payments p
+        where p.order_id = v_order_id
+          and p.status in ('PAID', 'REFUND_PENDING')
+    ) then
+        raise exception 'This order is already paid. Ask the shop to refund it.';
+    end if;
+
+    -- Return reserved stock once. A refund already did it when flagged.
+    if not exists (
+        select 1 from public.payments p
+        where p.order_id = v_order_id
+          and p.stock_restored
+    ) then
+        update public.inventory i
+           set stock_quantity = i.stock_quantity + oi.quantity,
+               updated_at = v_now
+          from public.order_items oi
+         where oi.order_id = v_order_id
+           and oi.product_id = i.product_id;
+    end if;
+
+    -- An unpaid payment claim from the customer is closed too.
+    update public.payments p
+       set status = 'FAILED',
+           failure_reason = 'Order cancelled by the customer.',
+           stock_restored = true,
+           updated_at = v_now
+     where p.order_id = v_order_id
+       and p.status in ('PENDING', 'FAILED');
+
+    update public.orders o
+       set status = 'CANCELLED',
+           cancel_reason = v_reason,
+           cancelled_at = v_now,
+           updated_at = v_now
+     where o.id = v_order_id;
+end;
+$$;
+
 -- Line items of one order, for its owner or for an admin.
 create or replace function public.list_order_items(
     p_user_id text,
@@ -2977,6 +3123,7 @@ grant execute on function public.list_order_items(text, text) to anon, authentic
 grant execute on function public.place_order(text, jsonb, text, text, numeric, text) to anon, authenticated;
 grant execute on function public.advance_order_status(text, text, text) to anon, authenticated;
 grant execute on function public.complete_order(text, text) to anon, authenticated;
+grant execute on function public.cancel_order(text, text, text) to anon, authenticated;
 grant execute on function public.set_order_invoice(text, text, text) to anon, authenticated;
 grant execute on function public.set_order_bilty(text, text, text) to anon, authenticated;
 
@@ -3604,9 +3751,9 @@ security definer
 set search_path = public, pg_temp
 as $$
     select p.id, p.name, p.description,
-           p.brand_id, b.name,
-           p.category_id, c.name,
-           p.grade_id, g.name,
+           coalesce(p.brand_id, ''), coalesce(b.name, ''),
+           coalesce(p.category_id, ''), coalesce(c.name, ''),
+           coalesce(p.grade_id, ''), coalesce(g.name, ''),
            p.price, p.image_url, p.is_active,
            coalesce(i.stock_quantity, 0)
     from public.deals d
@@ -3622,9 +3769,9 @@ as $$
                where dc.deal_id = d.id and dc.category_id = p.category_id
            ))
      )
-    join public.brands b on b.id = p.brand_id
-    join public.categories c on c.id = p.category_id
-    join public.grades g on g.id = p.grade_id
+    left join public.brands b on b.id = p.brand_id
+    left join public.categories c on c.id = p.category_id
+    left join public.grades g on g.id = p.grade_id
     left join public.inventory i on i.product_id = p.id
     where d.id = p_deal_id
     order by lower(p.name);
@@ -3999,6 +4146,13 @@ insert into storage.buckets (id, name, public)
 values ('banners', 'banners', false)
 on conflict (id) do update set public = false;
 
+-- Server-side upload limits. The app checks size and type before an upload;
+-- these limits also stop a client that skips the app (5 MB, image formats).
+update storage.buckets
+   set file_size_limit = 5242880,
+       allowed_mime_types = array['image/jpeg', 'image/png', 'image/webp', 'image/gif']
+ where id in ('profile_pictures', 'product_images', 'invoices', 'banners');
+
 drop policy if exists "Banner images are publicly readable" on storage.objects;
 drop policy if exists "Banner images are readable" on storage.objects;
 drop policy if exists "Banner images can be uploaded" on storage.objects;
@@ -4190,6 +4344,12 @@ begin
         return query select 'That reset code is invalid or has expired. Ask Shubham Power for a new code.'::text;
         return;
     end if;
+
+    -- Any other live code for this account stops working too, so one reset
+    -- cannot be followed by a second one with an older code.
+    update public.password_resets r
+    set used_at = v_now
+    where r.user_id = v_user_id and r.used_at is null;
 
     update public.users u
     set password_hash = crypt(v_new_password, gen_salt('bf'))
@@ -4876,8 +5036,8 @@ begin
 end;
 $$;
 
--- Chats of the caller. A customer sees their own chats. An active admin
--- sees every customer chat, so any admin can answer a customer message.
+-- Chats of the caller. Each person sees only the chats they take part in:
+-- the customer and the one admin. No other admin can list them.
 drop function if exists public.chat_conversations(text);
 create or replace function public.chat_conversations(
     p_user_id text,
@@ -4902,14 +5062,8 @@ declare
     v_user_id text := public.valid_id(p_user_id, 'user ID');
     v_limit integer := least(greatest(coalesce(p_limit, 20), 1), 100);
     v_offset integer := greatest(coalesce(p_offset, 0), 0);
-    v_is_admin boolean;
 begin
     perform public.assert_authenticated(v_user_id);
-
-    select exists (
-        select 1 from public.users u
-        where u.id = v_user_id and u.role = 'ADMIN' and u.account_status = 'ACTIVE'
-    ) into v_is_admin;
 
     return query
     select c.id,
@@ -4936,7 +5090,7 @@ begin
           and ms.sender_id <> v_user_id
           and ms.read_at = 0
     ) u on true
-    where v_is_admin or c.customer_id = v_user_id or c.admin_id = v_user_id
+    where c.customer_id = v_user_id or c.admin_id = v_user_id
     order by c.last_message_at desc
     limit v_limit offset v_offset;
 end;
@@ -4969,11 +5123,6 @@ begin
         select 1 from public.conversations c
         where c.id = p_conversation_id
           and (c.customer_id = v_user_id or c.admin_id = v_user_id)
-    ) and not exists (
-        select 1 from public.conversations c
-        join public.users u on u.id = v_user_id
-        where c.id = p_conversation_id
-          and u.role = 'ADMIN' and u.account_status = 'ACTIVE'
     ) then
         raise exception 'This chat does not belong to you.';
     end if;
@@ -5023,11 +5172,6 @@ begin
         select 1 from public.conversations c
         where c.id = p_conversation_id
           and (c.customer_id = v_user_id or c.admin_id = v_user_id)
-    ) and not exists (
-        select 1 from public.conversations c
-        join public.users u on u.id = v_user_id
-        where c.id = p_conversation_id
-          and u.role = 'ADMIN' and u.account_status = 'ACTIVE'
     ) then
         raise exception 'This chat does not belong to you.';
     end if;
@@ -5101,11 +5245,6 @@ begin
         select 1 from public.conversations c
         where c.id = p_conversation_id
           and (c.customer_id = v_user_id or c.admin_id = v_user_id)
-    ) and not exists (
-        select 1 from public.conversations c
-        join public.users u on u.id = v_user_id
-        where c.id = p_conversation_id
-          and u.role = 'ADMIN' and u.account_status = 'ACTIVE'
     ) then
         raise exception 'This chat does not belong to you.';
     end if;
@@ -5130,15 +5269,8 @@ stable
 security definer
 set search_path = public, pg_temp
 as $$
-declare
-    v_is_admin boolean;
 begin
     perform public.assert_authenticated(p_user_id);
-
-    select exists (
-        select 1 from public.users u
-        where u.id = p_user_id and u.role = 'ADMIN' and u.account_status = 'ACTIVE'
-    ) into v_is_admin;
 
     return (
         select count(*)
@@ -5146,7 +5278,7 @@ begin
         join public.conversations c on c.id = m.conversation_id
         where m.read_at = 0
           and m.sender_id <> p_user_id
-          and (v_is_admin or c.customer_id = p_user_id or c.admin_id = p_user_id)
+          and (c.customer_id = p_user_id or c.admin_id = p_user_id)
           and (p_conversation_id is null or m.conversation_id = p_conversation_id)
     );
 end;
@@ -5511,6 +5643,7 @@ begin
         when 'DELIVERED' then 'Your order was delivered. Please confirm it.'
         when 'COMPLETED' then 'Your order is complete. Thank you.'
         when 'REFUNDED' then 'Your payment was refunded and the order is closed.'
+        when 'CANCELLED' then 'Your order was cancelled. Reason: ' || coalesce(new.cancel_reason, '')
         else 'Your order status is now ' || new.status || '.'
     end;
 
@@ -5533,8 +5666,8 @@ create trigger orders_notify_status
     for each row
     execute function public.notify_order_status_change();
 
--- A new customer message notifies every active admin, because any admin
--- can answer it. An admin reply notifies the customer of the chat.
+-- A new customer message notifies only the admin of that chat, and an admin
+-- reply notifies the customer. Other admins get no copy of the message.
 create or replace function public.notify_chat_message()
 returns trigger
 language plpgsql
@@ -5543,11 +5676,11 @@ set search_path = public, pg_temp
 as $$
 declare
     v_customer text;
+    v_admin_id text;
     v_sender_name text;
     v_body text;
-    v_admin record;
 begin
-    select c.customer_id into v_customer
+    select c.customer_id, c.admin_id into v_customer, v_admin_id
       from public.conversations c
      where c.id = new.conversation_id;
 
@@ -5570,21 +5703,14 @@ begin
     end if;
 
     if new.sender_id = v_customer then
-        for v_admin in
-            select u.id
-              from public.users u
-             where u.role = 'ADMIN'
-               and u.account_status = 'ACTIVE'
-        loop
-            insert into public.notifications (user_id, title, body, kind, conversation_id)
-            values (
-                v_admin.id,
-                'New message from ' || coalesce(v_sender_name, 'User'),
-                v_body,
-                'CHAT',
-                new.conversation_id::text
-            );
-        end loop;
+        insert into public.notifications (user_id, title, body, kind, conversation_id)
+        values (
+            v_admin_id,
+            'New message from ' || coalesce(v_sender_name, 'User'),
+            v_body,
+            'CHAT',
+            new.conversation_id::text
+        );
     else
         insert into public.notifications (user_id, title, body, kind, conversation_id)
         values (
@@ -6733,6 +6859,9 @@ $$;
 -- always match the order list, payment list and stock shown on screen.
 
 drop function if exists public.admin_analytics(text);
+-- The return type gained catalog columns, so the old function is dropped first.
+drop function if exists public.admin_analytics(text);
+
 create or replace function public.admin_analytics(p_admin_id text)
 returns table (
     total_users bigint,
@@ -6751,6 +6880,11 @@ returns table (
     failed_payments bigint,
     low_stock_products bigint,
     out_of_stock_products bigint,
+    total_products bigint,
+    total_brands bigint,
+    total_categories bigint,
+    total_grades bigint,
+    active_deals bigint,
     generated_at bigint
 )
 language plpgsql
@@ -6792,6 +6926,11 @@ begin
         (select count(*) from public.products pr
            left join public.inventory i on i.product_id = pr.id
           where pr.is_active and coalesce(i.stock_quantity, 0) = 0),
+        (select count(*) from public.products),
+        (select count(*) from public.brands),
+        (select count(*) from public.categories),
+        (select count(*) from public.grades),
+        (select count(*) from public.active_deals),
         v_now;
 end;
 $$;

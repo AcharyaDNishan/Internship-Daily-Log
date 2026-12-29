@@ -4,7 +4,9 @@ import androidx.compose.runtime.Composable
 
 /**
  * One row of the spreadsheet exchanged between the admin table and Excel.
- * Import only applies [price] and [stock]; the other columns are context.
+ * Import matches a row by id and then by name, and applies every column. A
+ * row with no match becomes a new product. A blank [brand], [category] or
+ * [grade] is saved as null.
  */
 data class ProductSheetRow(
     val id: String,

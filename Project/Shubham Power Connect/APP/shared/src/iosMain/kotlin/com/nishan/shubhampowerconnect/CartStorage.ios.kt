@@ -7,10 +7,11 @@ import platform.Foundation.NSUserDefaults
 private const val KEY_SNAPSHOT = "cart_snapshot"
 
 private class IosCartStorage(private val defaults: NSUserDefaults) : CartStorage {
-    override fun read(): String? = defaults.stringForKey(KEY_SNAPSHOT)
+    override fun read(userId: String): String? =
+        defaults.stringForKey(cartStorageKey(KEY_SNAPSHOT, userId))
 
-    override fun write(value: String) {
-        defaults.setObject(value, forKey = KEY_SNAPSHOT)
+    override fun write(userId: String, value: String) {
+        defaults.setObject(value, forKey = cartStorageKey(KEY_SNAPSHOT, userId))
     }
 }
 

@@ -6,6 +6,8 @@ class JVMPlatform: Platform {
 
 actual fun getPlatform(): Platform = JVMPlatform()
 
+actual fun isWebBuild(): Boolean = false
+
 actual fun getCurrentTimeMillis(): Long = System.currentTimeMillis()
 
 actual fun localTimezoneOffsetMs(epochMillis: Long): Long =

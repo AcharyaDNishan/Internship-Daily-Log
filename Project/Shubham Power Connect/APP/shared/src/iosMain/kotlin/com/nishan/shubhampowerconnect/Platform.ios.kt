@@ -10,6 +10,8 @@ class IOSPlatform: Platform {
 
 actual fun getPlatform(): Platform = IOSPlatform()
 
+actual fun isWebBuild(): Boolean = false
+
 @Suppress("DEPRECATION", "DEPRECATION_ERROR")
 actual fun getCurrentTimeMillis(): Long = kotlin.system.getTimeMillis()
 

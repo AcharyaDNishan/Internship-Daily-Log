@@ -12,9 +12,9 @@ object ProfileRepository {
             com.nishan.shubhampowerconnect.loadProfile(uid)
         }
 
-    suspend fun deleteAccount(uid: String): AppResult<Unit> =
+    suspend fun deleteAccount(uid: String, password: String): AppResult<Unit> =
         appResultOf("Could not delete your account.") {
-            com.nishan.shubhampowerconnect.deleteAccount(uid)
+            com.nishan.shubhampowerconnect.deleteAccount(uid, password)
         }
 
     suspend fun saveEmail(uid: String, email: String): AppResult<Unit> =

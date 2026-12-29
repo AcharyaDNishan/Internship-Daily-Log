@@ -26,8 +26,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -47,6 +49,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.tooling.preview.Preview
@@ -75,6 +79,7 @@ fun ProfileScreen(
     homev: () -> Unit = {},
     logout: () -> Unit = {},
     proedit: () -> Unit = {},
+    onProfileNeedsSetup: () -> Unit = {},
     termsandcon: () -> Unit = {},
     orderhistory: () -> Unit = {},
     trackorder: () -> Unit = {},
@@ -92,8 +97,20 @@ fun ProfileScreen(
     val errorMessage = state.errorMessage
     var showCompanyMembers by remember(uid) { mutableStateOf(false) }
     var showDeleteDialog by remember(uid) { mutableStateOf(false) }
+    var deletePassword by remember(uid) { mutableStateOf("") }
     val unreadNotifications = NotificationStore.unread
     val phoneToShow = profile?.phoneNumber?.takeIf { it.isNotBlank() } ?: phoneNumber
+
+    // A saved account without a name must complete Profile Set first. Skip this
+    // after a logout: the profile is empty then, and the app goes to the start
+    // screen instead of the setup screen.
+    LaunchedEffect(state.profile, state.isLoading, state.errorMessage, uid) {
+        if (uid.isNotBlank() &&
+            !state.isLoading && state.errorMessage == null && state.profile.needsProfileSetup()
+        ) {
+            onProfileNeedsSetup()
+        }
+    }
 
     LaunchedEffect(state.accountDeleted) {
         if (state.accountDeleted) {
@@ -168,23 +185,32 @@ fun ProfileScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 val photoUrl = profile?.photoUrl.orEmpty()
-                if (photoUrl.isNotBlank()) {
-                    val signedPhotoUrl = rememberSignedStorageUrl(photoUrl)
-                    AsyncImage(
-                        model = signedPhotoUrl,
+                val defaultPhoto = painterResource(Res.drawable.default_pp)
+                val avatarModifier = Modifier.size(150.dp)
+                    .clip(CircleShape)
+                    .border(width = 5.dp, color = AppColors.OnAccent, shape = CircleShape)
+                // On web the picture bytes come through the app client, because a
+                // browser image request to the private bucket can fail.
+                val photoBytes = rememberStorageImageBytesOnWeb(photoUrl)
+                when {
+                    photoBytes != null -> AsyncImage(
+                        model = photoBytes,
                         contentDescription = "Profile picture",
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(150.dp)
-                            .clip(CircleShape)
-                            .border(width = 5.dp, color = AppColors.OnAccent, shape = CircleShape)
+                        error = defaultPhoto,
+                        modifier = avatarModifier
                     )
-                } else {
-                    Image(
-                        painter = painterResource(Res.drawable.default_pp),
+                    photoUrl.isNotBlank() && !isWebBuild() -> AsyncImage(
+                        model = rememberSignedStorageUrl(photoUrl),
                         contentDescription = "Profile picture",
-                        modifier = Modifier.size(150.dp)
-                            .clip(CircleShape)
-                            .border(width = 5.dp, color = AppColors.OnAccent, shape = CircleShape)
+                        contentScale = ContentScale.Crop,
+                        error = defaultPhoto,
+                        modifier = avatarModifier
+                    )
+                    else -> Image(
+                        painter = defaultPhoto,
+                        contentDescription = "Profile picture",
+                        modifier = avatarModifier
                     )
                 }
             }
@@ -449,7 +475,10 @@ fun ProfileScreen(
                             .padding(12.dp)
                             .fillMaxWidth()
                             .height(50.dp)
-                            .clickable(enabled = !state.isDeleting) { showDeleteDialog = true },
+                            .clickable(enabled = !state.isDeleting) {
+                                deletePassword = ""
+                                showDeleteDialog = true
+                            },
                         Alignment.Center
                     )
                     {
@@ -470,15 +499,28 @@ fun ProfileScreen(
             onDismissRequest = { if (!state.isDeleting) showDeleteDialog = false },
             title = { Text("Delete account?") },
             text = {
-                Text(
-                    state.deleteError
-                        ?: "This removes your profile, orders, invoices and chats. This cannot be undone."
-                )
+                Column {
+                    Text(
+                        state.deleteError
+                            ?: "This closes your account. Your orders, invoices and payment records stay with Shubham Power. Contact Shubham Power to open it again."
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = deletePassword,
+                        onValueChange = { deletePassword = it },
+                        singleLine = true,
+                        enabled = !state.isDeleting,
+                        label = { Text("Password") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             },
             confirmButton = {
                 TextButton(
                     enabled = !state.isDeleting,
-                    onClick = { viewModel.deleteAccount() }
+                    onClick = { viewModel.deleteAccount(deletePassword) }
                 ) {
                     Text("Delete", color = Color(0xFFD71935))
                 }
